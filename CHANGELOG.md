@@ -1,3 +1,40 @@
+## v1.0.0rc4 (2026-12-07)
+
+### Feat
+
+- warn when a network reads a large parent without scaling
+- return log_prob as a numpy array
+
+### Fix
+
+- **docs**: keep mkdocs-bibtex from reading @pytest as a citation
+- point the unscaled-parent warning at the user's call
+- say model, not node, in EarlyStopping.on_fit_end
+- raise TypeError for a non-string VC propensity
+- store a copy of the spec in CausalFlowDAG
+- keep load from touching torch's global RNG
+- read CausalFlowDAG.device from the parameters
+- mark the last epoch best for a node without best_epoch
+- raise in FitMixin.warm_start when no node has a VC term
+- **plots**: keep scaled nodes inside the axes limits
+- **plots**: bend middle-row skip edges up and down by layer parity
+- **plots**: scale the node box with the font scale
+- **ci**: let a shrinking count pass the ratchet
+- require torch 2.6, the first with get_total_norm
+
+### Refactor
+
+- require --n-obs and --mc-n in the generators
+- sort the spec with graphlib.TopologicalSorter
+- check the VC propensity type at construction
+- make the ShiftModule side-column hooks private
+- name the callback hook argument model
+- spell varying_coefficients out in full
+- call Node.log_prob from flow.density
+- **experiments**: drop code defaults for seeds, truths, bins
+- **experiments**: share the generator CLI and simulate docs
+- **experiments**: share the triangle fit steps in helpers
+
 ## v1.0.0rc3 (2026-11-03)
 
 ### BREAKING CHANGE
