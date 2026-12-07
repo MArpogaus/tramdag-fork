@@ -15,7 +15,7 @@ import pandas as pd
 from .spec import NodeSpec, node_parents, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
-__all__ = ["plot_dag", "plot_marginals", "plot_training", "plot_varying_coef"]
+__all__ = ["plot_dag", "plot_marginals", "plot_training", "plot_varying_coefficients"]
 EDGE_STYLE = {
     "LS": dict(ls="-", lw=1.3),
     "CS": dict(ls="-", lw=2.4),
@@ -750,7 +750,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
     return ax
 
 
-def plot_varying_coef(
+def plot_varying_coefficients(
     flow, df: pd.DataFrame, node: str, *, by: str, t=None, ax=None, path=None
 ):
     r"""Draw a VC term's effect $\beta(x)$ along one modifier.
@@ -758,8 +758,8 @@ def plot_varying_coef(
     The grid spans ``by`` over its range in ``df``, or its levels for an
     ordinal ``by``; every other node column is held at an observed median
     in ``df``, so an ordinal value stays a level. The values come from
-    [`varying_coef`][tramdag.flow.CausalFlowDAG.varying_coef], on the node's
-    latent scale. A dotted line marks $\beta = 0$.
+    [`varying_coefficients`][tramdag.flow.CausalFlowDAG.varying_coefficients],
+    on the node's latent scale. A dotted line marks $\beta = 0$.
 
     Parameters
     ----------
@@ -805,7 +805,7 @@ def plot_varying_coef(
     medians = {c: df[c].quantile(0.5, interpolation="nearest") for c in nodes}
     rows = pd.DataFrame({c: np.full(len(grid), m) for c, m in medians.items()})
     rows[by] = grid
-    beta = flow.varying_coef(rows, node, t=t)
+    beta = flow.varying_coefficients(rows, node, t=t)
     created = ax is None
     if created:
         _, ax = plt.subplots(figsize=(5, 3.4))

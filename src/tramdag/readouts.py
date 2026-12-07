@@ -1,7 +1,7 @@
 """Read-outs of a fitted flow: ``ReadoutsMixin``, composed into ``CausalFlowDAG``.
 
 Coefficients (`ls_coefficients`), effect curves (`shift_curve`,
-`varying_coef`), the intercept decomposition (`intercept_contributions`),
+`varying_coefficients`), the intercept decomposition (`intercept_contributions`),
 the meta-adjacency view (`to_matrix`) and the classical design matrix
 (`design_matrix`).
 """
@@ -96,7 +96,7 @@ class ReadoutsMixin:
         return nd, t, vcs[t]
 
     @torch.no_grad()
-    def varying_coef(
+    def varying_coefficients(
         self, df: pd.DataFrame, node: str, *, t: str | None = None
     ) -> np.ndarray:
         r"""Evaluate the fitted effect function $\beta(x)$ of a ``VC`` term.

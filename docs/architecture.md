@@ -20,11 +20,11 @@ graph TD
     end
     subgraph functions["behavior by concern"]
         fitting["fitting.py<br/>NodeFitMixin: fit (Adam loop, callbacks),<br/>fit_classical (L-BFGS), nll;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
-        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coef, to_matrix, contributions,<br/>design_matrix, shift_curve"]
+        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, contributions,<br/>design_matrix, shift_curve"]
         scores["scores.py<br/>node_scores,<br/>effect_modifier_scan"]
     end
     callbacks["callbacks.py<br/>Callback, EarlyStopping"]
-    plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coef<br/>(matplotlib optional)"]
+    plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]
 
     spec --> modules
     nodes --> spec

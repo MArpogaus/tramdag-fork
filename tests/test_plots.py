@@ -13,7 +13,7 @@ mpl.use("Agg")
 
 from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode, plot_dag
 from tramdag.callbacks import EarlyStopping
-from tramdag.plots import plot_marginals, plot_training, plot_varying_coef
+from tramdag.plots import plot_marginals, plot_training, plot_varying_coefficients
 
 
 # %% private functions -----------------------------------------------------------------
@@ -158,7 +158,7 @@ def test_plots_draw_into_given_axes_and_take_a_style(ls_chain):
 
 
 def test_plot_varying_coef_draws_the_vc_effect(ls_chain):
-    """One line of beta along the modifier, as varying_coef gives it."""
+    """One line of beta along the modifier, as varying_coefficients gives it."""
     import numpy as np
 
     rng = np.random.default_rng(0)
@@ -172,10 +172,10 @@ def test_plot_varying_coef_draws_the_vc_effect(ls_chain):
         "y": ContinuousNode(LS("x") + VC("x", t="t")),
     }
     flow = CausalFlowDAG(spec, seed=0).fit(df, epochs=2, seed=0)
-    ax = plot_varying_coef(flow, df, "y", by="x")
+    ax = plot_varying_coefficients(flow, df, "y", by="x")
     line = ax.get_lines()[0]
     grid = pd.DataFrame({"x": line.get_xdata()})
-    assert np.allclose(line.get_ydata(), flow.varying_coef(grid, "y"))
+    assert np.allclose(line.get_ydata(), flow.varying_coefficients(grid, "y"))
 
 
 @pytest.mark.parametrize("by", ["t", "zz"])
@@ -191,7 +191,7 @@ def test_plot_varying_coef_refuses_a_non_modifier(by):
     }
     flow = CausalFlowDAG(spec, seed=0).fit(df, epochs=1, seed=0)
     with pytest.raises(ValueError, match="not a modifier"):
-        plot_varying_coef(flow, df, "y", by=by)
+        plot_varying_coefficients(flow, df, "y", by=by)
 
 
 def test_plot_training_survives_a_diverged_epoch(ls_chain):

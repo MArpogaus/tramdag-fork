@@ -56,9 +56,9 @@ ingredient into the TRAM framework.
 - **Treatments.** Continuous or binary ordinal, entering as its 0/1 level so
   that $\beta$ is the identified level-1-against-0 contrast. The term is
   linear in the treatment.
-- **Read-out.** `flow.varying_coef(df, node)` evaluates $\beta(x)$ in closed
+- **Read-out.** `flow.varying_coefficients(df, node)` evaluates $\beta(x)$ in closed
   form, deterministic and free of the outcome.
-  `tramdag.plots.plot_varying_coef(flow, df, node, by=)` draws it along one
+  `tramdag.plots.plot_varying_coefficients(flow, df, node, by=)` draws it along one
   modifier. For a continuous outcome,
   $\beta(x) = \operatorname{logit} P(Y \le y \mid x, do(T=1)) -
   \operatorname{logit} P(Y \le y \mid x, do(T=0))$ at every $y$. This is an
@@ -106,7 +106,7 @@ The design is two-stage and frozen, because the naive versions are wrong.
   $t - \hat e(x)$. The flow caches nothing.
 - **Interpretation.** $\beta_0$ is the mean of $\beta(x)$ over the training
   rows, with or without centering, because `fit` re-centers the head in both
-  cases. `varying_coef` stays the same, because centering moves the regressor
+  cases. `varying_coefficients` stays the same, because centering moves the regressor
   and not $\beta$. Centering requires a binary ordinal treatment.
 
 ## Validation

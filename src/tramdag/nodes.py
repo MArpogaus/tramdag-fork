@@ -379,7 +379,7 @@ class Node(NodeFitMixin, nn.Module):
         otherwise); a term with an ``input_transform`` gets its continuous
         parent columns transformed with the statistics frozen at
         calibration. Every network input goes through here, training and
-        the read-outs (``varying_coef``, ``intercept_contributions``) alike,
+        the read-outs (``varying_coefficients``, ``intercept_contributions``) alike,
         so the model seen at inference is the model that was fitted. Linear
         shifts and the VC treatment column are not network inputs and never
         pass through.

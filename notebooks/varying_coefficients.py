@@ -37,7 +37,7 @@ import pandas as pd
 
 from tramdag import CS, LS, SI, VC, CausalFlowDAG, ContinuousNode, OrdinalNode
 from tramdag.callbacks import EarlyStopping
-from tramdag.plots import plot_varying_coef
+from tramdag.plots import plot_varying_coefficients
 
 plt.rcParams["figure.dpi"] = 110
 
@@ -231,12 +231,12 @@ print(flow.to_matrix())
 # %% [markdown]
 # ## 4. Reading the effect out
 #
-# `varying_coef` gives $\beta(x)$ per row. It is **deterministic** and does not
+# `varying_coefficients` gives $\beta(x)$ per row. It is **deterministic** and does not
 # look at the outcome. It is a property of the fitted model, not of the rows'
 # `Y` values.
 
 # %%
-beta_hat = flow.varying_coef(test, "Y")
+beta_hat = flow.varying_coefficients(test, "Y")
 beta_true = true_beta(test)
 corr = float(np.corrcoef(beta_hat, beta_true)[0, 1])
 beta0 = flow.nodes["Y"].shifts["T"].beta0.item()
@@ -254,12 +254,12 @@ axes[0].set_xlabel(r"true $\beta(x)$")
 axes[0].set_ylabel(r"fitted $\hat\beta(x)$")
 axes[0].set_title(f"recovery, corr = {corr:.3f}")
 
-plot_varying_coef(flow, test, "Y", by="X2", ax=axes[1])
+plot_varying_coefficients(flow, test, "Y", by="X2", ax=axes[1])
 x3_med = test["X3"].median()
 grid = np.linspace(test["X2"].min(), test["X2"].max(), 2)
 axes[1].plot(grid, B0 + B2 * grid + B3 * x3_med, "k--", lw=1)
 along_x2 = test.assign(X3=x3_med)
-gap_x2 = np.abs(flow.varying_coef(along_x2, "Y") - true_beta(along_x2)).max()
+gap_x2 = np.abs(flow.varying_coefficients(along_x2, "Y") - true_beta(along_x2)).max()
 print(f"X3 at its median: max |beta_hat - beta_true| along X2 = {gap_x2:.3f}")
 assert gap_x2 < 0.75, f"the fitted beta(X2) leaves the true line by {gap_x2:.3f}"
 axes[1].legend(["fitted", r"$\beta = 0$", "true"])
@@ -348,7 +348,7 @@ for propensity in (None, "ps"):
         seed=0,
         callbacks=EarlyStopping(),
     )
-    b = fc.varying_coef(c_test, "Y")
+    b = fc.varying_coefficients(c_test, "Y")
     centered = propensity is not None
     mae[centered] = float(np.abs(b - TAU).mean())
     print(
@@ -370,7 +370,7 @@ assert ratio >= 2, f"centering should at least halve the bias: {ratio:.2f}"
 # | you want | use | read it with |
 # |---|---|---|
 # | one interpretable effect | `LS("T")` | `ls_coefficients()` |
-# | an effect that varies with covariates | `VC(*modifiers, t="T")` | `varying_coef(df, node)` |
+# | an effect that varies with covariates | `VC(*modifiers, t="T")` | `varying_coefficients(df, node)` |
 # | the same under confounding + a misspecified prognostic part | `VC(..., propensity="ps")` | the same read-out |
 # | a shortlist of modifiers before you commit | `effect_modifier_scan` on a simple all-`LS` fit | its `flag` column, read as screening |
 #

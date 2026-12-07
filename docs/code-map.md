@@ -95,7 +95,7 @@ mechanics are in [fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 
-The read-out methods (`varying_coef`, `ls_coefficients`, `to_matrix`,
+The read-out methods (`varying_coefficients`, `ls_coefficients`, `to_matrix`,
 `intercept_contributions`, `design_matrix`, `shift_curve`) live here
 once and are methods of the flow through the mixin.
 
@@ -119,9 +119,9 @@ call imports it, never the package import.
 [`plot_dag()`][tramdag.plots.plot_dag],
 [`plot_marginals()`][tramdag.plots.plot_marginals],
 [`plot_training()`][tramdag.plots.plot_training] and
-[`plot_varying_coef()`][tramdag.plots.plot_varying_coef] each take `ax=` to
-draw into a given layout. `plot_dag` draws every edge by the term that owns
-it.
+[`plot_varying_coefficients()`][tramdag.plots.plot_varying_coefficients] each
+take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
+that owns it.
 
 ## What is *not* in the package
 

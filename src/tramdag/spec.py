@@ -758,8 +758,8 @@ class VaryingCoefficient(Term):
     ``beta0`` is not penalized. The network's output is zero-initialized and
     re-centered to mean zero over the training rows after the fit, so
     ``beta0`` is the main effect. Read the fitted effect out with
-    [`varying_coef`][tramdag.flow.CausalFlowDAG.varying_coef]. Only ``t``
-    owns its edge, so the treatment leads the parents; the modifiers may also
+    [`varying_coefficients`][tramdag.flow.CausalFlowDAG.varying_coefficients].
+    Only ``t`` owns its edge, so the treatment leads the parents; the modifiers may also
     appear in the node's other terms.
     ``docs/varying-coefficients.md`` is the guide.
 

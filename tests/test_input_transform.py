@@ -160,7 +160,7 @@ def test_mixed_node_transforms_only_its_own_term():
 
 
 def test_read_outs_use_the_transformed_inputs():
-    """``varying_coef`` and ``intercept_contributions`` see the fitted model."""
+    """``varying_coefficients`` and ``intercept_contributions`` see the fitted model."""
     rng = np.random.default_rng(2)
     n = 300
     x1, x2 = rng.normal(5, 3, n), rng.normal(-4, 2, n)
@@ -192,7 +192,7 @@ def test_read_outs_use_the_transformed_inputs():
         beta = vc.beta(nd.net_input(feats, ("x1",), "t"), len(df))
         parts = flow.intercept_contributions(df, "y")
         raw = nd.intercept.nets[0](nd.net_input(feats, ("x1",), "@I"))
-    np.testing.assert_allclose(flow.varying_coef(df, "y"), beta.numpy().ravel())
+    np.testing.assert_allclose(flow.varying_coefficients(df, "y"), beta.numpy().ravel())
     np.testing.assert_allclose(
         parts["contributions"]["x1"], (raw - raw.mean(0)).numpy(), atol=1e-6
     )

@@ -276,7 +276,7 @@ def test_public_names_import_from_package():
         EarlyStopping,
         plot_marginals,
         plot_training,
-        plot_varying_coef,
+        plot_varying_coefficients,
     )
 
 

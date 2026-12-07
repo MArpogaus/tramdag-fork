@@ -6,7 +6,7 @@ from importlib.metadata import version as _version
 from .callbacks import EarlyStopping
 from .flow import CausalFlowDAG
 from .nodes import Node
-from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coef
+from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coefficients
 from .spec import (
     CI,
     CS,
@@ -49,7 +49,7 @@ __all__ = [
     "plot_dag",
     "plot_marginals",
     "plot_training",
-    "plot_varying_coef",
+    "plot_varying_coefficients",
     "spec_from_dict",
     "spec_to_dict",
     "validate_and_sort",
