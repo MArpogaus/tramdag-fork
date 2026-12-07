@@ -827,7 +827,7 @@ class VaryingCoefficient(Term):
                 "VC(): propensity= names the propensity COLUMN of the training "
                 "frame (out-of-fold P(t=1|pa_t) per row), or is None; got "
                 f"{propensity!r}. Cross-fit the propensities outside, merge them "
-                "as a column and pass propensity='<column>'"
+                "as a column and pass propensity='<column>'."
             )
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)

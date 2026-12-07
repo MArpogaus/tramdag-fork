@@ -134,7 +134,7 @@ class VacaTriangle(DatasetDraws):
 
         Parameters
         ----------
-        mc_n : int, optional
+        mc_n : int
             Monte Carlo sample size; 0 for analytic only.
 
         Returns
