@@ -331,7 +331,7 @@ def test_warm_start_sets_beta0_to_the_classical_treatment_effect(ls_chain):
 
 
 def test_flow_warm_start_covers_the_vc_nodes_only(ls_chain):
-    """One call warm-starts each VC node; a flow without one gives an empty dict."""
+    """One call warm-starts each VC node; a flow without one raises."""
     df = ls_chain["draw"](1000, 3)
     spec = {
         "x1": ContinuousNode(I(transform="affine")),
@@ -343,4 +343,5 @@ def test_flow_warm_start_covers_the_vc_nodes_only(ls_chain):
     assert list(reports) == ["y"]
     assert flow.nodes["y"].shifts["t"].beta0.item() != 0.0
     plain = CausalFlowDAG({"x1": spec["x1"], "t": spec["t"]}, seed=0)
-    assert plain.warm_start(df) == {}
+    with pytest.raises(ValueError, match="the flow has no VC term to warm-start"):
+        plain.warm_start(df)

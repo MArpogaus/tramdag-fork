@@ -97,12 +97,7 @@ def _normalize_callbacks(cbs) -> list[Callback]:
         return []
     if isinstance(cbs, Callback) or callable(cbs):
         cbs = [cbs]
-    out = []
-    for cb in cbs:
-        if isinstance(cb, Callback):
-            out.append(cb)
-            continue
-        out.append(_FnCallback(cb))
+    out = [cb if isinstance(cb, Callback) else _FnCallback(cb) for cb in cbs]
     restoring = [type(cb).__name__ for cb in out if getattr(cb, "restore_best", False)]
     if len(restoring) > 1:
         raise ValueError(
@@ -404,9 +399,8 @@ class NodeFitMixin:
                 if col not in train_df.columns:
                     raise ValueError(
                         f"the centered VC on node {self.name!r} needs its "
-                        f"propensity column {col!r} in the training "
-                        "frame; compute P(t=1|pa_t) out of fold and "
-                        "merge it as a column"
+                        f"propensity column {col!r} in the training frame; "
+                        "compute P(t=1|pa_t) out of fold and merge it as a column"
                     )
                 m.check_column(self.name, col, train_df[col].to_numpy())
         return self.side_columns()
@@ -849,13 +843,20 @@ class FitMixin:
         -------
         dict[str, dict]
             The reports of the nodes with a ``VC`` term, keyed by node name.
-            The dict is empty when no node has one.
+
+        Raises
+        ------
+        ValueError
+            If no node has a ``VC`` term.
         """
-        return {
-            name: self.nodes[name].warm_start(train_df)
+        names = [
+            name
             for name, node_spec in self.spec.items()
             if any(isinstance(t, VaryingCoefficient) for t in node_spec.terms)
-        }
+        ]
+        if not names:
+            raise ValueError("the flow has no VC term to warm-start")
+        return {name: self.nodes[name].warm_start(train_df) for name in names}
 
     def fit(
         self,
@@ -974,9 +975,9 @@ class FitMixin:
         """
         if isinstance(optimizer, torch.optim.Optimizer):
             raise TypeError(
-                "optimizer= of CausalFlowDAG.fit is a factory f(node) -> "
-                "Optimizer or a dict of optimizers by node name; got one "
-                "optimizer instance for every node"
+                "optimizer= of CausalFlowDAG.fit is a factory f(node) -> Optimizer "
+                "or a dict of optimizers by node name; got one optimizer instance "
+                "for every node"
             )
         train_df, validation_data = _split_validation(
             train_df, validation_data, validation_split
