@@ -104,5 +104,6 @@ call. A new runtime dependency needs a discussion first. Guard: review of
 - A function stays under the complexity limits of complexipy (15 for
   framework code, 10 for examples and tests) and ruff `C90`. Split a function
   instead of raising a limit. Guard: the `complexipy` hooks.
-- The duplicated eight-line windows and the code lines of the largest file
-  may only shrink. Guard: the `ratchet` hook and `tools/ratchet.json`.
+- No block of eight or more lines repeats across modules, and no module
+  passes 1250 lines. Factor a shared helper instead. Guard: the
+  `pylint-size` hook (pylint `duplicate-code` and `too-many-lines`).

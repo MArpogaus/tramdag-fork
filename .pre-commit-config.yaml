@@ -115,11 +115,12 @@ repos:
     entry: python tools/check_comments.py
     language: python
     types: [python]
-  - id: ratchet
-    name: duplicates and file size stay at or below tools/ratchet.json
-    entry: python tools/check_ratchet.py
+  - id: pylint-size
+    name: no duplicated code and no module over 1250 lines
+    entry: pylint --disable=all --enable=duplicate-code,too-many-lines --min-similarity-lines=8 --max-module-lines=1250 --score=n src experiments tools
     language: python
-    files: ^(src|experiments|tools)/.*\.py$|^tools/ratchet\.json$
+    additional_dependencies: [pylint==4.0.10]
+    files: ^(src|experiments|tools)/.*\.py$
     pass_filenames: false
   - id: no-config-comments
     name: config files carry no comments
