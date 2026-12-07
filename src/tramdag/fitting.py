@@ -62,12 +62,10 @@ def _split_validation(
     validation_data: pd.DataFrame | None,
     validation_split: float | None,
 ):
-    """Resolve fit's validation arguments (the Keras rules).
+    """Resolve ``validation_split`` into the train and the validation frame.
 
-    ``validation_split`` takes the LAST fraction of ``train_df`` as
-    validation without shuffling, exactly like Keras: deterministic, no
-    hidden RNG. Side columns (a centered VC's propensities) are ordinary
-    columns of the frame, so they split with it.
+    Side columns (a centered VC's propensities) are ordinary columns of the
+    frame, so they split with it.
     """
     if validation_split is None:
         return train_df, validation_data
@@ -451,8 +449,7 @@ class NodeFitMixin:
         progress; learning-rate schedules, early stopping and best-weight
         restoration are the caller's, through ``optimizer`` and
         ``callbacks``; [`callbacks`][tramdag.callbacks] ships ``EarlyStopping``.
-        The ``VC`` penalty never enters ``history["train"]``, and a ``VC``
-        term is re-centered after the loop.
+        The ``VC`` penalty never enters ``history["train"]``.
 
         ``node.history`` accumulates across fits: ``"train"`` and ``"val"``
         hold one mean NLL per epoch, ``"val_epoch"`` the train epoch each
@@ -523,16 +520,11 @@ class NodeFitMixin:
         cannot half-mutate the node. A batch of one row is skipped: batch norm
         needs two rows and one row gives no gradient.
 
-        ``history["val_epoch"]`` holds the train epoch of each validation
-        entry. ``history`` accumulates across ``fit`` calls, so an unvalidated
-        fit would otherwise shift every later validation entry away from its
-        own epoch.
-
         Every callback runs at each epoch end, so a stop does not skip a
         monitoring callback. The learning rate is read after the callbacks, so
         a scheduler's decision for this epoch shows. ``on_fit_end`` runs before
-        the VC re-centering, so weights that a callback restores (such as
-        ``EarlyStopping``) still take part in it.
+        the VC re-centering that ends the fit, so weights that a callback
+        restores (such as ``EarlyStopping``) still take part in it.
 
         Raises
         ------
@@ -643,17 +635,13 @@ class NodeFitMixin:
 
         Notes
         -----
-        L-BFGS stops when one iteration lowers the NLL by less than 1e-9. On an
-        ill-conditioned NLL, for example a parent on a large raw scale next to a
-        rare level, this happens short of the optimum. Newton steps on the exact
-        Hessian then finish the fit. The coefficients are read while the node
-        is float64. The cast back to float32 loses about 1e-7 relative.
+        L-BFGS stops when one iteration lowers the NLL by less than 1e-9.
+        The coefficients are read while the node is float64.
 
-        float64 is a transient compute mode. The node is upcast for the fit,
-        and ``self.double()`` converts the parameters and the range buffers of
-        the transform in one call. Afterwards the node returns to float32, so
-        the stored model and ``save``/``load`` stay float32. Double precision
-        is what lets the line search resolve the optimum cleanly.
+        float64 is a transient compute mode: ``self.double()`` converts the
+        parameters and the range buffers of the transform in one call, and the
+        node returns to float32 afterwards, so the stored model and
+        ``save``/``load`` stay float32.
 
         ``stop_reason`` is what ended the run: ``"tolerance"`` when L-BFGS and
         the Newton steps stopped on their own, ``"max_iter"`` when the
@@ -910,10 +898,8 @@ class FitMixin:
             Validation rows, with the same columns as ``train_df``, by
             default None.
         validation_split : float | None, optional
-            Keras' rule: the LAST fraction of ``train_df`` becomes the
-            validation set, without shuffling, and only the remaining rows
-            train and calibrate. Shuffle the frame first if its row order
-            means anything. Mutually exclusive with ``validation_data``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit]. Shuffle the frame
+            first if its row order means anything.
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
@@ -924,9 +910,7 @@ class FitMixin:
             Unseeded with ``n_jobs > 1``, one seed is drawn from torch's
             global RNG; see the Notes.
         marginal_init : bool, optional
-            Start every simple intercept at its column's marginal, by default
-            ``False``. Applied only by the fit that calibrates a node. See
-            [`Node.fit`][tramdag.nodes.Node.fit].
+            As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : callable | dict | None, optional
             A factory ``f(node) -> Optimizer``, called once per node fit, for
             example ``lambda node: torch.optim.AdamW(node.parameters())``, or
@@ -956,10 +940,8 @@ class FitMixin:
         -----
         Without a ``seed``, ``n_jobs > 1`` draws one from torch's RNG, because
         forked workers would otherwise replay one RNG state. Every worker
-        gets this one seed. A centered VC
-        validates against the live propensity of its fitted treatment node, as
-        every query does. Those nodes therefore fit second. The callbacks
-        normalize once here, so an iterator of callbacks survives a single pass.
+        gets this one seed. The callbacks normalize once here, so an iterator
+        of callbacks survives a single pass.
 
         Raises
         ------
@@ -1087,8 +1069,7 @@ class FitMixin:
         epochs : int
             Passes over the data. Required; there is no default.
         learning_rate : float, optional
-            Adam step size of the default optimizer. The default (None) is
-            1e-2. Exclusive with ``optimizer``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         batch_size : int, optional
             Rows per gradient step, by default 512.
         validation_data : pd.DataFrame | None, optional
@@ -1096,8 +1077,7 @@ class FitMixin:
             ``VC`` validates against the live propensity of its treatment
             node.
         validation_split : float | None, optional
-            Keras' rule, as in ``fit``. Mutually exclusive with
-            ``validation_data``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints the summed NLLs every
             ``N`` epochs and on the final epoch.
@@ -1105,9 +1085,7 @@ class FitMixin:
             Seeds the minibatch shuffling, by default None. The row order of
             every epoch is that of ``fit`` with the same ``seed``.
         marginal_init : bool, optional
-            Start every simple intercept at its column's marginal, by default
-            ``False``. Applied only by the fit that calibrates a node. See
-            [`Node.fit`][tramdag.nodes.Node.fit].
+            As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : torch.optim.Optimizer | callable | None, optional
             A torch optimizer over ``flow.parameters()``, or a factory
             ``f(flow) -> Optimizer``. The default (None) is
@@ -1188,13 +1166,6 @@ class FitMixin:
             the per-node mean NLLs), ``seconds``, the fitted ``coefficients``
             as ``{node: {parent: array}}`` (a node without ``LS`` terms is
             absent), and ``nodes``, the per-node reports.
-
-        Notes
-        -----
-        The report holds the float64 values of the fit. The flow keeps float32
-        parameters, so ``ls_coefficients``, ``pmf`` and ``log_prob`` use these
-        values rounded to float32, about 1e-7 relative. Compare the report with
-        other software.
 
         Warns
         -----

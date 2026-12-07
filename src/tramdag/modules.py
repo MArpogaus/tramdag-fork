@@ -1,23 +1,11 @@
 """The term modules: one ``nn.Module`` per term, built from the term's spec class.
 
-A spec term ([`Term`][] subclass: ``LS``, ``CS``, ``VC``, ``I``) is plain
-data and carries the spec-level rules, and its ``module`` attribute is the
-class here that trains it (``LinearShift.module is LinearShiftModule``). A
-module is constructed from its term and the node's parent schema,
-``module(term, schema)`` (the intercept slot adds ``n_params``), holds the
-term's network and owns the runtime behaviour:
-``shift_value``/``theta_value``, ``post_init``, ``regularizer``, ``finalize``,
-``score_columns`` and the side-input contract. This module imports nothing
-from [`spec`][tramdag.spec]: it reads the schema, ``{parent: "continuous" |
-n_levels}``, and a term's ``parents`` and options, so ``spec`` can import it.
-
-A custom term is two classes: a [`ShiftModule`][tramdag.modules.ShiftModule]
-subclass with ``__init__(term, schema)`` and ``shift_value``, and a ``Term``
-subclass for the options and checks whose ``module`` is that class.
-
-The widths and the activation of every network are options of the term
-classes, written once in the signatures in [`spec`][tramdag.spec]; the modules
-here take what they are given.
+A module is constructed from its term and the node's parent schema,
+``module(term, schema)`` (the intercept slot adds ``n_params``). This module
+imports nothing from [`spec`][tramdag.spec]: it reads the schema,
+``{parent: "continuous" | n_levels}``, and a term's ``parents`` and options,
+so ``spec`` can import it. The architecture guide holds the term contract
+(docs/architecture.md).
 
 | Module | Network | Term |
 |--------------------------|-------------------------------------------|------|
@@ -28,9 +16,8 @@ here take what they are given.
 | `SimpleInterceptModule` | free parameter vector, no parent | `I()` |
 | `VaryingCoefficientModule` | `beta0` + penalized hidden stack to 1 | `VC` |
 
-Parent features: a continuous parent enters raw, in one column; an ordinal
-parent one-hot, in ``levels`` columns. ``ACTIVATIONS`` maps the activation
-names a term may name to their ``torch.nn`` classes.
+``ACTIVATIONS`` maps the activation names a term may name to their
+``torch.nn`` classes.
 """
 
 # %% imports ---------------------------------------------------------------------------

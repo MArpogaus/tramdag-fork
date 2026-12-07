@@ -1,11 +1,8 @@
 """Predefined ``fit`` callbacks: ``EarlyStopping``.
 
-A callback hooks one node's fit, or the whole flow's under ``fit_jointly``.
-``fit`` owns validation and progress printing; ``EarlyStopping`` reads the
-validation NLL that ``fit`` appends to ``node.history["val"]`` after every
-epoch. One ``callbacks=`` list is the whole registration; anything not
-covered here is a [`Callback`][tramdag.callbacks.Callback] subclass of your
-own (docs/fitting.md).
+[`Node.fit`][tramdag.nodes.Node.fit] holds the ``callbacks=`` contract.
+Anything not covered here is a [`Callback`][tramdag.callbacks.Callback]
+subclass of your own (docs/fitting.md).
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -28,8 +25,7 @@ def _last_val(target, cb: Callback) -> float:
     """Give the current epoch's validation NLL, summed over the hooked nodes.
 
     A stale entry from an earlier validated fit does not count: each node's
-    last entry must belong to its last train epoch (``history["val_epoch"]``
-    records which one it belongs to).
+    last entry must belong to its last train epoch.
     """
     total = 0.0
     for nd in _nodes(target):
@@ -53,9 +49,8 @@ class Callback:
     optimizer)`` runs after every epoch, once the epoch's train NLL is in
     ``model.history["train"]``; the fit stops after an epoch in which any
     callback returned ``True``. ``on_fit_end(model, optimizer)`` runs once
-    after the loop and **before** the VC re-centering, so a hook that swaps
-    the weights hands them to the re-centering. The
-    ``model`` argument is a node, or under
+    after the loop; [`Node.fit`][tramdag.nodes.Node.fit] says what follows it.
+    The ``model`` argument is a node, or under
     [`fit_jointly`][tramdag.flow.CausalFlowDAG.fit_jointly] the flow;
     ``flow.history["val"][-1]`` is then a dict ``{node: NLL}``, not a float.
     """
@@ -67,7 +62,7 @@ class Callback:
         """Run after every epoch; return ``True`` to stop the fit."""
 
     def on_fit_end(self, model, optimizer) -> None:
-        """Run once after the loop, before the VC re-centering."""
+        """Run once after the loop."""
 
 
 class EarlyStopping(Callback):
@@ -82,11 +77,10 @@ class EarlyStopping(Callback):
     validation NLL and also runs through the epochs before ``min_epochs``.
     With ``restore_best`` (the default)
     the weights of the best epoch are snapshotted and loaded back at fit
-    end, before the VC re-centering. With ``patience`` the fit also stops
+    end. With ``patience`` the fit also stops
     once the last improvement is that many epochs old; without it (the
     default) the fit runs its full epoch budget and only the restoration
-    happens. Reads ``node.history["val"]``, so the fit needs
-    ``validation_data=`` or ``validation_split=``.
+    happens.
 
     Parameters
     ----------
