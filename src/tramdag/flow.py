@@ -608,8 +608,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd, theta, shift, n = self._conditional(df, node, do)
         y = torch.tensor(np.array(grid), dtype=self._dtype, device=self.device)
         m = y.numel()
-        u0, ladj = nd.ut.forward(theta.repeat_interleave(m, 0), y.repeat(n))
-        log_p = StandardLogistic.log_prob(u0 + shift.repeat_interleave(m)) + ladj
+        log_p = nd.log_prob(
+            theta.repeat_interleave(m, 0), shift.repeat_interleave(m), y.repeat(n)
+        )
         return log_p.exp().view(n, m).cpu().numpy()
 
     @torch.no_grad()
