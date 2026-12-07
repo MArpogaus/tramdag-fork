@@ -51,28 +51,11 @@ them locally so a push cannot fail on formatting:
 pre-commit install --install-hooks -t pre-commit -t commit-msg
 ```
 
-## Module layout
+## Code style
 
-Every Python module reads in the same order, separated by `# %%` markers
-padded with dashes to column 88:
-
-```python
-# %% imports ---------------------------------------------------------------------------
-# %% global variables ------------------------------------------------------------------
-# %% private functions -----------------------------------------------------------------
-# %% public functions ------------------------------------------------------------------
-# %% private classes -------------------------------------------------------------------
-# %% public classes --------------------------------------------------------------------
-# %% alias -----------------------------------------------------------------------------
-# %% main ------------------------------------------------------------------------------
-```
-
-A module carries only the sections it has. These eight are the only section
-names. There are no sub-section banners of any other kind. Notebooks keep
-their narrative cell structure instead.
-
-Read [`docs/architecture.md`](docs/architecture.md) before you change
-anything in `src/tramdag/`.
+[`docs/style-python.md`](docs/style-python.md) holds the code rules and names
+the guard of each. Read [`docs/architecture.md`](docs/architecture.md) before
+you change anything in `src/tramdag/`.
 
 ## Notebooks
 

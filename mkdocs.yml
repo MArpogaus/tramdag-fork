@@ -30,6 +30,7 @@ nav:
   - Paper replication: paper-replication.md
   - Architecture: architecture.md
   - Code map: code-map.md
+  - Python style: style-python.md
   - Zuko upstream: zuko-upstream.md
   - References: references.md
 - Notebooks:
