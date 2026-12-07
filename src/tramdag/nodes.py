@@ -380,7 +380,12 @@ class Node(NodeFitMixin, nn.Module):
         return self
 
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
-        """``log p(x | pa)`` from the transform parameters and the shift."""
+        """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
+
+        This is the tensor-level term that the training loss differentiates,
+        through ``row_log_prob``. ``CausalFlowDAG.log_prob`` sums these terms
+        over the nodes per data-frame row and gives a numpy array.
+        """
         if self.kind == "continuous":
             u0, ladj = self.ut.forward(theta, x)
             return StandardLogistic.log_prob(u0 + shift) + ladj
