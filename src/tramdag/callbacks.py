@@ -172,7 +172,7 @@ class EarlyStopping(Callback):
         return self.patience is not None and epoch - self.best_epoch >= self.patience
 
     def on_fit_end(self, model, optimizer) -> None:
-        """Load the best weights back into the node (``restore_best`` only).
+        """Load the best weights back into the model (``restore_best`` only).
 
         A first finite NLL always beats inf, so no snapshot means that no epoch
         reached a finite validation NLL.
