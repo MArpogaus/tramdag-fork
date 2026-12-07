@@ -262,15 +262,15 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """Give the node's side columns: frozen from ``values``, else live.
 
         Training frames carry them as ordinary columns; queries recompute
-        them from the fitted flow (``ShiftModule.live_side``).
+        them from the fitted flow (``ShiftModule._live_side``).
         """
         out = {}
         for m in nd.shifts.values():
-            cols = m.side_columns()
+            cols = m._side_columns()
             if all(c in values for c in cols):
                 out.update({c: values[c] for c in cols})
             else:
-                out.update(m.live_side(self, values, n))
+                out.update(m._live_side(self, values, n))
         return out
 
     def _query_side_columns(self, nd: Node) -> list[str]:
@@ -280,7 +280,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         treatment nodes (which cannot be centered themselves, so one level
         is all there is).
         """
-        cols = [p for m in nd.shifts.values() for p in m.extra_columns(self)]
+        cols = [p for m in nd.shifts.values() for p in m._extra_columns(self)]
         return [c for c in dict.fromkeys(cols) if c not in nd.parents]
 
     @torch.no_grad()

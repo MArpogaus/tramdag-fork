@@ -50,9 +50,8 @@ constructor for the weights, `fit(seed=)` for the shuffle of every node,
   provenance. `load` requires a complete checkpoint and fails loudly
   otherwise.
 - The flow calibrates every node before the first fit and rolls the flags
-  back when a node refuses the frame. A term names, validates and recomputes
-  its own side columns through the `ShiftModule` hooks, and the flow fits the
-  binary propensity.
+  back when a node refuses the frame. The flow fits the binary propensity of a
+  centered `VC`.
 
 ## `modules.py`: the term modules
 

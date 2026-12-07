@@ -290,7 +290,7 @@ class ShiftModule(TermModule, ABC):
         """
         return {}
 
-    def side_columns(self) -> tuple[str, ...]:
+    def _side_columns(self) -> tuple[str, ...]:
         """Name the data-frame columns this term needs beyond the parents.
 
         Training reads them from ``train_df`` like any other column (so the
@@ -298,15 +298,15 @@ class ShiftModule(TermModule, ABC):
         """
         return ()
 
-    def check_column(self, node_name: str, col: str, values) -> None:
+    def _check_column(self, node_name: str, col: str, values) -> None:
         """Validate one side column's values at fit time."""
 
-    def live_side(self, flow, values: dict, n: int) -> dict:
+    def _live_side(self, flow, values: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
-    def extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize for ``live_side``."""
+    def _extra_columns(self, flow) -> list[str]:
+        """List the extra columns queries must tensorize for ``_live_side``."""
         return []
 
 
@@ -708,11 +708,11 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def side_columns(self) -> tuple[str, ...]:
+    def _side_columns(self) -> tuple[str, ...]:
         """Name the propensity column a centered term reads from the frame."""
         return (self.propensity_col,) if self.propensity_col else ()
 
-    def check_column(self, node_name: str, col: str, values) -> None:
+    def _check_column(self, node_name: str, col: str, values) -> None:
         """Propensities are probabilities."""
         if not ((values >= 0) & (values <= 1)).all():
             raise ValueError(
@@ -720,7 +720,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def live_side(self, flow, values: dict, n: int) -> dict:
+    def _live_side(self, flow, values: dict, n: int) -> dict:
         """Give the full-data propensity from the flow's own treatment node.
 
         Detached (no gradient reaches the treatment node from this node's
@@ -733,6 +733,6 @@ class VaryingCoefficientModule(ShiftModule):
         p1 = flow._propensity(flow.nodes[self.key], values, n).detach()
         return {self.propensity_col: p1}
 
-    def extra_columns(self, flow) -> list[str]:
+    def _extra_columns(self, flow) -> list[str]:
         """Give the treatment's parents (a treatment cannot be centered itself)."""
         return list(flow.nodes[self.key].parents) if self.propensity_col else []

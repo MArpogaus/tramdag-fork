@@ -86,7 +86,6 @@ classDiagram
         regularizer() -> Tensor | None
         finalize(node, feats)
         score_columns(node, feats, dlds)
-        side_columns() / check_column() / live_side() / extra_columns()
     }
     class InterceptModule {
         __init__(term, schema, n_params): intercept_module picks the class

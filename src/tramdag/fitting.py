@@ -381,9 +381,9 @@ class _FnCallback(Callback):
 class NodeFitMixin:
     """The two fitting paths of one node, mixed into [`Node`][tramdag.nodes.Node]."""
 
-    def side_columns(self) -> list[str]:
+    def _side_columns(self) -> list[str]:
         """Name the frame columns the node's terms need beyond the parents."""
-        cols = [c for m in self.shifts.values() for c in m.side_columns()]
+        cols = [c for m in self.shifts.values() for c in m._side_columns()]
         return list(dict.fromkeys(cols))
 
     def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
@@ -395,15 +395,15 @@ class NodeFitMixin:
         the column out of fold.
         """
         for m in self.shifts.values():
-            for col in m.side_columns():
+            for col in m._side_columns():
                 if col not in train_df.columns:
                     raise ValueError(
                         f"the centered VC on node {self.name!r} needs its "
                         f"propensity column {col!r} in the training frame; "
                         "compute P(t=1|pa_t) out of fold and merge it as a column"
                     )
-                m.check_column(self.name, col, train_df[col].to_numpy())
-        return self.side_columns()
+                m._check_column(self.name, col, train_df[col].to_numpy())
+        return self._side_columns()
 
     def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
         """Give ``log p(x | pa)`` per row of already tensorized columns.
@@ -412,7 +412,7 @@ class NodeFitMixin:
         columns, each shape ``(n,)``.
         """
         n = len(values[self.name])
-        feats = self.features(values) | {c: values[c] for c in self.side_columns()}
+        feats = self.features(values) | {c: values[c] for c in self._side_columns()}
         theta, shift = self.theta_shift(feats, n)
         return self.log_prob(theta, shift, values[self.name])
 
@@ -423,7 +423,7 @@ class NodeFitMixin:
         ``df`` holds the node's column, its parents' columns and its side
         columns (a centered VC's propensity).
         """
-        values = self.tensorize(df, (self.name, *self.parents, *self.side_columns()))
+        values = self.tensorize(df, (self.name, *self.parents, *self._side_columns()))
         return float(-self.row_log_prob(values).mean())
 
     def fit(
@@ -1005,7 +1005,7 @@ class FitMixin:
             ),
         )
         self._calibrate(train_df, marginal_init=marginal_init)
-        later = [n for n in self.order if self.nodes[n].side_columns()]
+        later = [n for n in self.order if self.nodes[n]._side_columns()]
         if validation_data is None:
             later = []
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
@@ -1051,7 +1051,7 @@ class FitMixin:
         nd = self.nodes[name]
         cols = dict.fromkeys([*nd.parents, *self._query_side_columns(nd)])
         live = self._side_feats(nd, self._tensorize(df, list(cols)), len(df))
-        return df.assign(**{c: live[c].cpu().numpy() for c in nd.side_columns()})
+        return df.assign(**{c: live[c].cpu().numpy() for c in nd._side_columns()})
 
     def fit_jointly(
         self,
@@ -1137,7 +1137,7 @@ class FitMixin:
         self._check_frames(train_df, validation_data)
         self._calibrate(train_df, marginal_init=marginal_init)
         nodes = [self.nodes[name] for name in self.order]
-        side = [c for nd in nodes for c in nd.side_columns()]
+        side = [c for nd in nodes for c in nd._side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
         generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
