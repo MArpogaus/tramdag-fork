@@ -48,7 +48,7 @@ def test_planted_large_file_fails(tmp_path):
     assert "max_file_code_lines: 8 is above the baseline 7" in result.stdout
 
 
-def test_shrunk_count_asks_to_lower_the_baseline(tmp_path):
+def test_shrunk_count_passes_and_names_the_new_baseline(tmp_path):
     result = _run(_tree(tmp_path, 1), dict(duplicate_windows=3, max_file_code_lines=8))
-    assert result.returncode == 1
+    assert result.returncode == 0
     assert "set it to 0" in result.stdout

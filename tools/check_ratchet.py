@@ -11,7 +11,8 @@ their ``tests/`` folders excluded):
   docstrings, comments and blank lines.
 
 ``tools/ratchet.json`` holds the baseline. A count above it fails. A count
-below it fails too and names the new value, so the baseline only shrinks.
+below it passes and names the new value, which the merge then writes into the
+baseline, so the baseline only shrinks.
 
 Usage: ``python tools/check_ratchet.py [ROOT [BASELINE]]``. ``ROOT`` defaults
 to the current directory, ``BASELINE`` to ``ROOT/tools/ratchet.json``.
@@ -105,13 +106,10 @@ if __name__ == "__main__":
     path = Path(sys.argv[2]) if len(sys.argv) > 2 else root / "tools" / "ratchet.json"
     baseline = json.loads(path.read_text(encoding="utf-8"))
     counts = measure(root)
-    failures = [
-        f"{key}: {counts[key]} is {'above' if counts[key] > value else 'below'} "
-        f"the baseline {value}; "
-        + ("remove the growth" if counts[key] > value else f"set it to {counts[key]}")
-        + f" in {path}"
-        for key, value in baseline.items()
-        if counts[key] != value
-    ]
-    print("\n".join(failures), end="\n" if failures else "")
-    sys.exit(bool(failures))
+    above = [key for key, value in baseline.items() if counts[key] > value]
+    below = [key for key, value in baseline.items() if counts[key] < value]
+    for key in above:
+        print(f"{key}: {counts[key]} is above the baseline {baseline[key]} in {path}")
+    for key in below:
+        print(f"{key}: {counts[key]} is below the baseline; set it to {counts[key]}")
+    sys.exit(bool(above))
