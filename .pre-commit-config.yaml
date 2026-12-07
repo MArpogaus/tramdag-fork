@@ -115,6 +115,12 @@ repos:
     entry: python tools/check_comments.py
     language: python
     types: [python]
+  - id: ratchet
+    name: duplicates and file size stay at or below tools/ratchet.json
+    entry: python tools/check_ratchet.py
+    language: python
+    files: ^(src|experiments|tools)/.*\.py$|^tools/ratchet\.json$
+    pass_filenames: false
   - id: no-config-comments
     name: config files carry no comments
     entry: (^|\s)#(?! v\d+\.\d+\.\d+$)
