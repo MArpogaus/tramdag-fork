@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from graphlib import CycleError, TopologicalSorter
 
 from .modules import (
     ComplexShiftModule,
@@ -201,8 +202,8 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
             seen.add(p)
 
 
-def _kahn_sort(spec: dict[str, NodeSpec]) -> list[str]:
-    """Topologically sort the nodes with Kahn's algorithm.
+def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
+    """Topologically sort the nodes with ``graphlib.TopologicalSorter``.
 
     Dependencies are ``pa(x_i)``, the union of all term parents. Ready
     nodes are emitted in sorted batches, so the order is deterministic.
@@ -212,17 +213,20 @@ def _kahn_sort(spec: dict[str, NodeSpec]) -> list[str]:
     ValueError
         If the graph has a cycle.
     """
-    remaining = {name: set(node_parents(node)) for name, node in spec.items()}
+    sorter = TopologicalSorter(
+        {name: node_parents(node) for name, node in spec.items()}
+    )
+    try:
+        sorter.prepare()
+    except CycleError as err:
+        raise ValueError(
+            f"graph has a cycle among {sorted(set(err.args[1]))}"
+        ) from None
     order: list[str] = []
-    while remaining:
-        ready = sorted(n for n, deps in remaining.items() if not deps)
-        if not ready:
-            raise ValueError(f"graph has a cycle among {sorted(remaining)}")
-        for n in ready:
-            order.append(n)
-            del remaining[n]
-        for deps in remaining.values():
-            deps.difference_update(ready)
+    while sorter.is_active():
+        ready = sorted(sorter.get_ready())
+        order.extend(ready)
+        sorter.done(*ready)
     return order
 
 
@@ -318,7 +322,7 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
     """
     for name, node in spec.items():
         _check_node(name, node, spec)
-    return _kahn_sort(spec)
+    return _topological_order(spec)
 
 
 def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
