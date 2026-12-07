@@ -801,8 +801,9 @@ class VaryingCoefficient(Term):
     Raises
     ------
     ValueError
-        If ``t`` is also a modifier, if ``penalty`` is negative or if
-        ``propensity`` is neither a string nor None.
+        If ``t`` is also a modifier or if ``penalty`` is negative.
+    TypeError
+        If ``propensity`` is neither a string nor None.
     """
 
     name = "VC"
@@ -822,11 +823,11 @@ class VaryingCoefficient(Term):
         if penalty < 0:
             raise ValueError(f"VC(): penalty must be >= 0, got {penalty!r}")
         if propensity is not None and not isinstance(propensity, str):
-            raise ValueError(
+            raise TypeError(
                 "VC(): propensity= names the propensity COLUMN of the training "
                 "frame (out-of-fold P(t=1|pa_t) per row), or is None; got "
                 f"{propensity!r}. Cross-fit the propensities outside, merge them "
-                "as a column and pass propensity='<column>'."
+                "as a column and pass propensity='<column>'"
             )
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)

@@ -73,7 +73,7 @@ def test_propensity_validation():
     }
     with pytest.raises(ValueError, match="chained"):
         validate_and_sort(chained)
-    with pytest.raises(ValueError, match="COLUMN"):
+    with pytest.raises(TypeError, match="COLUMN"):
         VC("X", propensity=True, t="T")
     collides = {
         "X": ContinuousNode(),
