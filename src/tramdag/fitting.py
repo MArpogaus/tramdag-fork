@@ -794,9 +794,10 @@ class FitMixin:
             ``best``, true in one epoch: the best epoch of ``EarlyStopping``
             (``node.history["best_epoch"]``), else the last epoch. The node
             holds the weights of that epoch unless ``restore_best`` is False.
-            The minimum of ``val`` is not the best epoch when ``min_delta`` is
-            above 0. A node that no ``fit`` trained has no rows, and a node
-            that stopped early does not repeat its last entry.
+            The minimum of ``val`` need not be the best epoch (``min_delta``,
+            ``smoothing``, ``min_epochs``). A node that no ``fit`` trained has
+            no rows, and a node that stopped early does not repeat its last
+            entry.
         """
         frames = []
         for name, nd in self.nodes.items():
