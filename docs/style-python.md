@@ -83,7 +83,7 @@ holds the setup and the reasons behind the tooling.
 - Validate a causal feature against known truth, never against "runs". Guard:
   review.
 - A fix comes with a test that fails without it. Guard: review.
-- Mark a long fit `@pytest.mark.slow`, except the fit that is a feature's
+- Mark a long fit with `pytest.mark.slow`, except the fit that is a feature's
   acceptance measurement. Guard: review.
 - Numerics stay bit-identical. Guard: `tests/test_statedict_stability.py` and
   the `replications` pre-push hook.
