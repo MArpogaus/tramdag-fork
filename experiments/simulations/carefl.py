@@ -34,15 +34,13 @@ uv run python -m simulations.carefl --out data/carefl --seed 42
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-import argparse
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ._common import DatasetDraws, clamp, resolve_latents
+from ._common import DatasetDraws, clamp, parse_args, resolve_latents, write_dataset
 
 # %% global variables ------------------------------------------------------------------
 X_OBS = {"x1": 2.00, "x2": 1.50, "x3": 5.0875, "x4": -0.5}
@@ -53,22 +51,9 @@ _SCALE = 1.0 / np.sqrt(2.0)
 # %% public functions ------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> None:
     """Regenerate the frozen CSV files of this data-generating process."""
-    p = argparse.ArgumentParser(description="Generate the CAREFL benchmark data.")
-    p.add_argument("--out", type=Path, default=Path("data/carefl"))
-    p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--n-obs", type=int, default=5000)
-    p.add_argument("--force", action="store_true", help="overwrite an existing folder")
-    args = p.parse_args(argv)
-    if args.out.exists() and not args.force:
-        raise SystemExit(
-            f"{args.out} exists: the frozen data is a contract. A new seed or new "
-            "equations belong in a NEW folder (--out); pass --force to overwrite."
-        )
-
+    args = parse_args("Generate the CAREFL benchmark data.", Path("data/carefl"), argv)
     gen = Carefl4(seed=args.seed)
-    args.out.mkdir(parents=True, exist_ok=True)
     obs = gen.observational(args.n_obs)
-    obs.to_csv(args.out / "obs.csv", index=False)
 
     truth = {
         "source": "arXiv:2503.16206 App. C.2 (orig. Khemakhem 2021 Fig. 5)",
@@ -82,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         },
         **gen.true_cf_curves(),
     }
-    (args.out / "truth.json").write_text(json.dumps(truth, indent=2) + "\n")
+    write_dataset(args.out, obs, truth)
     print(
         f"[carefl] n={len(obs)}  cf sanity: "
         f"x3_cf(do x2=1.5)={gen.true_counterfactual(X_OBS, {'x2': 1.5})['x3']:.3f} "
@@ -112,24 +97,7 @@ class Carefl4(DatasetDraws):
         do: dict[str, float] | None = None,
         latents: dict[str, np.ndarray] | None = None,
     ) -> pd.DataFrame:
-        """Simulate the SCM, with optional interventions and reused latents.
-
-        Parameters
-        ----------
-        n : int | None, optional
-            Number of rows, by default ``None``. Then ``latents`` sets the count.
-        rng : np.random.Generator | None, optional
-            Random source, by default ``None``.
-        do : dict[str, float] | None, optional
-            Variables to hold at a fixed value, by default ``None``.
-        latents : dict[str, np.ndarray] | None, optional
-            Latent values to reuse, by default ``None``. Then they are drawn fresh.
-
-        Returns
-        -------
-        pd.DataFrame
-            One column per variable.
-        """
+        """Simulate the SCM as in ``DatasetDraws.simulate``."""
         do = do or {}
         latents, n = resolve_latents(self, n, rng, latents)
 
