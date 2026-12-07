@@ -497,9 +497,9 @@ class Term:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
 
         The tag is the term's name. ``joint`` says whether the term is one
-        network over several parents; it comes from the term, not from its
-        parent count, because a ``VC`` has a treatment plus modifiers and is
-        not one network over them.
+        network over several parents. The base class sets it when the term has
+        more than one parent; a subclass overrides the method where that is
+        wrong.
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
@@ -797,7 +797,8 @@ class VaryingCoefficient(Term):
     Raises
     ------
     ValueError
-        If ``t`` is also a modifier or if ``penalty`` is negative.
+        If ``t`` is also a modifier, if ``penalty`` is negative or if
+        ``propensity`` is neither a string nor None.
     """
 
     name = "VC"
@@ -816,6 +817,13 @@ class VaryingCoefficient(Term):
     ):
         if penalty < 0:
             raise ValueError(f"VC(): penalty must be >= 0, got {penalty!r}")
+        if propensity is not None and not isinstance(propensity, str):
+            raise ValueError(
+                "VC(): propensity= names the propensity COLUMN of the training "
+                "frame (out-of-fold P(t=1|pa_t) per row), or is None; got "
+                f"{propensity!r}. Cross-fit the propensities outside, merge them "
+                "as a column and pass propensity='<column>'."
+            )
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
@@ -848,20 +856,12 @@ class VaryingCoefficient(Term):
         Raises
         ------
         ValueError
-            If the centering column is malformed or collides with a node,
-            the treatment is a multi-level ordinal, or centering meets a
-            continuous or an itself-centered treatment.
+            If the centering column collides with a node, the treatment is a
+            multi-level ordinal, or centering meets a continuous or an
+            itself-centered treatment.
         """
         t = self.parents[0]
         t_node = spec[t]
-        if self.propensity is not None and not isinstance(self.propensity, str):
-            raise ValueError(
-                f"node {name!r}: VC(propensity=) names the propensity COLUMN of "
-                "the training frame (out-of-fold P(t=1|pa_t) per row), or is "
-                f"None; got {self.propensity!r}. Cross-fit the propensities "
-                "outside, merge them as a column and pass "
-                "propensity='<column>'."
-            )
         if self.propensity and self.propensity in spec:
             raise ValueError(
                 f"node {name!r}: the propensity column {self.propensity!r} "
