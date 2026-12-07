@@ -13,7 +13,7 @@ mpl.use("Agg")
 
 from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode, plot_dag
 from tramdag.callbacks import EarlyStopping
-from tramdag.plots import plot_marginals, plot_training, plot_varying_coef
+from tramdag.plots import plot_marginals, plot_training, plot_varying_coefficients
 
 
 # %% private functions -----------------------------------------------------------------
@@ -158,7 +158,7 @@ def test_plots_draw_into_given_axes_and_take_a_style(ls_chain):
 
 
 def test_plot_varying_coef_draws_the_vc_effect(ls_chain):
-    """One line of beta along the modifier, as varying_coef gives it."""
+    """One line of beta along the modifier, as varying_coefficients gives it."""
     import numpy as np
 
     rng = np.random.default_rng(0)
@@ -172,10 +172,10 @@ def test_plot_varying_coef_draws_the_vc_effect(ls_chain):
         "y": ContinuousNode(LS("x") + VC("x", t="t")),
     }
     flow = CausalFlowDAG(spec, seed=0).fit(df, epochs=2, seed=0)
-    ax = plot_varying_coef(flow, df, "y", by="x")
+    ax = plot_varying_coefficients(flow, df, "y", by="x")
     line = ax.get_lines()[0]
     grid = pd.DataFrame({"x": line.get_xdata()})
-    assert np.allclose(line.get_ydata(), flow.varying_coef(grid, "y"))
+    assert np.allclose(line.get_ydata(), flow.varying_coefficients(grid, "y"))
 
 
 @pytest.mark.parametrize("by", ["t", "zz"])
@@ -191,7 +191,7 @@ def test_plot_varying_coef_refuses_a_non_modifier(by):
     }
     flow = CausalFlowDAG(spec, seed=0).fit(df, epochs=1, seed=0)
     with pytest.raises(ValueError, match="not a modifier"):
-        plot_varying_coef(flow, df, "y", by=by)
+        plot_varying_coefficients(flow, df, "y", by=by)
 
 
 def test_plot_training_survives_a_diverged_epoch(ls_chain):
@@ -205,3 +205,103 @@ def test_plot_training_survives_a_diverged_epoch(ls_chain):
     lo, hi = plot_training(flow).get_ylim()
     assert math.isfinite(lo)
     assert math.isfinite(hi)
+
+
+def _long_name_spec():
+    return {
+        "age_at_baseline": ContinuousNode(),
+        "severity_grade_at_week_twelve": OrdinalNode(6, LS("age_at_baseline")),
+        "outcome": ContinuousNode(
+            CS("age_at_baseline", "severity_grade_at_week_twelve")
+        ),
+    }
+
+
+@pytest.mark.parametrize("given_ax", [False, True])
+@pytest.mark.parametrize("font_scale", [1.0, 2.5])
+def test_plot_dag_node_text_fits_its_box_at_any_font_scale(font_scale, given_ax):
+    """Name and kind label of every node lie inside the node's patch."""
+    import matplotlib.pyplot as plt
+
+    spec = _long_name_spec()
+    style = {"font_scale": font_scale}
+    if given_ax:
+        fig, ax = plt.subplots(figsize=(6.5, 2.6))
+        plot_dag(spec, ax=ax, style=style)
+    else:
+        ax = plot_dag(spec, style=style)
+        fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    node_patches = ax.patches[: len(spec)]
+    kinds = {"continuous", "ordinal · 6 levels"}
+    node_texts = [t for t in ax.texts if t.get_text() in set(spec) | kinds]
+    assert len(node_texts) == 2 * len(spec)
+    for i, name in enumerate(spec):
+        box = node_patches[i].get_window_extent(renderer)
+        for text in node_texts[2 * i : 2 * i + 2]:
+            ext = text.get_window_extent(renderer)
+            assert box.x0 <= ext.x0 + 1e-6, (name, text)
+            assert ext.x1 <= box.x1 + 1e-6, (name, text)
+            assert box.y0 <= ext.y0 + 1e-6, (name, text)
+            assert ext.y1 <= box.y1 + 1e-6, (name, text)
+    axes_box = ax.get_window_extent(renderer)
+    for patch in node_patches:
+        box = patch.get_window_extent(renderer)
+        assert axes_box.x0 <= box.x0 + 1e-6
+        assert box.x1 <= axes_box.x1 + 1e-6
+        assert axes_box.y0 <= box.y0 + 1e-6
+        assert box.y1 <= axes_box.y1 + 1e-6
+    legend_box = ax.get_legend().get_window_extent(renderer)
+    assert not any(
+        legend_box.overlaps(p.get_window_extent(renderer)) for p in node_patches
+    )
+    edge_labels = [t for t in ax.texts if t not in node_texts]
+    assert edge_labels
+    assert not any(
+        legend_box.overlaps(t.get_window_extent(renderer)) for t in edge_labels
+    )
+    plt.close(fig)
+
+
+def _complete_dag_spec(n=5):
+    from tramdag import spec_from_dict
+
+    names = [chr(ord("a") + i) for i in range(n)]
+    return spec_from_dict(
+        {
+            name: {
+                "kind": "continuous",
+                "terms": [{"term": "I", "parents": [], "options": {}}]
+                + [{"term": "LS", "parents": [p], "options": {}} for p in names[:i]],
+            }
+            for i, name in enumerate(names)
+        },
+        strict=False,
+    )
+
+
+def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
+    """Five nodes, all edges: labels apart, off other arcs, arcs off nodes."""
+    from tramdag.plots import _arc, _bulges, _dag_edges, _hits, _layout
+
+    spec = _complete_dag_spec()
+    ax = plot_dag(spec)
+    labels = np.array(
+        [t.get_position() for t in ax.texts if t.get_text() == "LS"], dtype=float
+    )
+    assert len(labels) == 10
+    apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
+    assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
+    pos, layer_dx = _layout(spec)
+    edges, _ = _dag_edges(spec, "edge")
+    bulges = _bulges(spec, pos, layer_dx, edges, 1.0)
+    along = np.linspace(0, 1, 200)
+    for edge, bulge in bulges.items():
+        arc = _arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
+        assert not _hits(spec, pos, arc, 1.0, edge[:2]), edge
+        at = _arc(pos, edge, bulge, [0.62])[0]
+        for other, other_bulge in bulges.items():
+            if other is not edge:
+                gap = np.hypot(*(_arc(pos, other, other_bulge, along) - at).T).min()
+                assert gap > 0.2, (edge[:2], other[:2])

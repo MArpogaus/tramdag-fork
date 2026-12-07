@@ -90,7 +90,7 @@ def plot_interventional(generator, flow, config, truth, path, title) -> dict:
         sampled = flow.sample(
             config["n_compare"], do={"x2": value}, seed=config["sample_seed"]
         )
-        continuous_density(ax, dgp["x3"], sampled["x3"])
+        continuous_density(ax, dgp["x3"], sampled["x3"], config["density_points"])
         ax.set_title(f"do($x_2$ = {value:g})")
         ax.set_xlabel("$x_3$")
 

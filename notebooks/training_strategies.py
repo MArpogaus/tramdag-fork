@@ -246,15 +246,15 @@ class Plateau(Callback):
         self.factor, self.patience = factor, patience
         self.scheduler = None
 
-    def on_fit_begin(self, node, optimizer):
+    def on_fit_begin(self, model, optimizer):
         """Build the scheduler here: the node's optimizer exists only now."""
         self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, factor=self.factor, patience=self.patience
         )
 
-    def on_epoch_end(self, node, epoch, optimizer):
+    def on_epoch_end(self, model, epoch, optimizer):
         """Step the scheduler, and stop once the rate has bottomed out."""
-        self.scheduler.step(node.history["val"][-1])
+        self.scheduler.step(model.history["val"][-1])
         return optimizer.param_groups[0]["lr"] < 1e-5
 
 

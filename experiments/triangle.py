@@ -24,8 +24,6 @@ uv run python -m triangle atan-cs
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-from functools import partial
-
 from common import (
     cli,
     figure_specs,
@@ -34,15 +32,7 @@ from common import (
     save_metrics,
     write_report,
 )
-from helpers import (
-    compare_do_x1,
-    cs_curve_error,
-    fit_paper,
-    framework_figures,
-    plot_trajectories,
-    snapshot,
-    true_coefficients,
-)
+from helpers import fit_triangle
 from simulations.triangle import TriangleContinuous
 
 
@@ -54,56 +44,18 @@ def run(variant: str) -> dict:
     figs = figure_specs(config)
 
     generator = TriangleContinuous(f=config["f"], seed=config["dgp_seed"])
-    print(
-        f"fitting triangle/{config['f']} with a {config['shift']} shift on "
-        f"n={config['n_train']} for {config['fit_kwargs']['epochs']} epochs "
-        f"at lr {config['learning_rate']:g} ..."
-    )
-    train = generator.observational(config["n_train"])
-    val = generator.observational(config["n_val"], seed_offset=1)
-    flow, trajectory, fit_seconds = fit_paper(
-        train,
-        val,
+    _, metrics, figures, truths = fit_triangle(
+        generator,
         config,
         out,
-        record=partial(snapshot, shift=config["shift"]),
+        figs,
+        (
+            f"fitting triangle/{config['f']} with a {config['shift']} shift on "
+            f"n={config['n_train']} for {config['fit_kwargs']['epochs']} epochs "
+            f"at lr {config['learning_rate']:g} ..."
+        ),
+        ordinal_levels={},
     )
-
-    figures = framework_figures(flow, val, out, figs, config["sample_seed"])
-    truths = true_coefficients(config)
-    plot_trajectories(
-        trajectory,
-        truths,
-        out / "plots" / "coefficients.png",
-        figs["coefficients.png"]["title"],
-    )
-    figures.append("coefficients.png")
-
-    metrics = {key: value for key, value in trajectory[-1].items() if key != "epoch"}
-    metrics["val_nll_x3"] = float(flow.nll(val)["x3"])
-    metrics["fit_seconds"] = fit_seconds
-
-    if config["shift"] == "cs":
-        metrics["cs_curve_max_abs_err"] = cs_curve_error(
-            flow,
-            generator,
-            config,
-            out,
-            figs["cs_curve.png"]["title"],
-        )
-        figures.append("cs_curve.png")
-
-    metrics.update(
-        compare_do_x1(
-            generator,
-            flow,
-            config,
-            out,
-            ordinal_levels={},
-            title=figs["distributions.png"]["title"],
-        )
-    )
-    figures.append("distributions.png")
 
     save_metrics(out, metrics)
     write_report(

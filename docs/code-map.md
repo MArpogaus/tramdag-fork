@@ -16,7 +16,7 @@ tensors, so it serializes and compares without torch.
 | [`SI()`][tramdag.spec.SI] / [`CI()`][tramdag.spec.CI] / [`Intercept`][tramdag.spec.Intercept] | `Intercept` (`I`) is the one intercept class. `SI` and `CI` are its two spellings with the arity checked. |
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
-| [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation plus Kahn topological sort. The order makes the flow triangular. Kahn's sort emits ready nodes in sorted batches, so the order is deterministic. |
+| [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular. The sort emits ready nodes in sorted batches, so the order is deterministic. |
 | [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`). |
 
 ## `transforms.py`: the monotone map h and the ordinal transform
@@ -50,9 +50,8 @@ constructor for the weights, `fit(seed=)` for the shuffle of every node,
   provenance. `load` requires a complete checkpoint and fails loudly
   otherwise.
 - The flow calibrates every node before the first fit and rolls the flags
-  back when a node refuses the frame. A term names, validates and recomputes
-  its own side columns through the `ShiftModule` hooks, and the flow fits the
-  binary propensity.
+  back when a node refuses the frame. The flow fits the binary propensity of a
+  centered `VC`.
 
 ## `modules.py`: the term modules
 
@@ -95,7 +94,7 @@ mechanics are in [fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 
-The read-out methods (`varying_coef`, `ls_coefficients`, `to_matrix`,
+The read-out methods (`varying_coefficients`, `ls_coefficients`, `to_matrix`,
 `intercept_contributions`, `design_matrix`, `shift_curve`) live here
 once and are methods of the flow through the mixin.
 
@@ -119,9 +118,9 @@ call imports it, never the package import.
 [`plot_dag()`][tramdag.plots.plot_dag],
 [`plot_marginals()`][tramdag.plots.plot_marginals],
 [`plot_training()`][tramdag.plots.plot_training] and
-[`plot_varying_coef()`][tramdag.plots.plot_varying_coef] each take `ax=` to
-draw into a given layout. `plot_dag` draws every edge by the term that owns
-it.
+[`plot_varying_coefficients()`][tramdag.plots.plot_varying_coefficients] each
+take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
+that owns it.
 
 ## What is *not* in the package
 

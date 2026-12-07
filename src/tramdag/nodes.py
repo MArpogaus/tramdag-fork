@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import pickle
+import warnings
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,27 @@ from .transforms import (
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["Node"]
+
+UNSCALED_LIMIT = 10.0
+
+
+# %% private functions -----------------------------------------------------------------
+def _unscaled_parents(
+    node_spec: NodeSpec, schema: dict[str, str | int], train_df: pd.DataFrame
+) -> list[str]:
+    """List the continuous parents a network reads raw while far from unit scale.
+
+    A network term reads its parents (a ``VC`` its modifiers) through its own
+    ``input_transform``. A parent is listed when a term without one reads it
+    and its training column has a magnitude above ``UNSCALED_LIMIT``.
+    """
+    names = {}
+    for term in node_spec.terms:
+        if term.name not in ("I", "CS", "VC") or term.input_transform is not None:
+            continue
+        read = term.parents[1:] if term.name == "VC" else term.parents
+        names.update(dict.fromkeys(p for p in read if schema[p] == "continuous"))
+    return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 
 # %% public functions ------------------------------------------------------------------
@@ -327,9 +349,26 @@ class Node(NodeFitMixin, nn.Module):
         Node
             ``self``.
         """
+        return self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
+
+    def _calibrate(
+        self, train_df: pd.DataFrame, *, marginal_init: bool, stacklevel: int
+    ) -> Node:
+        """Calibrate once; warnings point ``stacklevel`` frames above this method."""
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
+        unscaled = _unscaled_parents(self.node_spec, self.schema, train_df)
+        if unscaled:
+            warnings.warn(
+                f"node {self.name!r}: a network term reads the continuous "
+                f"parent(s) {unscaled!r} raw, with values above "
+                f"{UNSCALED_LIMIT:g} in magnitude; pass "
+                "input_transform='standardize' to the term so the network "
+                "sees inputs near unit scale",
+                UserWarning,
+                stacklevel=stacklevel,
+            )
         self.intercept.calibrate_intercept(train_df, train_df[self.name], self.ut)
         for m in self.shifts.values():
             m.calibrate(train_df)
@@ -341,7 +380,12 @@ class Node(NodeFitMixin, nn.Module):
         return self
 
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
-        """``log p(x | pa)`` from the transform parameters and the shift."""
+        """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
+
+        This is the tensor-level term that the training loss differentiates,
+        through ``row_log_prob``. ``CausalFlowDAG.log_prob`` sums these terms
+        over the nodes per data-frame row and gives a numpy array.
+        """
         if self.kind == "continuous":
             u0, ladj = self.ut.forward(theta, x)
             return StandardLogistic.log_prob(u0 + shift) + ladj
@@ -379,7 +423,7 @@ class Node(NodeFitMixin, nn.Module):
         otherwise); a term with an ``input_transform`` gets its continuous
         parent columns transformed with the statistics frozen at
         calibration. Every network input goes through here, training and
-        the read-outs (``varying_coef``, ``intercept_contributions``) alike,
+        the read-outs (``varying_coefficients``, ``intercept_contributions``) alike,
         so the model seen at inference is the model that was fitted. Linear
         shifts and the VC treatment column are not network inputs and never
         pass through.
@@ -545,7 +589,8 @@ class Node(NodeFitMixin, nn.Module):
         ckpt = torch.load(path, map_location=device, weights_only=False)
         name = ckpt["name"]
         spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        node = cls(name, spec, ckpt["schema"]).to(device)
+        with torch.random.fork_rng(devices=[]):
+            node = cls(name, spec, ckpt["schema"]).to(device)
         load_weights(node, ckpt["state_dict"])
         node.history = ckpt["history"]
         node.meta = ckpt["meta"]

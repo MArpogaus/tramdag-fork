@@ -51,6 +51,7 @@ the guides, the executed notebooks and the API reference.
   [`docs/code-map.md`](docs/code-map.md)
 - The paper replications: [`docs/paper-replication.md`](docs/paper-replication.md)
   and [`experiments/README.md`](experiments/README.md)
+- Code style: [`docs/style-python.md`](docs/style-python.md)
 - The tests: [`tests/README.md`](tests/README.md)
 - The notebooks: [`notebooks/README.md`](notebooks/README.md)
 

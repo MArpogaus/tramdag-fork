@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from graphlib import CycleError, TopologicalSorter
 
 from .modules import (
     ComplexShiftModule,
@@ -201,8 +202,8 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
             seen.add(p)
 
 
-def _kahn_sort(spec: dict[str, NodeSpec]) -> list[str]:
-    """Topologically sort the nodes with Kahn's algorithm.
+def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
+    """Topologically sort the nodes with ``graphlib.TopologicalSorter``.
 
     Dependencies are ``pa(x_i)``, the union of all term parents. Ready
     nodes are emitted in sorted batches, so the order is deterministic.
@@ -212,17 +213,20 @@ def _kahn_sort(spec: dict[str, NodeSpec]) -> list[str]:
     ValueError
         If the graph has a cycle.
     """
-    remaining = {name: set(node_parents(node)) for name, node in spec.items()}
+    sorter = TopologicalSorter(
+        {name: node_parents(node) for name, node in spec.items()}
+    )
+    try:
+        sorter.prepare()
+    except CycleError as err:
+        raise ValueError(
+            f"graph has a cycle among {sorted(set(err.args[1]))}"
+        ) from None
     order: list[str] = []
-    while remaining:
-        ready = sorted(n for n, deps in remaining.items() if not deps)
-        if not ready:
-            raise ValueError(f"graph has a cycle among {sorted(remaining)}")
-        for n in ready:
-            order.append(n)
-            del remaining[n]
-        for deps in remaining.values():
-            deps.difference_update(ready)
+    while sorter.is_active():
+        ready = sorted(sorter.get_ready())
+        order.extend(ready)
+        sorter.done(*ready)
     return order
 
 
@@ -318,7 +322,7 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
     """
     for name, node in spec.items():
         _check_node(name, node, spec)
-    return _kahn_sort(spec)
+    return _topological_order(spec)
 
 
 def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
@@ -497,9 +501,9 @@ class Term:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
 
         The tag is the term's name. ``joint`` says whether the term is one
-        network over several parents; it comes from the term, not from its
-        parent count, because a ``VC`` has a treatment plus modifiers and is
-        not one network over them.
+        network over several parents. The base class sets it when the term has
+        more than one parent; a subclass overrides the method where that is
+        wrong.
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
@@ -758,8 +762,8 @@ class VaryingCoefficient(Term):
     ``beta0`` is not penalized. The network's output is zero-initialized and
     re-centered to mean zero over the training rows after the fit, so
     ``beta0`` is the main effect. Read the fitted effect out with
-    [`varying_coef`][tramdag.flow.CausalFlowDAG.varying_coef]. Only ``t``
-    owns its edge, so the treatment leads the parents; the modifiers may also
+    [`varying_coefficients`][tramdag.flow.CausalFlowDAG.varying_coefficients].
+    Only ``t`` owns its edge, so the treatment leads the parents; the modifiers may also
     appear in the node's other terms.
     ``docs/varying-coefficients.md`` is the guide.
 
@@ -798,6 +802,8 @@ class VaryingCoefficient(Term):
     ------
     ValueError
         If ``t`` is also a modifier or if ``penalty`` is negative.
+    TypeError
+        If ``propensity`` is neither a string nor None.
     """
 
     name = "VC"
@@ -816,6 +822,13 @@ class VaryingCoefficient(Term):
     ):
         if penalty < 0:
             raise ValueError(f"VC(): penalty must be >= 0, got {penalty!r}")
+        if propensity is not None and not isinstance(propensity, str):
+            raise TypeError(
+                "VC(): propensity= names the propensity COLUMN of the training "
+                "frame (out-of-fold P(t=1|pa_t) per row), or is None; got "
+                f"{propensity!r}. Cross-fit the propensities outside, merge them "
+                "as a column and pass propensity='<column>'."
+            )
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
@@ -848,20 +861,12 @@ class VaryingCoefficient(Term):
         Raises
         ------
         ValueError
-            If the centering column is malformed or collides with a node,
-            the treatment is a multi-level ordinal, or centering meets a
-            continuous or an itself-centered treatment.
+            If the centering column collides with a node, the treatment is a
+            multi-level ordinal, or centering meets a continuous or an
+            itself-centered treatment.
         """
         t = self.parents[0]
         t_node = spec[t]
-        if self.propensity is not None and not isinstance(self.propensity, str):
-            raise ValueError(
-                f"node {name!r}: VC(propensity=) names the propensity COLUMN of "
-                "the training frame (out-of-fold P(t=1|pa_t) per row), or is "
-                f"None; got {self.propensity!r}. Cross-fit the propensities "
-                "outside, merge them as a column and pass "
-                "propensity='<column>'."
-            )
         if self.propensity and self.propensity in spec:
             raise ValueError(
                 f"node {name!r}: the propensity column {self.propensity!r} "

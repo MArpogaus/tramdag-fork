@@ -10,6 +10,7 @@ shares (config loading, output directories, reports) lives in
 from __future__ import annotations
 
 import time
+from functools import partial
 from pathlib import Path
 
 import matplotlib as mpl
@@ -143,17 +144,22 @@ def snapshot(node, shift: str) -> dict:
     }
 
 
-def true_coefficients(config: dict) -> dict:
+def true_coefficients(generator, config: dict) -> dict:
     """Give the true linear-shift weights this variant can be scored on.
 
-    In the flow's sign convention (an ordinal node subtracts its shift, so
-    the paper's +0.2 / −0.3 read −0.2 / +0.3 here). ``beta23`` only has a
-    true value for the linear DGP with an ``ls`` model; a nonlinear ``f``
-    fitted linearly has no true weight, and a ``cs`` model has no weight.
+    Read from the generator's ``flow_expectations``, in the flow's sign
+    convention (an ordinal node subtracts its shift, so the paper's +0.2 /
+    -0.3 read -0.2 / +0.3 here). ``beta23`` only has a true value for the
+    linear DGP with an ``ls`` model; a nonlinear ``f`` fitted linearly has
+    no true weight, and a ``cs`` model has no weight.
     """
-    truths = {"beta12": 2.0, "beta13": -0.2}
-    if config["shift"] == "ls" and config["f"] == "linear":
-        truths["beta23"] = 0.3
+    expected = generator.flow_expectations()
+    truths = {
+        "beta12": expected["w_x2_from_x1"],
+        "beta13": expected["w_x3_from_x1"],
+    }
+    if config["shift"] == "ls" and "w_x3_from_x2" in expected:
+        truths["beta23"] = expected["w_x3_from_x2"]
     return truths
 
 
@@ -196,6 +202,7 @@ def compare_do_x1(
         out / "plots" / "distributions.png",
         title,
         ordinal_levels,
+        config["hist_bins"],
     )
     dgp_mean = float(dgp_samples[do_query]["x3"].mean())
     flow_mean = float(flow_samples[do_query]["x3"].mean())
@@ -206,6 +213,73 @@ def compare_do_x1(
     }
 
 
+def fit_triangle(
+    generator, config: dict, out: Path, figs: dict, announcement: str, ordinal_levels
+) -> tuple:
+    """Fit one triangle variant and produce the figures and metrics every one shares.
+
+    Draws the train and validation samples from ``generator``, fits, draws
+    the framework figures and the coefficient trajectories, reads the final
+    coefficients, the x3 validation NLL and the fit time, then the complex
+    shift curve for a ``cs`` variant and the ``do(x1)`` comparison. The
+    caller adds what differs between the families.
+
+    Returns
+    -------
+    tuple
+        ``(flow, metrics, figures, truths)``: the fitted flow, the metrics
+        so far, the figure file names in report order and the true
+        coefficients.
+    """
+    print(announcement)
+    train = generator.observational(config["n_train"])
+    val = generator.observational(config["n_val"], seed_offset=1)
+    flow, trajectory, fit_seconds = fit_paper(
+        train,
+        val,
+        config,
+        out,
+        record=partial(snapshot, shift=config["shift"]),
+    )
+
+    figures = framework_figures(flow, val, out, figs, config["sample_seed"])
+    truths = true_coefficients(generator, config)
+    plot_trajectories(
+        trajectory,
+        truths,
+        out / "plots" / "coefficients.png",
+        figs["coefficients.png"]["title"],
+    )
+    figures.append("coefficients.png")
+
+    metrics = {key: value for key, value in trajectory[-1].items() if key != "epoch"}
+    metrics["val_nll_x3"] = float(flow.nll(val)["x3"])
+    metrics["fit_seconds"] = fit_seconds
+
+    if config["shift"] == "cs":
+        metrics["cs_curve_max_abs_err"] = cs_curve_error(
+            flow,
+            generator,
+            config,
+            out,
+            figs["cs_curve.png"]["title"],
+        )
+        figures.append("cs_curve.png")
+
+    metrics.update(
+        compare_do_x1(
+            generator,
+            flow,
+            config,
+            out,
+            ordinal_levels=ordinal_levels,
+            title=figs["distributions.png"]["title"],
+        )
+    )
+    figures.append("distributions.png")
+    return flow, metrics, figures, truths
+
+
 def finish(fig, path: Path) -> None:
     """Lay out, save at 150 dpi, and close."""
     fig.tight_layout()
@@ -213,7 +287,7 @@ def finish(fig, path: Path) -> None:
     plt.close(fig)
 
 
-def continuous_density(ax, dgp, flow, grid_points: int = 200) -> None:
+def continuous_density(ax, dgp, flow, grid_points: int) -> None:
     """Draw one panel as smoothed densities, the paper's Fig. 5 style.
 
     Gaussian kernel density estimates at Scott's bandwidth on a common grid,
@@ -225,7 +299,7 @@ def continuous_density(ax, dgp, flow, grid_points: int = 200) -> None:
     ax.plot(grid, gaussian_kde(flow)(grid), lw=1.8, label="flow", color="C3")
 
 
-def continuous_hist(ax, dgp, flow, bins: int = 50) -> None:
+def continuous_hist(ax, dgp, flow, bins: int) -> None:
     """Draw one panel: the DGP histogram filled, the flow histogram stepped.
 
     The bins come from the DGP's 0.1%/99.9% quantiles.
@@ -296,6 +370,7 @@ def plot_hist_grid(
     path: Path,
     title: str,
     ordinal_levels: dict[str, int],
+    bins: int,
 ) -> None:
     """Plot a grid of histograms, scenarios by variables.
 
@@ -316,6 +391,8 @@ def plot_hist_grid(
         Number of levels per ordinal column, for example ``{"x3": 4}``.
         Those are drawn as level frequencies instead of histograms. Pass
         an empty dict when every column is continuous.
+    bins : int
+        Number of histogram bin edges of a continuous panel.
     """
     scenarios = list(dgp_samples)
     columns = list(next(iter(dgp_samples.values())))
@@ -342,7 +419,7 @@ def plot_hist_grid(
                     ),
                 )
             else:
-                continuous_hist(ax, dgp_values, flow_values)
+                continuous_hist(ax, dgp_values, flow_values, bins)
     for ax, column in zip(axes[0], columns, strict=True):
         ax.set_title(column)
     for ax_row, scenario in zip(axes, scenarios, strict=True):

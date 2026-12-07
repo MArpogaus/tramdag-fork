@@ -21,22 +21,28 @@ code use {-3, -1, 0} — the grid this repo follows (docs/paper-replication.md).
 CLI:
 
 ```
-uv run python -m simulations.vaca --out data/vaca --seed 42
+uv run python -m simulations.vaca --out data/vaca --seed 42 \
+    --n-obs 5000 --mc-n 1000000
 ```
 """
 
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-import argparse
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ._common import DatasetDraws, clamp, resolve_latents
+from ._common import (
+    DatasetDraws,
+    clamp,
+    make_parser,
+    parse_checked,
+    resolve_latents,
+    write_dataset,
+)
 
 # %% global variables ------------------------------------------------------------------
 DO_X2_VALUES = (-3.0, -1.0, 0.0)
@@ -45,23 +51,11 @@ DO_X2_VALUES = (-3.0, -1.0, 0.0)
 # %% public functions ------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> None:
     """Regenerate the frozen CSV files of this data-generating process."""
-    p = argparse.ArgumentParser(description="Generate the VACA benchmark data.")
-    p.add_argument("--out", type=Path, default=Path("data/vaca"))
-    p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--n-obs", type=int, default=5000)
-    p.add_argument("--mc-n", type=int, default=1_000_000)
-    p.add_argument("--force", action="store_true", help="overwrite an existing folder")
-    args = p.parse_args(argv)
-    if args.out.exists() and not args.force:
-        raise SystemExit(
-            f"{args.out} exists: the frozen data is a contract. A new seed or new "
-            "equations belong in a NEW folder (--out); pass --force to overwrite."
-        )
-
+    p = make_parser("Generate the VACA benchmark data.", Path("data/vaca"))
+    p.add_argument("--mc-n", type=int, required=True)
+    args = parse_checked(p, argv)
     gen = VacaTriangle(seed=args.seed)
-    args.out.mkdir(parents=True, exist_ok=True)
     obs = gen.observational(args.n_obs)
-    obs.to_csv(args.out / "obs.csv", index=False)
 
     truth = {
         "source": "arXiv:2503.16206 App. C.1 (orig. Sanchez-Martin 2022 E.1)",
@@ -74,7 +68,7 @@ def main(argv: list[str] | None = None) -> None:
         },
         **gen.true_moments(args.mc_n),
     }
-    (args.out / "truth.json").write_text(json.dumps(truth, indent=2) + "\n")
+    write_dataset(args.out, obs, truth)
     print(
         f"[vaca] n={len(obs)}  x1 bimodal: mean={obs['x1'].mean():+.3f} "
         f"std={obs['x1'].std():.3f}"
@@ -86,7 +80,7 @@ def main(argv: list[str] | None = None) -> None:
 class VacaTriangle(DatasetDraws):
     """SCM generator for the VACA bimodal triangle."""
 
-    seed: int = 42
+    seed: int
 
     def draw_latents(self, n: int, rng: np.random.Generator) -> dict[str, np.ndarray]:
         """Draw the latent noise of every variable, ``n`` rows each."""
@@ -106,24 +100,7 @@ class VacaTriangle(DatasetDraws):
         do: dict[str, float] | None = None,
         latents: dict[str, np.ndarray] | None = None,
     ) -> pd.DataFrame:
-        """Simulate the SCM, with optional interventions and reused latents.
-
-        Parameters
-        ----------
-        n : int | None, optional
-            Number of rows, by default ``None``. Then ``latents`` sets the count.
-        rng : np.random.Generator | None, optional
-            Random source, by default ``None``.
-        do : dict[str, float] | None, optional
-            Variables to hold at a fixed value, by default ``None``.
-        latents : dict[str, np.ndarray] | None, optional
-            Latent values to reuse, by default ``None``. Then they are drawn fresh.
-
-        Returns
-        -------
-        pd.DataFrame
-            One column per variable.
-        """
+        """Simulate the SCM as in ``DatasetDraws.simulate``."""
         do = do or {}
         latents, n = resolve_latents(self, n, rng, latents)
 
@@ -146,7 +123,7 @@ class VacaTriangle(DatasetDraws):
 
         return pd.DataFrame({"x1": x1, "x2": x2, "x3": x3})
 
-    def true_moments(self, mc_n: int = 1_000_000) -> dict:
+    def true_moments(self, mc_n: int) -> dict:
         """Give the observational and interventional ground-truth moments.
 
         Under ``do(x2=a)``: ``x3 = x1 + 0.25 a + N(0,1)``, so
@@ -157,8 +134,8 @@ class VacaTriangle(DatasetDraws):
 
         Parameters
         ----------
-        mc_n : int, optional
-            Monte Carlo sample size, by default 1_000_000; 0 for analytic only.
+        mc_n : int
+            Monte Carlo sample size; 0 for analytic only.
 
         Returns
         -------

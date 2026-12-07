@@ -62,12 +62,10 @@ def _split_validation(
     validation_data: pd.DataFrame | None,
     validation_split: float | None,
 ):
-    """Resolve fit's validation arguments (the Keras rules).
+    """Resolve ``validation_split`` into the train and the validation frame.
 
-    ``validation_split`` takes the LAST fraction of ``train_df`` as
-    validation without shuffling, exactly like Keras: deterministic, no
-    hidden RNG. Side columns (a centered VC's propensities) are ordinary
-    columns of the frame, so they split with it.
+    Side columns (a centered VC's propensities) are ordinary columns of the
+    frame, so they split with it.
     """
     if validation_split is None:
         return train_df, validation_data
@@ -91,18 +89,13 @@ def _normalize_callbacks(cbs) -> list[Callback]:
 
     A [`Callback`][tramdag.callbacks.Callback] instance is trusted: the base
     class defines all three hooks. A bare callable is an ``on_epoch_end``
-    hook, called as ``cb(node, epoch, optimizer)``.
+    hook, called as ``cb(model, epoch, optimizer)``.
     """
     if cbs is None:
         return []
     if isinstance(cbs, Callback) or callable(cbs):
         cbs = [cbs]
-    out = []
-    for cb in cbs:
-        if isinstance(cb, Callback):
-            out.append(cb)
-            continue
-        out.append(_FnCallback(cb))
+    out = [cb if isinstance(cb, Callback) else _FnCallback(cb) for cb in cbs]
     restoring = [type(cb).__name__ for cb in out if getattr(cb, "restore_best", False)]
     if len(restoring) > 1:
         raise ValueError(
@@ -378,17 +371,17 @@ class _FnCallback(Callback):
     def __init__(self, fn):
         self.fn = fn
 
-    def on_epoch_end(self, node, epoch: int, optimizer):
-        return self.fn(node, epoch, optimizer)
+    def on_epoch_end(self, model, epoch: int, optimizer):
+        return self.fn(model, epoch, optimizer)
 
 
 # %% public classes --------------------------------------------------------------------
 class NodeFitMixin:
     """The two fitting paths of one node, mixed into [`Node`][tramdag.nodes.Node]."""
 
-    def side_columns(self) -> list[str]:
+    def _side_columns(self) -> list[str]:
         """Name the frame columns the node's terms need beyond the parents."""
-        cols = [c for m in self.shifts.values() for c in m.side_columns()]
+        cols = [c for m in self.shifts.values() for c in m._side_columns()]
         return list(dict.fromkeys(cols))
 
     def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
@@ -400,16 +393,15 @@ class NodeFitMixin:
         the column out of fold.
         """
         for m in self.shifts.values():
-            for col in m.side_columns():
+            for col in m._side_columns():
                 if col not in train_df.columns:
                     raise ValueError(
                         f"the centered VC on node {self.name!r} needs its "
-                        f"propensity column {col!r} in the training "
-                        "frame; compute P(t=1|pa_t) out of fold and "
-                        "merge it as a column"
+                        f"propensity column {col!r} in the training frame; "
+                        "compute P(t=1|pa_t) out of fold and merge it as a column"
                     )
-                m.check_column(self.name, col, train_df[col].to_numpy())
-        return self.side_columns()
+                m._check_column(self.name, col, train_df[col].to_numpy())
+        return self._side_columns()
 
     def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
         """Give ``log p(x | pa)`` per row of already tensorized columns.
@@ -418,7 +410,7 @@ class NodeFitMixin:
         columns, each shape ``(n,)``.
         """
         n = len(values[self.name])
-        feats = self.features(values) | {c: values[c] for c in self.side_columns()}
+        feats = self.features(values) | {c: values[c] for c in self._side_columns()}
         theta, shift = self.theta_shift(feats, n)
         return self.log_prob(theta, shift, values[self.name])
 
@@ -429,7 +421,7 @@ class NodeFitMixin:
         ``df`` holds the node's column, its parents' columns and its side
         columns (a centered VC's propensity).
         """
-        values = self.tensorize(df, (self.name, *self.parents, *self.side_columns()))
+        values = self.tensorize(df, (self.name, *self.parents, *self._side_columns()))
         return float(-self.row_log_prob(values).mean())
 
     def fit(
@@ -457,8 +449,7 @@ class NodeFitMixin:
         progress; learning-rate schedules, early stopping and best-weight
         restoration are the caller's, through ``optimizer`` and
         ``callbacks``; [`callbacks`][tramdag.callbacks] ships ``EarlyStopping``.
-        The ``VC`` penalty never enters ``history["train"]``, and a ``VC``
-        term is re-centered after the loop.
+        The ``VC`` penalty never enters ``history["train"]``.
 
         ``node.history`` accumulates across fits: ``"train"`` and ``"val"``
         hold one mean NLL per epoch, ``"val_epoch"`` the train epoch each
@@ -514,7 +505,7 @@ class NodeFitMixin:
             One entry or a list, by default None. A
             [`Callback`][tramdag.callbacks.Callback]
             hooks all three points of the fit; its docstring is the contract.
-            A bare callable is an ``on_epoch_end`` hook, ``cb(node, epoch,
+            A bare callable is an ``on_epoch_end`` hook, ``cb(model, epoch,
             optimizer)``; a ``True`` return stops the fit. Two callbacks that
             restore weights are refused.
 
@@ -529,16 +520,11 @@ class NodeFitMixin:
         cannot half-mutate the node. A batch of one row is skipped: batch norm
         needs two rows and one row gives no gradient.
 
-        ``history["val_epoch"]`` holds the train epoch of each validation
-        entry. ``history`` accumulates across ``fit`` calls, so an unvalidated
-        fit would otherwise shift every later validation entry away from its
-        own epoch.
-
         Every callback runs at each epoch end, so a stop does not skip a
         monitoring callback. The learning rate is read after the callbacks, so
         a scheduler's decision for this epoch shows. ``on_fit_end`` runs before
-        the VC re-centering, so weights that a callback restores (such as
-        ``EarlyStopping``) still take part in it.
+        the VC re-centering that ends the fit, so weights that a callback
+        restores (such as ``EarlyStopping``) still take part in it.
 
         Raises
         ------
@@ -564,7 +550,7 @@ class NodeFitMixin:
             if validation_data is not None
             else None
         )
-        self.calibrate(train_df, marginal_init=marginal_init)
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
         generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
 
@@ -649,17 +635,13 @@ class NodeFitMixin:
 
         Notes
         -----
-        L-BFGS stops when one iteration lowers the NLL by less than 1e-9. On an
-        ill-conditioned NLL, for example a parent on a large raw scale next to a
-        rare level, this happens short of the optimum. Newton steps on the exact
-        Hessian then finish the fit. The coefficients are read while the node
-        is float64. The cast back to float32 loses about 1e-7 relative.
+        L-BFGS stops when one iteration lowers the NLL by less than 1e-9.
+        The coefficients are read while the node is float64.
 
-        float64 is a transient compute mode. The node is upcast for the fit,
-        and ``self.double()`` converts the parameters and the range buffers of
-        the transform in one call. Afterwards the node returns to float32, so
-        the stored model and ``save``/``load`` stay float32. Double precision
-        is what lets the line search resolve the optimum cleanly.
+        float64 is a transient compute mode: ``self.double()`` converts the
+        parameters and the range buffers of the transform in one call, and the
+        node returns to float32 afterwards, so the stored model and
+        ``save``/``load`` stay float32.
 
         ``stop_reason`` is what ended the run: ``"tolerance"`` when L-BFGS and
         the Newton steps stopped on their own, ``"max_iter"`` when the
@@ -688,7 +670,7 @@ class NodeFitMixin:
         cutpoints. Compare the contrasts ``w[k] - w[0]`` with other software.
         """
         self._check_classical()
-        self.calibrate(train_df)
+        self._calibrate(train_df, marginal_init=False, stacklevel=3)
         self.double()
         t0 = time.perf_counter()
         try:
@@ -809,10 +791,11 @@ class FitMixin:
             Columns ``node``, ``epoch`` (from 1), ``train``, ``val`` (NaN in an
             epoch without validation) and one ``lr[k]`` per optimizer group
             ``k`` (NaN in a node without that group), and the boolean
-            ``best``, true in the epoch that ``EarlyStopping`` restored
-            (``node.history["best_epoch"]``) and false everywhere for a node
-            without one. The minimum of ``val`` is not the restored epoch
-            when ``min_delta`` is above 0. A node that no ``fit`` trained has
+            ``best``, true in one epoch: the best epoch of ``EarlyStopping``
+            (``node.history["best_epoch"]``), else the last epoch. The node
+            holds the weights of that epoch unless ``restore_best`` is False.
+            The minimum of ``val`` need not be the best epoch (``min_delta``,
+            ``smoothing``, ``min_epochs``). A node that no ``fit`` trained has
             no rows, and a node that stopped early does not repeat its last
             entry.
         """
@@ -820,6 +803,7 @@ class FitMixin:
         for name, nd in self.nodes.items():
             h = nd.history
             epochs = range(1, len(h["train"]) + 1)
+            best = h.get("best_epoch", len(epochs))
             val = dict(zip(h.get("val_epoch", []), h.get("val", []), strict=True))
             frame = pd.DataFrame(
                 {
@@ -827,7 +811,7 @@ class FitMixin:
                     "epoch": epochs,
                     "train": h["train"],
                     "val": [val.get(e, math.nan) for e in epochs],
-                    "best": [e == h.get("best_epoch") for e in epochs],
+                    "best": [e == best for e in epochs],
                 }
             )
             lr = pd.DataFrame(h.get("lr", [])).rename(columns="lr[{}]".format)
@@ -849,13 +833,20 @@ class FitMixin:
         -------
         dict[str, dict]
             The reports of the nodes with a ``VC`` term, keyed by node name.
-            The dict is empty when no node has one.
+
+        Raises
+        ------
+        ValueError
+            If no node has a ``VC`` term.
         """
-        return {
-            name: self.nodes[name].warm_start(train_df)
+        names = [
+            name
             for name, node_spec in self.spec.items()
             if any(isinstance(t, VaryingCoefficient) for t in node_spec.terms)
-        }
+        ]
+        if not names:
+            raise ValueError("the flow has no VC term to warm-start")
+        return {name: self.nodes[name].warm_start(train_df) for name in names}
 
     def fit(
         self,
@@ -908,10 +899,7 @@ class FitMixin:
             Validation rows, with the same columns as ``train_df``, by
             default None.
         validation_split : float | None, optional
-            Keras' rule: the LAST fraction of ``train_df`` becomes the
-            validation set, without shuffling, and only the remaining rows
-            train and calibrate. Shuffle the frame first if its row order
-            means anything. Mutually exclusive with ``validation_data``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
@@ -922,9 +910,7 @@ class FitMixin:
             Unseeded with ``n_jobs > 1``, one seed is drawn from torch's
             global RNG; see the Notes.
         marginal_init : bool, optional
-            Start every simple intercept at its column's marginal, by default
-            ``False``. Applied only by the fit that calibrates a node. See
-            [`Node.fit`][tramdag.nodes.Node.fit].
+            As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : callable | dict | None, optional
             A factory ``f(node) -> Optimizer``, called once per node fit, for
             example ``lambda node: torch.optim.AdamW(node.parameters())``, or
@@ -954,10 +940,8 @@ class FitMixin:
         -----
         Without a ``seed``, ``n_jobs > 1`` draws one from torch's RNG, because
         forked workers would otherwise replay one RNG state. Every worker
-        gets this one seed. A centered VC
-        validates against the live propensity of its fitted treatment node, as
-        every query does. Those nodes therefore fit second. The callbacks
-        normalize once here, so an iterator of callbacks survives a single pass.
+        gets this one seed. The callbacks normalize once here, so an iterator
+        of callbacks survives a single pass.
 
         Raises
         ------
@@ -974,9 +958,9 @@ class FitMixin:
         """
         if isinstance(optimizer, torch.optim.Optimizer):
             raise TypeError(
-                "optimizer= of CausalFlowDAG.fit is a factory f(node) -> "
-                "Optimizer or a dict of optimizers by node name; got one "
-                "optimizer instance for every node"
+                "optimizer= of CausalFlowDAG.fit is a factory f(node) -> Optimizer "
+                "or a dict of optimizers by node name; got one optimizer instance "
+                "for every node"
             )
         train_df, validation_data = _split_validation(
             train_df, validation_data, validation_split
@@ -1002,8 +986,8 @@ class FitMixin:
                 marginal_init=marginal_init,
             ),
         )
-        self._calibrate(train_df, marginal_init=marginal_init)
-        later = [n for n in self.order if self.nodes[n].side_columns()]
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
+        later = [n for n in self.order if self.nodes[n]._side_columns()]
         if validation_data is None:
             later = []
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
@@ -1049,7 +1033,7 @@ class FitMixin:
         nd = self.nodes[name]
         cols = dict.fromkeys([*nd.parents, *self._query_side_columns(nd)])
         live = self._side_feats(nd, self._tensorize(df, list(cols)), len(df))
-        return df.assign(**{c: live[c].cpu().numpy() for c in nd.side_columns()})
+        return df.assign(**{c: live[c].cpu().numpy() for c in nd._side_columns()})
 
     def fit_jointly(
         self,
@@ -1085,8 +1069,7 @@ class FitMixin:
         epochs : int
             Passes over the data. Required; there is no default.
         learning_rate : float, optional
-            Adam step size of the default optimizer. The default (None) is
-            1e-2. Exclusive with ``optimizer``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         batch_size : int, optional
             Rows per gradient step, by default 512.
         validation_data : pd.DataFrame | None, optional
@@ -1094,8 +1077,7 @@ class FitMixin:
             ``VC`` validates against the live propensity of its treatment
             node.
         validation_split : float | None, optional
-            Keras' rule, as in ``fit``. Mutually exclusive with
-            ``validation_data``.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints the summed NLLs every
             ``N`` epochs and on the final epoch.
@@ -1103,9 +1085,7 @@ class FitMixin:
             Seeds the minibatch shuffling, by default None. The row order of
             every epoch is that of ``fit`` with the same ``seed``.
         marginal_init : bool, optional
-            Start every simple intercept at its column's marginal, by default
-            ``False``. Applied only by the fit that calibrates a node. See
-            [`Node.fit`][tramdag.nodes.Node.fit].
+            As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : torch.optim.Optimizer | callable | None, optional
             A torch optimizer over ``flow.parameters()``, or a factory
             ``f(flow) -> Optimizer``. The default (None) is
@@ -1133,9 +1113,9 @@ class FitMixin:
             train_df, validation_data, validation_split
         )
         self._check_frames(train_df, validation_data)
-        self._calibrate(train_df, marginal_init=marginal_init)
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         nodes = [self.nodes[name] for name in self.order]
-        side = [c for nd in nodes for c in nd.side_columns()]
+        side = [c for nd in nodes for c in nd._side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
         generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
@@ -1187,13 +1167,6 @@ class FitMixin:
             as ``{node: {parent: array}}`` (a node without ``LS`` terms is
             absent), and ``nodes``, the per-node reports.
 
-        Notes
-        -----
-        The report holds the float64 values of the fit. The flow keeps float32
-        parameters, so ``ls_coefficients``, ``pmf`` and ``log_prob`` use these
-        values rounded to float32, about 1e-7 relative. Compare the report with
-        other software.
-
         Warns
         -----
         UserWarning
@@ -1210,7 +1183,7 @@ class FitMixin:
         for nd in self.nodes.values():
             nd._check_classical()
         self._tensorize(train_df)
-        self._calibrate(train_df)
+        self._calibrate(train_df, stacklevel=4)
         reports = {
             name: self.nodes[name].fit_classical(
                 train_df, max_iter=max_iter, history_size=history_size

@@ -1,23 +1,11 @@
 """The term modules: one ``nn.Module`` per term, built from the term's spec class.
 
-A spec term ([`Term`][] subclass: ``LS``, ``CS``, ``VC``, ``I``) is plain
-data and carries the spec-level rules, and its ``module`` attribute is the
-class here that trains it (``LinearShift.module is LinearShiftModule``). A
-module is constructed from its term and the node's parent schema,
-``module(term, schema)`` (the intercept slot adds ``n_params``), holds the
-term's network and owns the runtime behaviour:
-``shift_value``/``theta_value``, ``post_init``, ``regularizer``, ``finalize``,
-``score_columns`` and the side-input contract. This module imports nothing
-from [`spec`][tramdag.spec]: it reads the schema, ``{parent: "continuous" |
-n_levels}``, and a term's ``parents`` and options, so ``spec`` can import it.
-
-A custom term is two classes: a [`ShiftModule`][tramdag.modules.ShiftModule]
-subclass with ``__init__(term, schema)`` and ``shift_value``, and a ``Term``
-subclass for the options and checks whose ``module`` is that class.
-
-The widths and the activation of every network are options of the term
-classes, written once in the signatures in [`spec`][tramdag.spec]; the modules
-here take what they are given.
+A module is constructed from its term and the node's parent schema,
+``module(term, schema)`` (the intercept slot adds ``n_params``). This module
+imports nothing from [`spec`][tramdag.spec]: it reads the schema,
+``{parent: "continuous" | n_levels}``, and a term's ``parents`` and options,
+so ``spec`` can import it. The architecture guide holds the term contract
+(docs/architecture.md).
 
 | Module | Network | Term |
 |--------------------------|-------------------------------------------|------|
@@ -28,9 +16,8 @@ here take what they are given.
 | `SimpleInterceptModule` | free parameter vector, no parent | `I()` |
 | `VaryingCoefficientModule` | `beta0` + penalized hidden stack to 1 | `VC` |
 
-Parent features: a continuous parent enters raw, in one column; an ordinal
-parent one-hot, in ``levels`` columns. ``ACTIVATIONS`` maps the activation
-names a term may name to their ``torch.nn`` classes.
+``ACTIVATIONS`` maps the activation names a term may name to their
+``torch.nn`` classes.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -290,7 +277,7 @@ class ShiftModule(TermModule, ABC):
         """
         return {}
 
-    def side_columns(self) -> tuple[str, ...]:
+    def _side_columns(self) -> tuple[str, ...]:
         """Name the data-frame columns this term needs beyond the parents.
 
         Training reads them from ``train_df`` like any other column (so the
@@ -298,15 +285,15 @@ class ShiftModule(TermModule, ABC):
         """
         return ()
 
-    def check_column(self, node_name: str, col: str, values) -> None:
+    def _check_column(self, node_name: str, col: str, values) -> None:
         """Validate one side column's values at fit time."""
 
-    def live_side(self, flow, values: dict, n: int) -> dict:
+    def _live_side(self, flow, values: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
-    def extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize for ``live_side``."""
+    def _extra_columns(self, flow) -> list[str]:
+        """List the extra columns queries must tensorize for ``_live_side``."""
         return []
 
 
@@ -708,11 +695,11 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def side_columns(self) -> tuple[str, ...]:
+    def _side_columns(self) -> tuple[str, ...]:
         """Name the propensity column a centered term reads from the frame."""
         return (self.propensity_col,) if self.propensity_col else ()
 
-    def check_column(self, node_name: str, col: str, values) -> None:
+    def _check_column(self, node_name: str, col: str, values) -> None:
         """Propensities are probabilities."""
         if not ((values >= 0) & (values <= 1)).all():
             raise ValueError(
@@ -720,7 +707,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def live_side(self, flow, values: dict, n: int) -> dict:
+    def _live_side(self, flow, values: dict, n: int) -> dict:
         """Give the full-data propensity from the flow's own treatment node.
 
         Detached (no gradient reaches the treatment node from this node's
@@ -733,6 +720,6 @@ class VaryingCoefficientModule(ShiftModule):
         p1 = flow._propensity(flow.nodes[self.key], values, n).detach()
         return {self.propensity_col: p1}
 
-    def extra_columns(self, flow) -> list[str]:
+    def _extra_columns(self, flow) -> list[str]:
         """Give the treatment's parents (a treatment cannot be centered itself)."""
         return list(flow.nodes[self.key].parents) if self.propensity_col else []

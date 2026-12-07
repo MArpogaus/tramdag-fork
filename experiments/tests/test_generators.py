@@ -24,10 +24,10 @@ from simulations.vaca import VacaTriangle
 @pytest.mark.parametrize(
     "factory",
     [
-        lambda: TriangleContinuous(f="atan"),
-        lambda: TriangleMixed(f="exp"),
-        lambda: VacaTriangle(),
-        lambda: Carefl4(),
+        lambda: TriangleContinuous(f="atan", seed=42),
+        lambda: TriangleMixed(f="exp", seed=42),
+        lambda: VacaTriangle(seed=42),
+        lambda: Carefl4(seed=42),
     ],
 )
 def test_do_clamps_and_propagates(factory):
@@ -82,7 +82,7 @@ def test_carefl_noise_recovery_is_exact():
 
 def test_vaca_analytic_moments():
     """The stored interventional means are the closed-form ones."""
-    truth = VacaTriangle().true_moments(mc_n=200_000)
+    truth = VacaTriangle(seed=42).true_moments(mc_n=200_000)
     mean_x1 = -0.25
     assert abs(truth["obs_mean"]["x1"] - mean_x1) < 0.02
     assert abs(truth["do_x2"]["0.0"]["mean_x3_analytic"] - mean_x1) < 1e-12

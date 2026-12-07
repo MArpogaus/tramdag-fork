@@ -7,9 +7,10 @@
         - fit_jointly
         - warm_start
         - history
+        - history_frame
         - fit_classical
         - shift_curve
-        - varying_coef
+        - varying_coefficients
         - ls_coefficients
         - to_matrix
         - intercept_contributions

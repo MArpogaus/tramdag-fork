@@ -153,7 +153,7 @@ def test_log_prob_finite_and_decomposes(fitted_flow):
     flow, df = fitted_flow
     lp = flow.log_prob(df.iloc[:100])
     assert lp.shape == (100,)
-    assert torch.isfinite(lp).all()
+    assert np.isfinite(lp).all()
     per_node = flow.nll(df.iloc[:100])
     assert set(per_node) == {"X", "Y", "W"}
     assert float(-lp.mean()) == pytest.approx(sum(per_node.values()), abs=1e-4)
@@ -166,7 +166,7 @@ def test_save_load_roundtrip(tmp_path, fitted_flow):
     flow2 = CausalFlowDAG.load(p)
     lp1 = flow.log_prob(df.iloc[:50])
     lp2 = flow2.log_prob(df.iloc[:50])
-    assert torch.allclose(lp1, lp2, atol=1e-6)
+    assert np.allclose(lp1, lp2, atol=1e-6)
 
 
 def test_ls_node_equals_proportional_odds():
@@ -221,9 +221,7 @@ def test_affine_zero_theta_is_the_logistic_density():
     z = (df["x"].to_numpy() - xmin) / (xmax - xmin) * 2 * BOUND - BOUND
     expected = StandardLogistic.log_prob(torch.tensor(z, dtype=torch.float32))
     expected = expected + np.log(2 * BOUND / (xmax - xmin))
-    np.testing.assert_allclose(
-        flow.log_prob(df).detach().numpy(), expected.numpy(), atol=1e-5
-    )
+    np.testing.assert_allclose(flow.log_prob(df), expected.numpy(), atol=1e-5)
     q = df["x"].quantile([0.05, 0.95])
     assert (xmin, xmax) == pytest.approx((q.iloc[0], q.iloc[1]))
 

@@ -73,13 +73,8 @@ def test_propensity_validation():
     }
     with pytest.raises(ValueError, match="chained"):
         validate_and_sort(chained)
-    as_bool = {
-        "X": ContinuousNode(),
-        "T": OrdinalNode(2, LS("X")),
-        "Y": ContinuousNode(VC("X", propensity=True, t="T")),
-    }
-    with pytest.raises(ValueError, match="COLUMN"):
-        validate_and_sort(as_bool)
+    with pytest.raises(TypeError, match="COLUMN"):
+        VC("X", propensity=True, t="T")
     collides = {
         "X": ContinuousNode(),
         "T": OrdinalNode(2, LS("X")),
@@ -185,7 +180,7 @@ def test_do_recomputes_centered_regressor(confounded):
     flow.fit(df.assign(ps=_oof_propensity(df)[0]), epochs=40, seed=0)
     fresh = confounded["draw"](300, 99)
 
-    beta = flow.varying_coef(fresh, "Y")
+    beta = flow.varying_coefficients(fresh, "Y")
     u1 = flow.abduct(fresh.assign(T=1.0), seed=0)["Y"].values
     u0 = flow.abduct(fresh.assign(T=0.0), seed=0)["Y"].values
     np.testing.assert_allclose(u1 - u0, beta, rtol=0, atol=1e-5)
@@ -223,8 +218,8 @@ def test_dandl_centering_reduces_bias(confounded):
     test = confounded["draw"](3000, 1000)
     flow_u = _fit(_misspecified_spec(False), df)
     flow_c = _fit(_misspecified_spec(True), df)
-    bias_u = float(np.mean(np.abs(flow_u.varying_coef(test, "Y") - tau)))
-    bias_c = float(np.mean(np.abs(flow_c.varying_coef(test, "Y") - tau)))
+    bias_u = float(np.mean(np.abs(flow_u.varying_coefficients(test, "Y") - tau)))
+    bias_c = float(np.mean(np.abs(flow_c.varying_coefficients(test, "Y") - tau)))
     assert bias_u > 0.5, f"trap not armed (uncentered bias {bias_u:.3f})"
     assert bias_c < 0.5 * bias_u, (bias_u, bias_c)
 
@@ -233,7 +228,7 @@ def test_centered_save_load_and_queries(tmp_path, confounded):
     df = confounded["draw"](1000, 6)
     flow = CausalFlowDAG(_misspecified_spec(True), seed=0)
     flow.fit(df.assign(ps=_oof_propensity(df)[0]), epochs=10, seed=0)
-    assert torch.isfinite(flow.log_prob(df)).all()
+    assert np.isfinite(flow.log_prob(df)).all()
     assert flow.sample(64, do={"T": 1}, seed=0).shape == (64, 3)
     psi = flow.scores(df, node="Y")
     assert {"X", "T"} <= set(psi.columns)
@@ -245,8 +240,8 @@ def test_centered_save_load_and_queries(tmp_path, confounded):
     assert t.propensity == "ps"
     with torch.no_grad():
         np.testing.assert_allclose(
-            flow2.log_prob(df.head(50)).numpy(),
-            flow.log_prob(df.head(50)).detach().numpy(),
+            flow2.log_prob(df.head(50)),
+            flow.log_prob(df.head(50)),
             atol=1e-6,
         )
 

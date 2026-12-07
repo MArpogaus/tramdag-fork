@@ -96,7 +96,7 @@ repos:
     stages: [commit-msg]
   - id: tests-do-not-import-experiments
     name: tests never import experiments
-    entry: ^\s*(from|import)\s+experiments\b
+    entry: ^\s*(from|import)\s+(experiments|common|helpers|simulations|check|check_data|replicate|carefl|triangle|triangle_mixed|vaca)\b
     language: pygrep
     files: ^tests/.*\.py$
   - id: frozen-experiment-data
@@ -106,7 +106,7 @@ repos:
     files: ^experiments/data/
     pass_filenames: false
   - id: section-markers
-    name: module sections use the eight names of CONTRIBUTING.md
+    name: module sections use the eight names of docs/style-python.md
     entry: ^# %%(?! (imports|global variables|private functions|public functions|private classes|public classes|alias|main) -+$)
     language: pygrep
     files: ^(src|tools|tests|experiments)/.*\.py$
@@ -115,6 +115,13 @@ repos:
     entry: python tools/check_comments.py
     language: python
     types: [python]
+  - id: pylint-size
+    name: no duplicated code and no module over 1250 lines
+    entry: pylint --disable=all --enable=duplicate-code,too-many-lines --min-similarity-lines=8 --max-module-lines=1250 --score=n src experiments tools
+    language: python
+    additional_dependencies: [pylint==4.0.10]
+    files: ^(src|experiments|tools)/.*\.py$
+    pass_filenames: false
   - id: no-config-comments
     name: config files carry no comments
     entry: (^|\s)#(?! v\d+\.\d+\.\d+$)

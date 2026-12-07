@@ -1,11 +1,8 @@
 """Predefined ``fit`` callbacks: ``EarlyStopping``.
 
-A callback hooks one node's fit, or the whole flow's under ``fit_jointly``.
-``fit`` owns validation and progress printing; ``EarlyStopping`` reads the
-validation NLL that ``fit`` appends to ``node.history["val"]`` after every
-epoch. One ``callbacks=`` list is the whole registration; anything not
-covered here is a [`Callback`][tramdag.callbacks.Callback] subclass of your
-own (docs/fitting.md).
+[`Node.fit`][tramdag.nodes.Node.fit] holds the ``callbacks=`` contract.
+Anything not covered here is a [`Callback`][tramdag.callbacks.Callback]
+subclass of your own (docs/fitting.md).
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -28,8 +25,7 @@ def _last_val(target, cb: Callback) -> float:
     """Give the current epoch's validation NLL, summed over the hooked nodes.
 
     A stale entry from an earlier validated fit does not count: each node's
-    last entry must belong to its last train epoch (``history["val_epoch"]``
-    records which one it belongs to).
+    last entry must belong to its last train epoch.
     """
     total = 0.0
     for nd in _nodes(target):
@@ -47,27 +43,26 @@ def _last_val(target, cb: Callback) -> float:
 class Callback:
     """Base class of ``fit(callbacks=)`` entries; override any of the hooks.
 
-    ``on_fit_begin(node, optimizer)`` runs once after calibration, before the
+    ``on_fit_begin(model, optimizer)`` runs once after calibration, before the
     first epoch (the shipped ``EarlyStopping`` resets its state here, so one
-    instance is safe to reuse across fits). ``on_epoch_end(node, epoch,
+    instance is safe to reuse across fits). ``on_epoch_end(model, epoch,
     optimizer)`` runs after every epoch, once the epoch's train NLL is in
-    ``node.history["train"]``; the fit stops after an epoch in which any
-    callback returned ``True``. ``on_fit_end(node, optimizer)`` runs once
-    after the loop and **before** the VC re-centering, so a hook that swaps
-    the weights hands them to the re-centering. Under
-    [`fit_jointly`][tramdag.flow.CausalFlowDAG.fit_jointly] each hook gets the
-    flow in place of the node; ``flow.history["val"][-1]`` is then a dict
-    ``{node: NLL}``, not a float.
+    ``model.history["train"]``; the fit stops after an epoch in which any
+    callback returned ``True``. ``on_fit_end(model, optimizer)`` runs once
+    after the loop; [`Node.fit`][tramdag.nodes.Node.fit] says what follows it.
+    The ``model`` argument is a node, or under
+    [`fit_jointly`][tramdag.flow.CausalFlowDAG.fit_jointly] the flow;
+    ``flow.history["val"][-1]`` is then a dict ``{node: NLL}``, not a float.
     """
 
-    def on_fit_begin(self, node, optimizer) -> None:
+    def on_fit_begin(self, model, optimizer) -> None:
         """Run once before the first epoch."""
 
-    def on_epoch_end(self, node, epoch: int, optimizer):
+    def on_epoch_end(self, model, epoch: int, optimizer):
         """Run after every epoch; return ``True`` to stop the fit."""
 
-    def on_fit_end(self, node, optimizer) -> None:
-        """Run once after the loop, before the VC re-centering."""
+    def on_fit_end(self, model, optimizer) -> None:
+        """Run once after the loop."""
 
 
 class EarlyStopping(Callback):
@@ -82,11 +77,10 @@ class EarlyStopping(Callback):
     validation NLL and also runs through the epochs before ``min_epochs``.
     With ``restore_best`` (the default)
     the weights of the best epoch are snapshotted and loaded back at fit
-    end, before the VC re-centering. With ``patience`` the fit also stops
+    end. With ``patience`` the fit also stops
     once the last improvement is that many epochs old; without it (the
     default) the fit runs its full epoch budget and only the restoration
-    happens. Reads ``node.history["val"]``, so the fit needs
-    ``validation_data=`` or ``validation_split=``.
+    happens.
 
     Parameters
     ----------
@@ -157,13 +151,13 @@ class EarlyStopping(Callback):
         self._state = None
         self._average = None
 
-    def on_fit_begin(self, node, optimizer) -> None:
+    def on_fit_begin(self, model, optimizer) -> None:
         """Start fresh: neither patience nor the snapshot carries over."""
         self._reset()
 
-    def on_epoch_end(self, node, epoch: int, optimizer) -> bool:
+    def on_epoch_end(self, model, epoch: int, optimizer) -> bool:
         """Snapshot on improvement; ``True`` once the best is ``patience`` old."""
-        nll = _last_val(node, self)
+        nll = _last_val(model, self)
         if self.smoothing and self._average is not None:
             nll = self.smoothing * self._average + (1 - self.smoothing) * nll
         self._average = nll
@@ -171,14 +165,14 @@ class EarlyStopping(Callback):
             return False
         if nll < self.best_nll - self.min_delta:
             self.best_nll, self.best_epoch = nll, epoch
-            for nd in _nodes(node):
+            for nd in _nodes(model):
                 nd.history["best_epoch"] = len(nd.history["train"])
             if self.restore_best:
-                self._state = copy.deepcopy(node.state_dict())
+                self._state = copy.deepcopy(model.state_dict())
         return self.patience is not None and epoch - self.best_epoch >= self.patience
 
-    def on_fit_end(self, node, optimizer) -> None:
-        """Load the best weights back into the node (``restore_best`` only).
+    def on_fit_end(self, model, optimizer) -> None:
+        """Load the best weights back into the model (``restore_best`` only).
 
         A first finite NLL always beats inf, so no snapshot means that no epoch
         reached a finite validation NLL.
@@ -193,4 +187,4 @@ class EarlyStopping(Callback):
                 "Lower learning_rate, or check the validation frame for a column "
                 "the model cannot score."
             )
-        node.load_state_dict(self._state)
+        model.load_state_dict(self._state)

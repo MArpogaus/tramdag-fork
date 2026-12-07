@@ -31,22 +31,27 @@ and the ``cs`` module again learns ``-f(x2)``.
 CLI (regenerate the frozen CSVs for both families):
 
 ```
-uv run python -m simulations.triangle --out data --seed 42
+uv run python -m simulations.triangle --out data --seed 42 --n-obs 5000
 ```
 """
 
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-import argparse
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from ._common import DatasetDraws, clamp, resolve_latents, sigmoid
+from ._common import (
+    DatasetDraws,
+    clamp,
+    parse_args,
+    resolve_latents,
+    sigmoid,
+    write_dataset,
+)
 
 # %% global variables ------------------------------------------------------------------
 F_VARIANTS = {
@@ -64,13 +69,9 @@ PAPER_VARIANTS = {"continuous": ("linear", "atan", "sin"), "mixed": ("linear", "
 # %% private functions -----------------------------------------------------------------
 def _write_variant(cls, out_dir: Path, f: str, seed: int, n_obs: int) -> None:
     gen = cls(f=f, seed=seed)
-    vdir = out_dir / f
-    vdir.mkdir(parents=True, exist_ok=True)
-
     obs = gen.observational(n_obs)
     if gen.family == "mixed":
         obs["x3"] = obs["x3"].astype(int)
-    obs.to_csv(vdir / "obs.csv", index=False)
 
     truth = {
         "source": "arXiv:2503.16206 Sec. 6 (Sick & Duerr, CLeaR 2025)",
@@ -82,7 +83,7 @@ def _write_variant(cls, out_dir: Path, f: str, seed: int, n_obs: int) -> None:
         "paper": gen.paper_truth(),
         "zuko": gen.flow_expectations(),
     }
-    (vdir / "truth.json").write_text(json.dumps(truth, indent=2) + "\n")
+    write_dataset(out_dir / f, obs, truth)
     if gen.family == "mixed":
         x3_range = f"levels {sorted(obs['x3'].unique())}"
     else:
@@ -97,20 +98,7 @@ def _write_variant(cls, out_dir: Path, f: str, seed: int, n_obs: int) -> None:
 # %% public functions ------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> None:
     """Regenerate the frozen CSV files of this data-generating process."""
-    p = argparse.ArgumentParser(
-        description="Generate the TRAM-DAG paper triangle data."
-    )
-    p.add_argument("--out", type=Path, default=Path("data"))
-    p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--n-obs", type=int, default=5000)
-    p.add_argument("--force", action="store_true", help="overwrite an existing folder")
-    args = p.parse_args(argv)
-    if args.out.exists() and not args.force:
-        raise SystemExit(
-            f"{args.out} exists: the frozen data is a contract. A new seed or new "
-            "equations belong in a NEW folder (--out); pass --force to overwrite."
-        )
-
+    args = parse_args("Generate the TRAM-DAG paper triangle data.", Path("data"), argv)
     for f in PAPER_VARIANTS["continuous"]:
         _write_variant(
             TriangleContinuous, args.out / "triangle", f, args.seed, args.n_obs
@@ -129,15 +117,14 @@ class _TriangleBase(DatasetDraws):
 
     Parameters
     ----------
-    f : str, optional
-        Name of the x2 -> x3 effect function, one of ``F_VARIANTS``, by
-        default ``"linear"``.
-    seed : int, optional
-        Master seed, by default 42.
+    f : str
+        Name of the x2 -> x3 effect function, one of ``F_VARIANTS``.
+    seed : int
+        Master seed.
     """
 
-    f: str = "linear"
-    seed: int = 42
+    f: str
+    seed: int
 
     def __post_init__(self):
         if self.f not in F_VARIANTS:
@@ -182,32 +169,7 @@ class _TriangleBase(DatasetDraws):
         do: dict[str, float] | None = None,
         latents: dict[str, np.ndarray] | None = None,
     ) -> pd.DataFrame:
-        """Forward-sample the SCM.
-
-        Parameters
-        ----------
-        n : int | None, optional
-            Number of rows. Required unless ``latents`` is given.
-        rng : np.random.Generator | None, optional
-            Random source. Defaults to a generator seeded with
-            ``self.seed``.
-        do : dict[str, float] | None, optional
-            Hard interventions ``{node: value}``. A per-row array is also
-            accepted, for the soft intervention of paper appendix C.4.
-        latents : dict[str, np.ndarray] | None, optional
-            Reuse a fixed latent draw. If given, ``n`` and ``rng`` are
-            ignored.
-
-        Returns
-        -------
-        pd.DataFrame
-            The sample, columns ``x1``, ``x2``, ``x3``.
-
-        Raises
-        ------
-        ValueError
-            If both ``n`` and ``latents`` are omitted.
-        """
+        """Simulate the SCM as in ``DatasetDraws.simulate``."""
         do = do or {}
         latents, n = resolve_latents(self, n, rng, latents)
         x1, x2 = self._x1_x2(do, latents)

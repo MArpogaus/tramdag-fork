@@ -113,15 +113,15 @@ KW = dict(epochs=EPOCHS, batch_size=512, learning_rate=1e-2, validation_data=val
 class Plateau(Callback):
     """Cut the learning rate tenfold once the validation NLL stalls."""
 
-    def on_fit_begin(self, target, optimizer):
+    def on_fit_begin(self, model, optimizer):
         """Attach a fresh schedule to this fit's optimizer."""
         self.schedule = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, factor=0.1, patience=10
         )
 
-    def on_epoch_end(self, target, epoch, optimizer):
+    def on_epoch_end(self, model, epoch, optimizer):
         """Step the schedule on the node's or the flow's validation NLL."""
-        last = target.history["val"][-1]
+        last = model.history["val"][-1]
         self.schedule.step(sum(last.values()) if isinstance(last, dict) else last)
 
 

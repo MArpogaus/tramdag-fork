@@ -612,9 +612,9 @@ def test_history_frame_has_one_row_per_node_and_epoch(ls_chain):
     )
     frame = flow.history_frame()
     assert list(frame) == ["node", "epoch", "train", "val", "best", "lr[0]", "lr[1]"]
-    assert not frame["best"].any()
     for name, nd in flow.nodes.items():
         rows = frame[frame["node"] == name]
+        assert rows.loc[rows["best"], "epoch"].tolist() == [5]
         assert rows["epoch"].tolist() == [1, 2, 3, 4, 5]
         assert rows["train"].tolist() == nd.history["train"]
         assert rows["val"].isna().tolist() == [True] * 3 + [False] * 2

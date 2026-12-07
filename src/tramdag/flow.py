@@ -9,6 +9,7 @@ that only read fitted weights live in ``readouts.py``.
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -114,7 +115,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             raise ValueError(
                 f"init must be 'torch', 'glorot' or 'normal', got {init!r}"
             )
-        self.spec = spec
+        self.spec = copy.deepcopy(spec)
         self.order = validate_and_sort(spec)
         self.init = init
         self.nodes = nn.ModuleDict(
@@ -124,9 +125,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             for m in self.modules():
                 if isinstance(m, ComplexShiftModule):
                     nn.init.zeros_(m.net[-1].weight)
-        self.device = torch.device(device)
         self.meta: dict = {}
-        self.to(self.device)
+        self.to(device)
 
     def outcome(self) -> str:
         """Give the one node that no other node reads.
@@ -166,6 +166,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     if isinstance(m, ShiftModule):
                         m.post_init()
         return node
+
+    @property
+    def device(self) -> torch.device:
+        """Current device of the parameters, which ``.to()`` moves."""
+        return next(self.parameters()).device
 
     @property
     def _dtype(self) -> torch.dtype:
@@ -257,15 +262,15 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """Give the node's side columns: frozen from ``values``, else live.
 
         Training frames carry them as ordinary columns; queries recompute
-        them from the fitted flow (``ShiftModule.live_side``).
+        them from the fitted flow (``ShiftModule._live_side``).
         """
         out = {}
         for m in nd.shifts.values():
-            cols = m.side_columns()
+            cols = m._side_columns()
             if all(c in values for c in cols):
                 out.update({c: values[c] for c in cols})
             else:
-                out.update(m.live_side(self, values, n))
+                out.update(m._live_side(self, values, n))
         return out
 
     def _query_side_columns(self, nd: Node) -> list[str]:
@@ -275,7 +280,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         treatment nodes (which cannot be centered themselves, so one level
         is all there is).
         """
-        cols = [p for m in nd.shifts.values() for p in m.extra_columns(self)]
+        cols = [p for m in nd.shifts.values() for p in m._extra_columns(self)]
         return [c for c in dict.fromkeys(cols) if c not in nd.parents]
 
     @torch.no_grad()
@@ -315,9 +320,16 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return nd, theta, shift, n
 
     def _calibrate(
-        self, train_df: pd.DataFrame, *, marginal_init: bool = False
+        self,
+        train_df: pd.DataFrame,
+        *,
+        marginal_init: bool = False,
+        stacklevel: int = 3,
     ) -> CausalFlowDAG:
         """Calibrate every node on the training rows ([`Node.calibrate`][]).
+
+        Warnings point ``stacklevel`` frames above the node's calibration, so
+        the default 3 names this method's caller.
 
         The columns are checked for all nodes first. When a node refuses the
         frame, the nodes this call calibrated lose their flag again, so a
@@ -327,7 +339,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         fresh = [nd for nd in self.nodes.values() if not bool(nd.calibrated)]
         try:
             for nd in fresh:
-                nd.calibrate(train_df, marginal_init=marginal_init)
+                nd._calibrate(
+                    train_df, marginal_init=marginal_init, stacklevel=stacklevel
+                )
         except ValueError:
             for nd in fresh:
                 nd.calibrated.fill_(False)
@@ -365,7 +379,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return out
 
     @torch.no_grad()
-    def log_prob(self, df: pd.DataFrame, *, nodes: list[str] | None = None) -> Tensor:
+    def log_prob(
+        self, df: pd.DataFrame, *, nodes: list[str] | None = None
+    ) -> np.ndarray:
         """Compute the joint log-likelihood per row.
 
         Parameters
@@ -381,7 +397,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         Returns
         -------
-        Tensor
+        np.ndarray
             ``log p(x)`` per row, shape ``(n,)``.
 
         Raises
@@ -396,7 +412,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         for name in nodes or ():
             self._node(name)
         per_node = self._node_log_prob(self._tensorize(df), nodes)
-        return torch.stack(list(per_node.values()), dim=0).sum(dim=0)
+        return torch.stack(list(per_node.values()), dim=0).sum(dim=0).cpu().numpy()
 
     @torch.no_grad()
     def nll(self, df: pd.DataFrame) -> dict[str, float]:
@@ -603,8 +619,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd, theta, shift, n = self._conditional(df, node, do)
         y = torch.tensor(np.array(grid), dtype=self._dtype, device=self.device)
         m = y.numel()
-        u0, ladj = nd.ut.forward(theta.repeat_interleave(m, 0), y.repeat(n))
-        log_p = StandardLogistic.log_prob(u0 + shift.repeat_interleave(m)) + ladj
+        log_p = nd.log_prob(
+            theta.repeat_interleave(m, 0), shift.repeat_interleave(m), y.repeat(n)
+        )
         return log_p.exp().view(n, m).cpu().numpy()
 
     @torch.no_grad()
@@ -678,11 +695,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             The restored model, in eval mode.
         """
         ckpt = torch.load(path, map_location=device, weights_only=False)
-        flow = cls(
-            spec_from_dict(ckpt["spec"]),
-            device=device,
-            init=ckpt["init"],
-        )
+        with torch.random.fork_rng(devices=[]):
+            flow = cls(
+                spec_from_dict(ckpt["spec"]),
+                device=device,
+                init=ckpt["init"],
+            )
         load_weights(flow, ckpt["state_dict"])
         for name, history in ckpt["history"].items():
             flow.nodes[name].history = history

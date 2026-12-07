@@ -3,13 +3,15 @@ version metadata through save/load, the init option.
 """
 
 # %% imports ---------------------------------------------------------------------------
+import copy
+
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
 import tramdag as td
-from tramdag import LS, CausalFlowDAG, ContinuousNode, OrdinalNode
+from tramdag import LS, CausalFlowDAG, ContinuousNode, Node, OrdinalNode
 
 
 # %% private functions -----------------------------------------------------------------
@@ -190,7 +192,7 @@ def test_batch_norm_is_opt_in_and_reaches_every_net(ls_chain):
     df["t"] = (df["x1"] > 0).astype(int)
     df["y"] = df["x1"] * 0.5 + df["x2"]
     flow.fit(df, epochs=3, batch_size=100, learning_rate=1e-2, seed=0)
-    assert bool(torch.isfinite(flow.log_prob(df)).all())
+    assert np.isfinite(flow.log_prob(df)).all()
 
 
 def test_log_prob_takes_a_node_subset(ls_chain):
@@ -201,7 +203,9 @@ def test_log_prob_takes_a_node_subset(ls_chain):
     )
     flow.fit(df, epochs=3, batch_size=150, learning_rate=1e-2, seed=0)
     parts = [flow.log_prob(df, nodes=[name]) for name in ("x1", "x2")]
-    torch.testing.assert_close(parts[0] + parts[1], flow.log_prob(df))
+    np.testing.assert_allclose(
+        parts[0] + parts[1], flow.log_prob(df), rtol=1.3e-6, atol=1e-5
+    )
     assert float(-parts[1].mean()) == pytest.approx(flow.nll(df)["x2"], abs=1e-5)
 
 
@@ -218,7 +222,7 @@ def test_batch_norm_survives_a_trailing_batch_of_one(ls_chain):
         seed=0,
     )
     flow.fit(df, epochs=2, batch_size=100, learning_rate=1e-2, seed=0)
-    assert bool(torch.isfinite(flow.log_prob(df)).all())
+    assert np.isfinite(flow.log_prob(df)).all()
 
 
 def test_log_prob_names_an_unknown_node_and_refuses_an_empty_list(ls_chain):
@@ -269,8 +273,50 @@ def test_pmf_and_density_refuse_a_do_key_that_is_not_a_parent(ls_chain):
 
 def test_public_names_import_from_package():
     from tramdag import (  # noqa: F401
+        Callback,
         EarlyStopping,
         plot_marginals,
         plot_training,
-        plot_varying_coef,
+        plot_varying_coefficients,
     )
+
+    assert "Callback" in td.__all__
+    for name in ("node_parents", "validate_and_sort"):
+        assert not hasattr(td, name)
+        assert name not in td.__all__
+
+
+def test_device_follows_a_move_of_the_flow():
+    flow = CausalFlowDAG(_spec(), seed=0)
+    assert flow.device == torch.device("cpu")
+    assert copy.deepcopy(flow).to("meta").device == torch.device("meta")
+
+
+def test_load_leaves_the_global_rng_alone(tmp_path):
+    flow = CausalFlowDAG(_spec(), seed=0)
+    flow.save(tmp_path / "flow.pt")
+    flow.nodes["x2"].save(tmp_path / "node.pt")
+    for load, path in ((CausalFlowDAG.load, "flow.pt"), (Node.load, "node.pt")):
+        before = torch.get_rng_state()
+        load(tmp_path / path)
+        assert torch.equal(torch.get_rng_state(), before)
+
+
+def test_flow_keeps_its_own_copy_of_the_spec(tmp_path):
+    spec = _spec()
+    flow = CausalFlowDAG(spec, seed=0)
+    spec["y"] = OrdinalNode(5, LS("x1"))
+    assert flow.spec["y"].levels == 3
+    flow.save(tmp_path / "flow.pt")
+    assert CausalFlowDAG.load(tmp_path / "flow.pt").spec["y"].levels == 3
+
+
+def test_log_prob_gives_a_numpy_vector(ls_chain):
+    df = ls_chain["draw"](60, 0)[["x1", "x2"]]
+    flow = CausalFlowDAG(
+        {"x1": td.ContinuousNode(), "x2": td.ContinuousNode(LS("x1"))}, seed=0
+    )
+    flow._calibrate(df)
+    lp = flow.log_prob(df)
+    assert isinstance(lp, np.ndarray)
+    assert lp.shape == (60,)

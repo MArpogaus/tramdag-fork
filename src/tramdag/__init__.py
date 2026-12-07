@@ -3,10 +3,10 @@
 # %% imports ---------------------------------------------------------------------------
 from importlib.metadata import version as _version
 
-from .callbacks import EarlyStopping
+from .callbacks import Callback, EarlyStopping
 from .flow import CausalFlowDAG
 from .nodes import Node
-from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coef
+from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coefficients
 from .spec import (
     CI,
     CS,
@@ -21,10 +21,8 @@ from .spec import (
     OrdinalNode,
     Term,
     VaryingCoefficient,
-    node_parents,
     spec_from_dict,
     spec_to_dict,
-    validate_and_sort,
 )
 
 # %% global variables ------------------------------------------------------------------
@@ -34,6 +32,7 @@ __all__ = [
     "LS",
     "SI",
     "VC",
+    "Callback",
     "CausalFlowDAG",
     "ComplexShift",
     "ContinuousNode",
@@ -45,13 +44,11 @@ __all__ = [
     "OrdinalNode",
     "Term",
     "VaryingCoefficient",
-    "node_parents",
     "plot_dag",
     "plot_marginals",
     "plot_training",
-    "plot_varying_coef",
+    "plot_varying_coefficients",
     "spec_from_dict",
     "spec_to_dict",
-    "validate_and_sort",
 ]
 __version__ = _version("tramdag")
