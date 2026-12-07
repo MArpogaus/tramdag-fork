@@ -166,10 +166,10 @@ def test_joint_complex_intercept_single_component():
 def test_does_not_mutate_model_outputs():
     flow = _additive_ci_flow()
     df = _data()
-    before = flow.log_prob(df).detach().numpy().copy()
+    before = flow.log_prob(df).copy()
     params_before = [p.detach().clone() for p in flow.parameters()]
     flow.intercept_contributions(df, "x3")
-    after = flow.log_prob(df).detach().numpy()
+    after = flow.log_prob(df)
     np.testing.assert_array_equal(before, after)
     for a, b in zip(params_before, flow.parameters(), strict=True):
         assert torch.equal(a, b)

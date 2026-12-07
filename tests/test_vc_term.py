@@ -125,7 +125,7 @@ def test_vc_without_modifiers_equals_ls_exactly():
     with torch.no_grad():
         fl.nodes["Y"].shifts["T"].fc.weight.copy_(torch.tensor([[0.0, 0.4]]))
         fv.nodes["Y"].shifts["T"].beta0.fill_(0.4)
-    assert torch.equal(fv.log_prob(df), fl.log_prob(df))
+    assert np.array_equal(fv.log_prob(df), fl.log_prob(df))
 
 
 def test_fit_classical_rejects_vc(vc_hetero):
@@ -176,7 +176,7 @@ def test_save_load_roundtrip_vc(tmp_path, small_fitted):
     np.testing.assert_allclose(
         flow2.varying_coef(new, "Y"), flow.varying_coef(new, "Y"), atol=1e-7
     )
-    assert torch.allclose(flow2.log_prob(new), flow.log_prob(new), atol=1e-6)
+    assert np.allclose(flow2.log_prob(new), flow.log_prob(new), atol=1e-6)
 
 
 def test_serialization_roundtrip_spec():
@@ -279,7 +279,7 @@ def test_vc_continuous_treatment():
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=30, seed=0)
-    assert torch.isfinite(flow.log_prob(df)).all()
+    assert np.isfinite(flow.log_prob(df)).all()
     beta = flow.varying_coef(df, "Y")
     u2 = flow.abduct(df.assign(D=2.0), seed=0)["Y"].values
     u0 = flow.abduct(df.assign(D=0.0), seed=0)["Y"].values

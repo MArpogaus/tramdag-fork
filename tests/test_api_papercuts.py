@@ -192,7 +192,7 @@ def test_batch_norm_is_opt_in_and_reaches_every_net(ls_chain):
     df["t"] = (df["x1"] > 0).astype(int)
     df["y"] = df["x1"] * 0.5 + df["x2"]
     flow.fit(df, epochs=3, batch_size=100, learning_rate=1e-2, seed=0)
-    assert bool(torch.isfinite(flow.log_prob(df)).all())
+    assert np.isfinite(flow.log_prob(df)).all()
 
 
 def test_log_prob_takes_a_node_subset(ls_chain):
@@ -203,7 +203,9 @@ def test_log_prob_takes_a_node_subset(ls_chain):
     )
     flow.fit(df, epochs=3, batch_size=150, learning_rate=1e-2, seed=0)
     parts = [flow.log_prob(df, nodes=[name]) for name in ("x1", "x2")]
-    torch.testing.assert_close(parts[0] + parts[1], flow.log_prob(df))
+    np.testing.assert_allclose(
+        parts[0] + parts[1], flow.log_prob(df), rtol=1.3e-6, atol=1e-5
+    )
     assert float(-parts[1].mean()) == pytest.approx(flow.nll(df)["x2"], abs=1e-5)
 
 
@@ -220,7 +222,7 @@ def test_batch_norm_survives_a_trailing_batch_of_one(ls_chain):
         seed=0,
     )
     flow.fit(df, epochs=2, batch_size=100, learning_rate=1e-2, seed=0)
-    assert bool(torch.isfinite(flow.log_prob(df)).all())
+    assert np.isfinite(flow.log_prob(df)).all()
 
 
 def test_log_prob_names_an_unknown_node_and_refuses_an_empty_list(ls_chain):
@@ -301,3 +303,14 @@ def test_flow_keeps_its_own_copy_of_the_spec(tmp_path):
     assert flow.spec["y"].levels == 3
     flow.save(tmp_path / "flow.pt")
     assert CausalFlowDAG.load(tmp_path / "flow.pt").spec["y"].levels == 3
+
+
+def test_log_prob_gives_a_numpy_vector(ls_chain):
+    df = ls_chain["draw"](60, 0)[["x1", "x2"]]
+    flow = CausalFlowDAG(
+        {"x1": td.ContinuousNode(), "x2": td.ContinuousNode(LS("x1"))}, seed=0
+    )
+    flow._calibrate(df)
+    lp = flow.log_prob(df)
+    assert isinstance(lp, np.ndarray)
+    assert lp.shape == (60,)

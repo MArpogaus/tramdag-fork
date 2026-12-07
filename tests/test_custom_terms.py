@@ -7,6 +7,7 @@ spec imports it from there.
 """
 
 # %% imports ---------------------------------------------------------------------------
+import numpy as np
 import pytest
 import torch
 from torch import nn
@@ -42,7 +43,7 @@ def test_custom_term_builds_fits_and_round_trips(ls_chain, tmp_path):
     flow.save(tmp_path / "m.pt")
     loaded = CausalFlowDAG.load(tmp_path / "m.pt")
     assert loaded.spec == flow.spec
-    assert torch.equal(loaded.log_prob(df), flow.log_prob(df))
+    assert np.array_equal(loaded.log_prob(df), flow.log_prob(df))
 
 
 def test_unknown_term_and_orphan_term_fail_by_name():

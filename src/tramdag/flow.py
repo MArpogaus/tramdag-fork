@@ -370,7 +370,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return out
 
     @torch.no_grad()
-    def log_prob(self, df: pd.DataFrame, *, nodes: list[str] | None = None) -> Tensor:
+    def log_prob(
+        self, df: pd.DataFrame, *, nodes: list[str] | None = None
+    ) -> np.ndarray:
         """Compute the joint log-likelihood per row.
 
         Parameters
@@ -386,7 +388,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         Returns
         -------
-        Tensor
+        np.ndarray
             ``log p(x)`` per row, shape ``(n,)``.
 
         Raises
@@ -401,7 +403,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         for name in nodes or ():
             self._node(name)
         per_node = self._node_log_prob(self._tensorize(df), nodes)
-        return torch.stack(list(per_node.values()), dim=0).sum(dim=0)
+        return torch.stack(list(per_node.values()), dim=0).sum(dim=0).cpu().numpy()
 
     @torch.no_grad()
     def nll(self, df: pd.DataFrame) -> dict[str, float]:

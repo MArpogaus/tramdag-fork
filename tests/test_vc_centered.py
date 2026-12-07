@@ -233,7 +233,7 @@ def test_centered_save_load_and_queries(tmp_path, confounded):
     df = confounded["draw"](1000, 6)
     flow = CausalFlowDAG(_misspecified_spec(True), seed=0)
     flow.fit(df.assign(ps=_oof_propensity(df)[0]), epochs=10, seed=0)
-    assert torch.isfinite(flow.log_prob(df)).all()
+    assert np.isfinite(flow.log_prob(df)).all()
     assert flow.sample(64, do={"T": 1}, seed=0).shape == (64, 3)
     psi = flow.scores(df, node="Y")
     assert {"X", "T"} <= set(psi.columns)
@@ -245,8 +245,8 @@ def test_centered_save_load_and_queries(tmp_path, confounded):
     assert t.propensity == "ps"
     with torch.no_grad():
         np.testing.assert_allclose(
-            flow2.log_prob(df.head(50)).numpy(),
-            flow.log_prob(df.head(50)).detach().numpy(),
+            flow2.log_prob(df.head(50)),
+            flow.log_prob(df.head(50)),
             atol=1e-6,
         )
 
