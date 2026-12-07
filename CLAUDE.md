@@ -18,13 +18,10 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
 
 ## Layout
 
-- `src/tramdag/` is framework code only. `spec.py` declares, `modules.py`
-  runs, `nodes.py` holds `Node`, which covers both node kinds and fits itself
-  through `NodeFitMixin`, `flow.py` composes `FitMixin` and
-  `ReadoutsMixin`. `docs/architecture.md` and `docs/code-map.md` are the
+- In `src/tramdag/`, `spec.py` declares, `modules.py` runs, `nodes.py` holds
+  `Node`, which covers both node kinds and fits itself through
+  `NodeFitMixin`, `flow.py` composes `FitMixin` and `ReadoutsMixin`. `docs/architecture.md` and `docs/code-map.md` are the
   implementation documentation; keep them current.
-- `tests/` measures against three inline DGPs in `conftest.py` and never
-  imports `experiments/`.
 - `experiments/` holds the paper replications and their frozen data; each
   variant's YAML carries the whole model and recipe, the code has no
   defaults. `experiments/data/` is a contract: new seed or equations means a
@@ -42,8 +39,8 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
   (`docs/notation.md`). The ordinal likelihood stays in log space
   (`docs/model.md`). Parents enter raw or one-hot; seeding happens at
   construction (`docs/code-map.md`).
-- `docs/style-python.md` holds the code rules (layout, naming, errors, docs,
-  tests, size) and the guard of each.
+- `docs/style-python.md` holds the code rules (layout, naming, design,
+  errors, docs, tests, size) and the guard of each.
 - Commits follow conventional commits; `cz bump` tags the release and
   `cz changelog` writes `CHANGELOG.md`.
 
@@ -51,6 +48,3 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
 
 - Never edit `experiments/data/`, test assertion values, or model maths and
   defaults without an explicit request. Numerics stay bit-identical.
-- Before adding a mechanism for a rare edge case, discuss it first. The
-  simplest solution without special treatment wins.
-- Validate a causal feature against known truth, never against "runs".
