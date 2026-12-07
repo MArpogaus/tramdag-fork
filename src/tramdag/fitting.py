@@ -791,12 +791,12 @@ class FitMixin:
             Columns ``node``, ``epoch`` (from 1), ``train``, ``val`` (NaN in an
             epoch without validation) and one ``lr[k]`` per optimizer group
             ``k`` (NaN in a node without that group), and the boolean
-            ``best``, true in the one epoch whose weights the node holds: the
-            epoch that ``EarlyStopping`` restored
-            (``node.history["best_epoch"]``), else the last epoch. The minimum
-            of ``val`` is not the restored epoch when ``min_delta`` is above
-            0. A node that no ``fit`` trained has no rows, and a node that
-            stopped early does not repeat its last entry.
+            ``best``, true in one epoch: the best epoch of ``EarlyStopping``
+            (``node.history["best_epoch"]``), else the last epoch. The node
+            holds the weights of that epoch unless ``restore_best`` is False.
+            The minimum of ``val`` is not the best epoch when ``min_delta`` is
+            above 0. A node that no ``fit`` trained has no rows, and a node
+            that stopped early does not repeat its last entry.
         """
         frames = []
         for name, nd in self.nodes.items():
