@@ -106,7 +106,7 @@ repos:
     files: ^experiments/data/
     pass_filenames: false
   - id: section-markers
-    name: module sections use the eight names of CONTRIBUTING.md
+    name: module sections use the eight names of docs/style-python.md
     entry: ^# %%(?! (imports|global variables|private functions|public functions|private classes|public classes|alias|main) -+$)
     language: pygrep
     files: ^(src|tools|tests|experiments)/.*\.py$
