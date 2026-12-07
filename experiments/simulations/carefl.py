@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> None:
 class Carefl4(DatasetDraws):
     """SCM generator for the 4-variable CAREFL benchmark."""
 
-    seed: int = 42
+    seed: int
 
     def draw_latents(self, n: int, rng: np.random.Generator) -> dict[str, np.ndarray]:
         """Draw the latent noise of every variable, ``n`` rows each."""

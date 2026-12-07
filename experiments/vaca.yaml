@@ -21,6 +21,7 @@ variants:
     n_compare: 50000
     n_scatter: 2000
     hist_bins: 60
+    density_points: 200
     figures:
       dag.png:
         title: 'VACA triangle: the DAG, complex intercepts on x2 and x3'

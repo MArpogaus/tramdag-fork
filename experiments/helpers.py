@@ -144,17 +144,22 @@ def snapshot(node, shift: str) -> dict:
     }
 
 
-def true_coefficients(config: dict) -> dict:
+def true_coefficients(generator, config: dict) -> dict:
     """Give the true linear-shift weights this variant can be scored on.
 
-    In the flow's sign convention (an ordinal node subtracts its shift, so
-    the paper's +0.2 / −0.3 read −0.2 / +0.3 here). ``beta23`` only has a
-    true value for the linear DGP with an ``ls`` model; a nonlinear ``f``
-    fitted linearly has no true weight, and a ``cs`` model has no weight.
+    Read from the generator's ``flow_expectations``, in the flow's sign
+    convention (an ordinal node subtracts its shift, so the paper's +0.2 /
+    -0.3 read -0.2 / +0.3 here). ``beta23`` only has a true value for the
+    linear DGP with an ``ls`` model; a nonlinear ``f`` fitted linearly has
+    no true weight, and a ``cs`` model has no weight.
     """
-    truths = {"beta12": 2.0, "beta13": -0.2}
-    if config["shift"] == "ls" and config["f"] == "linear":
-        truths["beta23"] = 0.3
+    expected = generator.flow_expectations()
+    truths = {
+        "beta12": expected["w_x2_from_x1"],
+        "beta13": expected["w_x3_from_x1"],
+    }
+    if config["shift"] == "ls" and "w_x3_from_x2" in expected:
+        truths["beta23"] = expected["w_x3_from_x2"]
     return truths
 
 
@@ -197,6 +202,7 @@ def compare_do_x1(
         out / "plots" / "distributions.png",
         title,
         ordinal_levels,
+        config["hist_bins"],
     )
     dgp_mean = float(dgp_samples[do_query]["x3"].mean())
     flow_mean = float(flow_samples[do_query]["x3"].mean())
@@ -237,7 +243,7 @@ def fit_triangle(
     )
 
     figures = framework_figures(flow, val, out, figs, config["sample_seed"])
-    truths = true_coefficients(config)
+    truths = true_coefficients(generator, config)
     plot_trajectories(
         trajectory,
         truths,
@@ -281,7 +287,7 @@ def finish(fig, path: Path) -> None:
     plt.close(fig)
 
 
-def continuous_density(ax, dgp, flow, grid_points: int = 200) -> None:
+def continuous_density(ax, dgp, flow, grid_points: int) -> None:
     """Draw one panel as smoothed densities, the paper's Fig. 5 style.
 
     Gaussian kernel density estimates at Scott's bandwidth on a common grid,
@@ -293,7 +299,7 @@ def continuous_density(ax, dgp, flow, grid_points: int = 200) -> None:
     ax.plot(grid, gaussian_kde(flow)(grid), lw=1.8, label="flow", color="C3")
 
 
-def continuous_hist(ax, dgp, flow, bins: int = 50) -> None:
+def continuous_hist(ax, dgp, flow, bins: int) -> None:
     """Draw one panel: the DGP histogram filled, the flow histogram stepped.
 
     The bins come from the DGP's 0.1%/99.9% quantiles.
@@ -364,6 +370,7 @@ def plot_hist_grid(
     path: Path,
     title: str,
     ordinal_levels: dict[str, int],
+    bins: int,
 ) -> None:
     """Plot a grid of histograms, scenarios by variables.
 
@@ -384,6 +391,8 @@ def plot_hist_grid(
         Number of levels per ordinal column, for example ``{"x3": 4}``.
         Those are drawn as level frequencies instead of histograms. Pass
         an empty dict when every column is continuous.
+    bins : int
+        Number of histogram bin edges of a continuous panel.
     """
     scenarios = list(dgp_samples)
     columns = list(next(iter(dgp_samples.values())))
@@ -410,7 +419,7 @@ def plot_hist_grid(
                     ),
                 )
             else:
-                continuous_hist(ax, dgp_values, flow_values)
+                continuous_hist(ax, dgp_values, flow_values, bins)
     for ax, column in zip(axes[0], columns, strict=True):
         ax.set_title(column)
     for ax_row, scenario in zip(axes, scenarios, strict=True):

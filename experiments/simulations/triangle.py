@@ -117,15 +117,14 @@ class _TriangleBase(DatasetDraws):
 
     Parameters
     ----------
-    f : str, optional
-        Name of the x2 -> x3 effect function, one of ``F_VARIANTS``, by
-        default ``"linear"``.
-    seed : int, optional
-        Master seed, by default 42.
+    f : str
+        Name of the x2 -> x3 effect function, one of ``F_VARIANTS``.
+    seed : int
+        Master seed.
     """
 
-    f: str = "linear"
-    seed: int = 42
+    f: str
+    seed: int
 
     def __post_init__(self):
         if self.f not in F_VARIANTS:

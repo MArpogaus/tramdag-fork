@@ -54,14 +54,14 @@ def resolve_latents(gen, n, rng, latents) -> tuple[dict[str, np.ndarray], int]:
 def parse_args(description: str, default_out: Path, argv: list[str] | None, extra=()):
     """Parse the command line every dataset generator shares.
 
-    ``--out``, ``--seed``, ``--n-obs`` and ``--force``; ``extra``
+    ``--out``, ``--seed`` (required), ``--n-obs`` and ``--force``; ``extra``
     holds ``(flag, type, default)`` triples for options of one generator.
     Refuses an existing output folder without ``--force``, because the
     frozen data is a contract.
     """
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--out", type=Path, default=default_out)
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--seed", type=int, required=True)
     p.add_argument("--n-obs", type=int, default=5000)
     for flag, kind, default in extra:
         p.add_argument(flag, type=kind, default=default)

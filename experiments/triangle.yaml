@@ -14,6 +14,7 @@ paper_protocol: &paper_protocol
   dgp_seed: 42
   sample_seed: 0
   n_compare: 10000
+  hist_bins: 50
   do_x1: -1.0
   grid_low: -1.0
   grid_high: 1.0

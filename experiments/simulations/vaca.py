@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> None:
 class VacaTriangle(DatasetDraws):
     """SCM generator for the VACA bimodal triangle."""
 
-    seed: int = 42
+    seed: int
 
     def draw_latents(self, n: int, rng: np.random.Generator) -> dict[str, np.ndarray]:
         """Draw the latent noise of every variable, ``n`` rows each."""
