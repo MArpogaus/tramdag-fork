@@ -41,7 +41,8 @@ holds the setup and the reasons behind the tooling.
 
 - A term is a `Term` subclass with `name` and `module` as class attributes.
   Its options are the keyword arguments of `__init__`, assigned to `self`.
-  Guard: `Term.__init_subclass__`.
+  Guard: `Term.__init_subclass__` for the class attributes, review for the
+  options.
 - No registries, no shared base classes between terms, no compatibility shims.
   Prefer built-in Python mechanics and explicit repeated signatures. Guard:
   review.
@@ -59,8 +60,8 @@ holds the setup and the reasons behind the tooling.
   trailing period unless it has several sentences. Guard: the
   `error-message-style` hook.
 - A message says what is wrong and what to do instead. Guard: review.
-- A condition that the caller can recover from warns with `warnings.warn` and
-  `stacklevel=2`. Guard: review.
+- A condition that the caller can recover from warns with `warnings.warn`.
+  The `stacklevel` points at the user's call. Guard: review.
 
 ## Documentation
 
@@ -84,8 +85,8 @@ holds the setup and the reasons behind the tooling.
 - A fix comes with a test that fails without it. Guard: review.
 - Mark a long fit `@pytest.mark.slow`, except the fit that is a feature's
   acceptance measurement. Guard: review.
-- Numerics stay bit-identical. Guard: `tests/tools/statedict_smoke.py` and the
-  `replications` pre-push hook.
+- Numerics stay bit-identical. Guard: `tests/test_statedict_stability.py` and
+  the `replications` pre-push hook.
 
 ## Logging
 
@@ -104,6 +105,7 @@ call. A new runtime dependency needs a discussion first. Guard: review of
 - A function stays under the complexity limits of complexipy (15 for
   framework code, 10 for examples and tests) and ruff `C90`. Split a function
   instead of raising a limit. Guard: the `complexipy` hooks.
-- No block of eight or more lines repeats across modules, and no module
-  passes 1250 lines. Factor a shared helper instead. Guard: the
-  `pylint-size` hook (pylint `duplicate-code` and `too-many-lines`).
+- No block of eight or more lines repeats across the modules of `src/`,
+  `experiments/` and `tools/`, and no module there passes 1250 lines. Factor
+  a shared helper instead. Guard: the `pylint-size` hook (pylint
+  `duplicate-code` and `too-many-lines`).
