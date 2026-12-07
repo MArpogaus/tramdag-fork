@@ -7,6 +7,7 @@
         - fit_jointly
         - warm_start
         - history
+        - history_frame
         - fit_classical
         - shift_curve
         - varying_coefficients
