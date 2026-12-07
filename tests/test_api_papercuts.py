@@ -3,6 +3,8 @@ version metadata through save/load, the init option.
 """
 
 # %% imports ---------------------------------------------------------------------------
+import copy
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -274,3 +276,9 @@ def test_public_names_import_from_package():
         plot_training,
         plot_varying_coef,
     )
+
+
+def test_device_follows_a_move_of_the_flow():
+    flow = CausalFlowDAG(_spec(), seed=0)
+    assert flow.device == torch.device("cpu")
+    assert copy.deepcopy(flow).to("meta").device == torch.device("meta")

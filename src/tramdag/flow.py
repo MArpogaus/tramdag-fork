@@ -124,9 +124,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             for m in self.modules():
                 if isinstance(m, ComplexShiftModule):
                     nn.init.zeros_(m.net[-1].weight)
-        self.device = torch.device(device)
         self.meta: dict = {}
-        self.to(self.device)
+        self.to(device)
 
     def outcome(self) -> str:
         """Give the one node that no other node reads.
@@ -166,6 +165,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     if isinstance(m, ShiftModule):
                         m.post_init()
         return node
+
+    @property
+    def device(self) -> torch.device:
+        """Current device of the parameters, which ``.to()`` moves."""
+        return next(self.parameters()).device
 
     @property
     def _dtype(self) -> torch.dtype:
