@@ -21,7 +21,8 @@ code use {-3, -1, 0} — the grid this repo follows (docs/paper-replication.md).
 CLI:
 
 ```
-uv run python -m simulations.vaca --out data/vaca --seed 42
+uv run python -m simulations.vaca --out data/vaca --seed 42 \
+    --n-obs 5000 --mc-n 1000000
 ```
 """
 
@@ -34,7 +35,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ._common import DatasetDraws, clamp, parse_args, resolve_latents, write_dataset
+from ._common import (
+    DatasetDraws,
+    clamp,
+    make_parser,
+    parse_checked,
+    resolve_latents,
+    write_dataset,
+)
 
 # %% global variables ------------------------------------------------------------------
 DO_X2_VALUES = (-3.0, -1.0, 0.0)
@@ -43,12 +51,9 @@ DO_X2_VALUES = (-3.0, -1.0, 0.0)
 # %% public functions ------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> None:
     """Regenerate the frozen CSV files of this data-generating process."""
-    args = parse_args(
-        "Generate the VACA benchmark data.",
-        Path("data/vaca"),
-        argv,
-        extra=[("--mc-n", int, 1_000_000)],
-    )
+    p = make_parser("Generate the VACA benchmark data.", Path("data/vaca"))
+    p.add_argument("--mc-n", type=int, required=True)
+    args = parse_checked(p, argv)
     gen = VacaTriangle(seed=args.seed)
     obs = gen.observational(args.n_obs)
 
@@ -118,7 +123,7 @@ class VacaTriangle(DatasetDraws):
 
         return pd.DataFrame({"x1": x1, "x2": x2, "x3": x3})
 
-    def true_moments(self, mc_n: int = 1_000_000) -> dict:
+    def true_moments(self, mc_n: int) -> dict:
         """Give the observational and interventional ground-truth moments.
 
         Under ``do(x2=a)``: ``x3 = x1 + 0.25 a + N(0,1)``, so
@@ -130,7 +135,7 @@ class VacaTriangle(DatasetDraws):
         Parameters
         ----------
         mc_n : int, optional
-            Monte Carlo sample size, by default 1_000_000; 0 for analytic only.
+            Monte Carlo sample size; 0 for analytic only.
 
         Returns
         -------

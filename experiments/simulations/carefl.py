@@ -27,7 +27,7 @@ alpha in [-3, 3]:
 CLI:
 
 ```
-uv run python -m simulations.carefl --out data/carefl --seed 42
+uv run python -m simulations.carefl --out data/carefl --seed 42 --n-obs 5000
 ```
 """
 

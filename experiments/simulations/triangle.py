@@ -31,7 +31,7 @@ and the ``cs`` module again learns ``-f(x2)``.
 CLI (regenerate the frozen CSVs for both families):
 
 ```
-uv run python -m simulations.triangle --out data --seed 42
+uv run python -m simulations.triangle --out data --seed 42 --n-obs 5000
 ```
 """
 

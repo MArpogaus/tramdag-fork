@@ -51,21 +51,25 @@ def resolve_latents(gen, n, rng, latents) -> tuple[dict[str, np.ndarray], int]:
     return gen.draw_latents(n, rng or np.random.default_rng(gen.seed)), n
 
 
-def parse_args(description: str, default_out: Path, argv: list[str] | None, extra=()):
-    """Parse the command line every dataset generator shares.
+def make_parser(description: str, default_out: Path) -> argparse.ArgumentParser:
+    """Build the parser every dataset generator shares.
 
-    ``--out``, ``--seed`` (required), ``--n-obs`` and ``--force``; ``extra``
-    holds ``(flag, type, default)`` triples for options of one generator.
-    Refuses an existing output folder without ``--force``, because the
-    frozen data is a contract.
+    ``--out``, ``--seed`` (required), ``--n-obs`` (required) and ``--force``.
+    A generator with its own option adds it before ``parse_checked``.
     """
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--out", type=Path, default=default_out)
     p.add_argument("--seed", type=int, required=True)
-    p.add_argument("--n-obs", type=int, default=5000)
-    for flag, kind, default in extra:
-        p.add_argument(flag, type=kind, default=default)
+    p.add_argument("--n-obs", type=int, required=True)
     p.add_argument("--force", action="store_true", help="overwrite an existing folder")
+    return p
+
+
+def parse_checked(p: argparse.ArgumentParser, argv: list[str] | None):
+    """Parse ``argv`` and refuse an existing output folder without ``--force``.
+
+    The frozen data is a contract.
+    """
     args = p.parse_args(argv)
     if args.out.exists() and not args.force:
         raise SystemExit(
@@ -73,6 +77,11 @@ def parse_args(description: str, default_out: Path, argv: list[str] | None, extr
             "equations belong in a NEW folder (--out); pass --force to overwrite."
         )
     return args
+
+
+def parse_args(description: str, default_out: Path, argv: list[str] | None):
+    """Parse the command line every dataset generator shares."""
+    return parse_checked(make_parser(description, default_out), argv)
 
 
 def write_dataset(out: Path, obs: pd.DataFrame, truth: dict) -> None:
