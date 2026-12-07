@@ -20,8 +20,9 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
 
 - In `src/tramdag/`, `spec.py` declares, `modules.py` runs, `nodes.py` holds
   `Node`, which covers both node kinds and fits itself through
-  `NodeFitMixin`, `flow.py` composes `FitMixin` and `ReadoutsMixin`. `docs/architecture.md` and `docs/code-map.md` are the
-  implementation documentation; keep them current.
+  `NodeFitMixin`, `flow.py` composes `FitMixin` and `ReadoutsMixin`.
+  `docs/architecture.md` and `docs/code-map.md` are the implementation
+  documentation; keep them current.
 - `experiments/` holds the paper replications and their frozen data; each
   variant's YAML carries the whole model and recipe, the code has no
   defaults. `experiments/data/` is a contract: new seed or equations means a
