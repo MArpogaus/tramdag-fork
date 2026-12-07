@@ -96,7 +96,7 @@ repos:
     stages: [commit-msg]
   - id: tests-do-not-import-experiments
     name: tests never import experiments
-    entry: ^\s*(from|import)\s+(experiments|common|helpers|simulations|check|check_data|replicate)\b
+    entry: ^\s*(from|import)\s+(experiments|common|helpers|simulations|check|check_data|replicate|carefl|triangle|triangle_mixed|vaca)\b
     language: pygrep
     files: ^tests/.*\.py$
   - id: frozen-experiment-data
