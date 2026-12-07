@@ -245,6 +245,22 @@ def test_plot_dag_node_text_fits_its_box_at_any_font_scale(font_scale, given_ax)
             assert ext.x1 <= box.x1 + 1e-6, (name, text)
             assert box.y0 <= ext.y0 + 1e-6, (name, text)
             assert ext.y1 <= box.y1 + 1e-6, (name, text)
+    axes_box = ax.get_window_extent(renderer)
+    for patch in node_patches:
+        box = patch.get_window_extent(renderer)
+        assert axes_box.x0 <= box.x0 + 1e-6
+        assert box.x1 <= axes_box.x1 + 1e-6
+        assert axes_box.y0 <= box.y0 + 1e-6
+        assert box.y1 <= axes_box.y1 + 1e-6
+    legend_box = ax.get_legend().get_window_extent(renderer)
+    assert not any(
+        legend_box.overlaps(p.get_window_extent(renderer)) for p in node_patches
+    )
+    edge_labels = [t for t in ax.texts if t not in node_texts]
+    assert edge_labels
+    assert not any(
+        legend_box.overlaps(t.get_window_extent(renderer)) for t in edge_labels
+    )
     plt.close(fig)
 
 

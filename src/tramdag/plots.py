@@ -362,11 +362,12 @@ def _limits(spec, pos, bulges, scale: float) -> tuple[float, float, float, float
     arcs = [_arc(pos, e, b, np.linspace(0, 1, 11))[:, 1] for e, b in bulges.items()]
     arc_y = np.concatenate([ys, *arcs])
     half_w = max(_node_width(n, spec[n], scale) for n in spec) / 2
+    half_h = NODE_H * scale / 2
     return (
         xs.min() - half_w - 0.2,
         xs.max() + half_w + 0.2,
-        min(ys.min() - 0.5, arc_y.min() - 0.2),
-        max(ys.max() + 0.5, arc_y.max() + 0.2),
+        min(ys.min() - half_h - 0.22, arc_y.min() - 0.2),
+        max(ys.max() + half_h + 0.22, arc_y.max() + 0.2),
     )
 
 
