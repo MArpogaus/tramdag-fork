@@ -201,12 +201,16 @@ def _bulge(pos, layer_dx: float, edge, lane: float) -> float:
     """How far an edge bends out of its chord (positive = upward).
 
     An edge that skips layers bends away from the middle row, where the
-    nodes are, by ``BULGE`` per skipped layer; parallel edges of one pair (a
-    VC modifier next to its CS) take separate lanes.
+    nodes are, by ``BULGE`` per skipped layer. An edge between two nodes of
+    the middle row bends up when its first layer is even and down when it is
+    odd, so the arcs of a long chain share both sides. Parallel edges of one
+    pair (a VC modifier next to its CS) take separate lanes.
     """
     (x0, y0), (x1, y1) = pos[edge[0]], pos[edge[1]]
     skipped = round((x1 - x0) / layer_dx) - 1
-    return BULGE * skipped * (1 if y0 + y1 >= 0 else -1) + lane
+    layer = round(x0 / layer_dx)
+    side = 1 if y0 + y1 > 0 or (y0 + y1 == 0 and layer % 2 == 0) else -1
+    return BULGE * skipped * side + lane
 
 
 def _arc(pos, edge, bulge: float, t) -> np.ndarray:
@@ -489,9 +493,10 @@ def plot_dag(
     The layout units are ``NODE_H`` for the node height and ``ROW_DY`` for the
     distance between rows. A new figure measures ``INCH_PER_UNIT`` inches per
     unit, and the fonts fit it. An edge that skips a layer bends out by
-    ``BULGE`` per skipped layer. Given axes shrink the fonts with the space
-    they have per layout unit. A modifier points at the midpoint of its
-    treatment edge, a position of its own.
+    ``BULGE`` per skipped layer; between nodes of the middle row, it bends up
+    from an even layer and down from an odd one. Given axes shrink the fonts
+    with the space they have per layout unit. A modifier points at the
+    midpoint of its treatment edge, a position of its own.
 
     Parameters
     ----------

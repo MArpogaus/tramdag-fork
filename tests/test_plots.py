@@ -246,3 +246,46 @@ def test_plot_dag_node_text_fits_its_box_at_any_font_scale(font_scale, given_ax)
             assert box.y0 <= ext.y0 + 1e-6, (name, text)
             assert ext.y1 <= box.y1 + 1e-6, (name, text)
     plt.close(fig)
+
+
+def _complete_dag_spec(n=5):
+    from tramdag import spec_from_dict
+
+    names = [chr(ord("a") + i) for i in range(n)]
+    return spec_from_dict(
+        {
+            name: {
+                "kind": "continuous",
+                "terms": [{"term": "I", "parents": [], "options": {}}]
+                + [{"term": "LS", "parents": [p], "options": {}} for p in names[:i]],
+            }
+            for i, name in enumerate(names)
+        },
+        strict=False,
+    )
+
+
+def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
+    """Five nodes, all edges: labels apart, off other arcs, arcs off nodes."""
+    from tramdag.plots import _arc, _bulges, _dag_edges, _hits, _layout
+
+    spec = _complete_dag_spec()
+    ax = plot_dag(spec)
+    labels = np.array(
+        [t.get_position() for t in ax.texts if t.get_text() == "LS"], dtype=float
+    )
+    assert len(labels) == 10
+    apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
+    assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
+    pos, layer_dx = _layout(spec)
+    edges, _ = _dag_edges(spec, "edge")
+    bulges = _bulges(spec, pos, layer_dx, edges, 1.0)
+    along = np.linspace(0, 1, 200)
+    for edge, bulge in bulges.items():
+        arc = _arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
+        assert not _hits(spec, pos, arc, 1.0, edge[:2]), edge
+        at = _arc(pos, edge, bulge, [0.62])[0]
+        for other, other_bulge in bulges.items():
+            if other is not edge:
+                gap = np.hypot(*(_arc(pos, other, other_bulge, along) - at).T).min()
+                assert gap > 0.2, (edge[:2], other[:2])
