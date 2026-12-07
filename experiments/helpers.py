@@ -10,6 +10,7 @@ shares (config loading, output directories, reports) lives in
 from __future__ import annotations
 
 import time
+from functools import partial
 from pathlib import Path
 
 import matplotlib as mpl
@@ -204,6 +205,73 @@ def compare_do_x1(
         "mean_x3_flow_do_x1": flow_mean,
         "mean_x3_abs_err_do_x1": abs(flow_mean - dgp_mean),
     }
+
+
+def fit_triangle(
+    generator, config: dict, out: Path, figs: dict, announcement: str, ordinal_levels
+) -> tuple:
+    """Fit one triangle variant and produce the figures and metrics every one shares.
+
+    Draws the train and validation samples from ``generator``, fits, draws
+    the framework figures and the coefficient trajectories, reads the final
+    coefficients, the x3 validation NLL and the fit time, then the complex
+    shift curve for a ``cs`` variant and the ``do(x1)`` comparison. The
+    caller adds what differs between the families.
+
+    Returns
+    -------
+    tuple
+        ``(flow, metrics, figures, truths)``: the fitted flow, the metrics
+        so far, the figure file names in report order and the true
+        coefficients.
+    """
+    print(announcement)
+    train = generator.observational(config["n_train"])
+    val = generator.observational(config["n_val"], seed_offset=1)
+    flow, trajectory, fit_seconds = fit_paper(
+        train,
+        val,
+        config,
+        out,
+        record=partial(snapshot, shift=config["shift"]),
+    )
+
+    figures = framework_figures(flow, val, out, figs, config["sample_seed"])
+    truths = true_coefficients(config)
+    plot_trajectories(
+        trajectory,
+        truths,
+        out / "plots" / "coefficients.png",
+        figs["coefficients.png"]["title"],
+    )
+    figures.append("coefficients.png")
+
+    metrics = {key: value for key, value in trajectory[-1].items() if key != "epoch"}
+    metrics["val_nll_x3"] = float(flow.nll(val)["x3"])
+    metrics["fit_seconds"] = fit_seconds
+
+    if config["shift"] == "cs":
+        metrics["cs_curve_max_abs_err"] = cs_curve_error(
+            flow,
+            generator,
+            config,
+            out,
+            figs["cs_curve.png"]["title"],
+        )
+        figures.append("cs_curve.png")
+
+    metrics.update(
+        compare_do_x1(
+            generator,
+            flow,
+            config,
+            out,
+            ordinal_levels=ordinal_levels,
+            title=figs["distributions.png"]["title"],
+        )
+    )
+    figures.append("distributions.png")
+    return flow, metrics, figures, truths
 
 
 def finish(fig, path: Path) -> None:

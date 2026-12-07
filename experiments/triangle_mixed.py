@@ -23,8 +23,6 @@ uv run python -m triangle_mixed linear-ls
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-from functools import partial
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -36,17 +34,7 @@ from common import (
     save_metrics,
     write_report,
 )
-from helpers import (
-    compare_do_x1,
-    cs_curve_error,
-    finish,
-    fit_paper,
-    framework_figures,
-    level_bars,
-    plot_trajectories,
-    snapshot,
-    true_coefficients,
-)
+from helpers import finish, fit_triangle, level_bars
 from simulations.triangle import TriangleMixed
 
 
@@ -170,55 +158,17 @@ def run(variant: str) -> dict:
     figs = figure_specs(config)
 
     generator = TriangleMixed(f=config["f"], seed=config["dgp_seed"])
-    print(
-        f"fitting triangle-mixed/{config['f']} with a {config['shift']} shift "
-        f"on n={config['n_train']} for {config['fit_kwargs']['epochs']} epochs ..."
-    )
-    train = generator.observational(config["n_train"])
-    val = generator.observational(config["n_val"], seed_offset=1)
-    flow, trajectory, fit_seconds = fit_paper(
-        train,
-        val,
+    flow, metrics, figures, truths = fit_triangle(
+        generator,
         config,
         out,
-        record=partial(snapshot, shift=config["shift"]),
+        figs,
+        (
+            f"fitting triangle-mixed/{config['f']} with a {config['shift']} shift "
+            f"on n={config['n_train']} for {config['fit_kwargs']['epochs']} epochs ..."
+        ),
+        ordinal_levels={"x3": config["levels"]},
     )
-
-    figures = framework_figures(flow, val, out, figs, config["sample_seed"])
-    truths = true_coefficients(config)
-    plot_trajectories(
-        trajectory,
-        truths,
-        out / "plots" / "coefficients.png",
-        figs["coefficients.png"]["title"],
-    )
-    figures.append("coefficients.png")
-
-    metrics = {key: value for key, value in trajectory[-1].items() if key != "epoch"}
-    metrics["val_nll_x3"] = float(flow.nll(val)["x3"])
-    metrics["fit_seconds"] = fit_seconds
-
-    if config["shift"] == "cs":
-        metrics["cs_curve_max_abs_err"] = cs_curve_error(
-            flow,
-            generator,
-            config,
-            out,
-            figs["cs_curve.png"]["title"],
-        )
-        figures.append("cs_curve.png")
-
-    metrics.update(
-        compare_do_x1(
-            generator,
-            flow,
-            config,
-            out,
-            ordinal_levels={"x3": config["levels"]},
-            title=figs["distributions.png"]["title"],
-        )
-    )
-    figures.append("distributions.png")
 
     threshold = config["odds_ratio_threshold"]
     predicted = float(np.exp(metrics["beta12"]))
