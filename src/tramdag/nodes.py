@@ -349,6 +349,12 @@ class Node(NodeFitMixin, nn.Module):
         Node
             ``self``.
         """
+        return self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
+
+    def _calibrate(
+        self, train_df: pd.DataFrame, *, marginal_init: bool, stacklevel: int
+    ) -> Node:
+        """Calibrate once; warnings point ``stacklevel`` frames above this method."""
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
@@ -361,7 +367,7 @@ class Node(NodeFitMixin, nn.Module):
                 "input_transform='standardize' to the term so the network "
                 "sees inputs near unit scale",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=stacklevel,
             )
         self.intercept.calibrate_intercept(train_df, train_df[self.name], self.ut)
         for m in self.shifts.values():

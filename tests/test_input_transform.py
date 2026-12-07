@@ -241,6 +241,36 @@ def test_calibrate_warns_about_a_large_unscaled_parent(term):
     assert len(rec) == 1
 
 
+def _unscaled_flow():
+    spec = {
+        "age": ContinuousNode(),
+        "y": ContinuousNode(CS("age", units=[4])),
+    }
+    return CausalFlowDAG(spec, seed=0), _age_frame(True)
+
+
+def _warned_from(call):
+    with pytest.warns(UserWarning, match="standardize") as rec:
+        call()
+    assert len(rec) == 1
+    return rec[0].filename
+
+
+@pytest.mark.parametrize(
+    "entry", ["flow.fit", "flow.fit_jointly", "node.fit", "calibrate"]
+)
+def test_unscaled_warning_points_at_the_user_call(entry):
+    flow, df = _unscaled_flow()
+    node = flow.nodes["y"]
+    calls = {
+        "flow.fit": lambda: flow.fit(df, epochs=1, batch_size=100),
+        "flow.fit_jointly": lambda: flow.fit_jointly(df, epochs=1, batch_size=100),
+        "node.fit": lambda: node.fit(df, epochs=1, batch_size=100),
+        "calibrate": lambda: node.calibrate(df),
+    }
+    assert _warned_from(calls[entry]) == __file__
+
+
 def test_calibrate_is_silent_with_a_transform_or_a_small_parent(recwarn):
     big = _age_frame(True)
     spec = {

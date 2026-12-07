@@ -550,7 +550,7 @@ class NodeFitMixin:
             if validation_data is not None
             else None
         )
-        self.calibrate(train_df, marginal_init=marginal_init)
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
         generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
 
@@ -670,7 +670,7 @@ class NodeFitMixin:
         cutpoints. Compare the contrasts ``w[k] - w[0]`` with other software.
         """
         self._check_classical()
-        self.calibrate(train_df)
+        self._calibrate(train_df, marginal_init=False, stacklevel=3)
         self.double()
         t0 = time.perf_counter()
         try:
@@ -985,7 +985,7 @@ class FitMixin:
                 marginal_init=marginal_init,
             ),
         )
-        self._calibrate(train_df, marginal_init=marginal_init)
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         later = [n for n in self.order if self.nodes[n]._side_columns()]
         if validation_data is None:
             later = []
@@ -1112,7 +1112,7 @@ class FitMixin:
             train_df, validation_data, validation_split
         )
         self._check_frames(train_df, validation_data)
-        self._calibrate(train_df, marginal_init=marginal_init)
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         nodes = [self.nodes[name] for name in self.order]
         side = [c for nd in nodes for c in nd._side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
@@ -1182,7 +1182,7 @@ class FitMixin:
         for nd in self.nodes.values():
             nd._check_classical()
         self._tensorize(train_df)
-        self._calibrate(train_df)
+        self._calibrate(train_df, stacklevel=4)
         reports = {
             name: self.nodes[name].fit_classical(
                 train_df, max_iter=max_iter, history_size=history_size

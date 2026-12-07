@@ -320,9 +320,16 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return nd, theta, shift, n
 
     def _calibrate(
-        self, train_df: pd.DataFrame, *, marginal_init: bool = False
+        self,
+        train_df: pd.DataFrame,
+        *,
+        marginal_init: bool = False,
+        stacklevel: int = 3,
     ) -> CausalFlowDAG:
         """Calibrate every node on the training rows ([`Node.calibrate`][]).
+
+        Warnings point ``stacklevel`` frames above the node's calibration, so
+        the default 3 names this method's caller.
 
         The columns are checked for all nodes first. When a node refuses the
         frame, the nodes this call calibrated lose their flag again, so a
@@ -332,7 +339,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         fresh = [nd for nd in self.nodes.values() if not bool(nd.calibrated)]
         try:
             for nd in fresh:
-                nd.calibrate(train_df, marginal_init=marginal_init)
+                nd._calibrate(
+                    train_df, marginal_init=marginal_init, stacklevel=stacklevel
+                )
         except ValueError:
             for nd in fresh:
                 nd.calibrated.fill_(False)
