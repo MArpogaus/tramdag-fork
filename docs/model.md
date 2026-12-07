@@ -144,6 +144,13 @@ network inputs, with statistics frozen at the first fit: `"minmax"`,
 `"standardize"`, or a callable `fn(x, train)`. `LS` and the `VC` treatment
 stay raw, so their coefficients keep their units.
 
+Use `input_transform="standardize"` when a continuous parent has values far
+from unit scale, because a network that reads raw inputs fits poorly
+([#115](https://github.com/tensorchiefs/tramdag/issues/115)). The default
+stays `None`. A node warns once, when it calibrates, if a network term reads a
+continuous parent raw. The warning applies when the training values of that
+parent exceed 10 in magnitude.
+
 **`units=`, `activation=`, `batch_norm=` on `I`, `CS`, `VC`** size the
 term's network. The defaults are in the API pages of the terms.
 

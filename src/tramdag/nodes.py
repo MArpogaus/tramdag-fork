@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import pickle
+import warnings
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,27 @@ from .transforms import (
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["Node"]
+
+UNSCALED_LIMIT = 10.0
+
+
+# %% private functions -----------------------------------------------------------------
+def _unscaled_parents(
+    node_spec: NodeSpec, schema: dict[str, str | int], train_df: pd.DataFrame
+) -> list[str]:
+    """List the continuous parents a network reads raw while far from unit scale.
+
+    A network term reads its parents (a ``VC`` its modifiers) through its own
+    ``input_transform``. A parent is listed when a term without one reads it
+    and its training column has a magnitude above ``UNSCALED_LIMIT``.
+    """
+    names = {}
+    for term in node_spec.terms:
+        if term.name not in ("I", "CS", "VC") or term.input_transform is not None:
+            continue
+        read = term.parents[1:] if term.name == "VC" else term.parents
+        names.update(dict.fromkeys(p for p in read if schema[p] == "continuous"))
+    return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 
 # %% public functions ------------------------------------------------------------------
@@ -330,6 +352,17 @@ class Node(NodeFitMixin, nn.Module):
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
+        unscaled = _unscaled_parents(self.node_spec, self.schema, train_df)
+        if unscaled:
+            warnings.warn(
+                f"node {self.name!r}: a network term reads the continuous "
+                f"parent(s) {unscaled!r} raw, with values above "
+                f"{UNSCALED_LIMIT:g} in magnitude; pass "
+                "input_transform='standardize' to the term so the network "
+                "sees inputs near unit scale",
+                UserWarning,
+                stacklevel=2,
+            )
         self.intercept.calibrate_intercept(train_df, train_df[self.name], self.ut)
         for m in self.shifts.values():
             m.calibrate(train_df)

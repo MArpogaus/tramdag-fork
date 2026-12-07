@@ -220,3 +220,36 @@ def test_degenerate_column_is_rejected():
     flow = CausalFlowDAG(SPEC, seed=0)
     with pytest.raises(ValueError, match="quantiles coincide"):
         flow.fit(df, epochs=1, batch_size=100)
+
+
+def _age_frame(scale, n=300, seed=0):
+    rng = np.random.default_rng(seed)
+    age = rng.normal(70.0, 13.0, n) if scale else rng.normal(0.0, 1.0, n)
+    return pd.DataFrame({"age": age, "y": 0.02 * age + rng.normal(size=n)})
+
+
+@pytest.mark.parametrize(
+    "term",
+    [CI("age", units=[4]), CS("age", units=[4]), VC("age", t="t", units=[4])],
+)
+def test_calibrate_warns_about_a_large_unscaled_parent(term):
+    df = _age_frame(True).assign(t=lambda d: (d["age"] > 70).astype(int))
+    spec = {"age": ContinuousNode(), "t": OrdinalNode(2), "y": ContinuousNode(term)}
+    flow = CausalFlowDAG(spec, seed=0)
+    with pytest.warns(UserWarning, match=r"node 'y'.*\['age'\].*standardize") as rec:
+        flow._calibrate(df)
+    assert len(rec) == 1
+
+
+def test_calibrate_is_silent_with_a_transform_or_a_small_parent(recwarn):
+    big = _age_frame(True)
+    spec = {
+        "age": ContinuousNode(),
+        "y": ContinuousNode(CS("age", units=[4], input_transform="standardize")),
+    }
+    CausalFlowDAG(spec, seed=0)._calibrate(big)
+    spec["y"] = ContinuousNode(CS("age", units=[4]))
+    CausalFlowDAG(spec, seed=0)._calibrate(_age_frame(False))
+    spec["y"] = ContinuousNode(LS("age"))
+    CausalFlowDAG(spec, seed=0)._calibrate(big)
+    assert not [w for w in recwarn if "input_transform" in str(w.message)]
