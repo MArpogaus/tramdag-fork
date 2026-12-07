@@ -9,6 +9,7 @@ that only read fitted weights live in ``readouts.py``.
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -114,7 +115,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             raise ValueError(
                 f"init must be 'torch', 'glorot' or 'normal', got {init!r}"
             )
-        self.spec = spec
+        self.spec = copy.deepcopy(spec)
         self.order = validate_and_sort(spec)
         self.init = init
         self.nodes = nn.ModuleDict(

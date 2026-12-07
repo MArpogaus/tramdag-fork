@@ -292,3 +292,12 @@ def test_load_leaves_the_global_rng_alone(tmp_path):
         before = torch.get_rng_state()
         load(tmp_path / path)
         assert torch.equal(torch.get_rng_state(), before)
+
+
+def test_flow_keeps_its_own_copy_of_the_spec(tmp_path):
+    spec = _spec()
+    flow = CausalFlowDAG(spec, seed=0)
+    spec["y"] = OrdinalNode(5, LS("x1"))
+    assert flow.spec["y"].levels == 3
+    flow.save(tmp_path / "flow.pt")
+    assert CausalFlowDAG.load(tmp_path / "flow.pt").spec["y"].levels == 3
