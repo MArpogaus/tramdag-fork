@@ -682,11 +682,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             The restored model, in eval mode.
         """
         ckpt = torch.load(path, map_location=device, weights_only=False)
-        flow = cls(
-            spec_from_dict(ckpt["spec"]),
-            device=device,
-            init=ckpt["init"],
-        )
+        with torch.random.fork_rng(devices=[]):
+            flow = cls(
+                spec_from_dict(ckpt["spec"]),
+                device=device,
+                init=ckpt["init"],
+            )
         load_weights(flow, ckpt["state_dict"])
         for name, history in ckpt["history"].items():
             flow.nodes[name].history = history

@@ -11,7 +11,7 @@ import pytest
 import torch
 
 import tramdag as td
-from tramdag import LS, CausalFlowDAG, ContinuousNode, OrdinalNode
+from tramdag import LS, CausalFlowDAG, ContinuousNode, Node, OrdinalNode
 
 
 # %% private functions -----------------------------------------------------------------
@@ -282,3 +282,13 @@ def test_device_follows_a_move_of_the_flow():
     flow = CausalFlowDAG(_spec(), seed=0)
     assert flow.device == torch.device("cpu")
     assert copy.deepcopy(flow).to("meta").device == torch.device("meta")
+
+
+def test_load_leaves_the_global_rng_alone(tmp_path):
+    flow = CausalFlowDAG(_spec(), seed=0)
+    flow.save(tmp_path / "flow.pt")
+    flow.nodes["x2"].save(tmp_path / "node.pt")
+    for load, path in ((CausalFlowDAG.load, "flow.pt"), (Node.load, "node.pt")):
+        before = torch.get_rng_state()
+        load(tmp_path / path)
+        assert torch.equal(torch.get_rng_state(), before)

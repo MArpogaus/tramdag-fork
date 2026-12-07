@@ -545,7 +545,8 @@ class Node(NodeFitMixin, nn.Module):
         ckpt = torch.load(path, map_location=device, weights_only=False)
         name = ckpt["name"]
         spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        node = cls(name, spec, ckpt["schema"]).to(device)
+        with torch.random.fork_rng(devices=[]):
+            node = cls(name, spec, ckpt["schema"]).to(device)
         load_weights(node, ckpt["state_dict"])
         node.history = ckpt["history"]
         node.meta = ckpt["meta"]
