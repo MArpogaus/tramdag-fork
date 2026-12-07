@@ -91,7 +91,7 @@ def _normalize_callbacks(cbs) -> list[Callback]:
 
     A [`Callback`][tramdag.callbacks.Callback] instance is trusted: the base
     class defines all three hooks. A bare callable is an ``on_epoch_end``
-    hook, called as ``cb(node, epoch, optimizer)``.
+    hook, called as ``cb(model, epoch, optimizer)``.
     """
     if cbs is None:
         return []
@@ -373,8 +373,8 @@ class _FnCallback(Callback):
     def __init__(self, fn):
         self.fn = fn
 
-    def on_epoch_end(self, node, epoch: int, optimizer):
-        return self.fn(node, epoch, optimizer)
+    def on_epoch_end(self, model, epoch: int, optimizer):
+        return self.fn(model, epoch, optimizer)
 
 
 # %% public classes --------------------------------------------------------------------
@@ -508,7 +508,7 @@ class NodeFitMixin:
             One entry or a list, by default None. A
             [`Callback`][tramdag.callbacks.Callback]
             hooks all three points of the fit; its docstring is the contract.
-            A bare callable is an ``on_epoch_end`` hook, ``cb(node, epoch,
+            A bare callable is an ``on_epoch_end`` hook, ``cb(model, epoch,
             optimizer)``; a ``True`` return stops the fit. Two callbacks that
             restore weights are refused.
 

@@ -273,11 +273,17 @@ def test_pmf_and_density_refuse_a_do_key_that_is_not_a_parent(ls_chain):
 
 def test_public_names_import_from_package():
     from tramdag import (  # noqa: F401
+        Callback,
         EarlyStopping,
         plot_marginals,
         plot_training,
         plot_varying_coefficients,
     )
+
+    assert "Callback" in td.__all__
+    for name in ("node_parents", "validate_and_sort"):
+        assert not hasattr(td, name)
+        assert name not in td.__all__
 
 
 def test_device_follows_a_move_of_the_flow():
