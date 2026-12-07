@@ -84,12 +84,15 @@ def _edge_style(name: str, st: dict) -> dict:
     return EDGE_STYLE[name] | dict(color=st["edge"][name])
 
 
-def _node_width(name: str, node: NodeSpec | None = None) -> float:
-    """Wide enough for the name in bold 10 pt and the kind sub-label."""
+def _node_width(name: str, node: NodeSpec | None, scale: float) -> float:
+    """Wide enough for the name in bold 10 pt and the kind sub-label.
+
+    The width follows the font scale ``scale``.
+    """
     width = max(1.0, 0.13 * len(name) + 0.3)
     if node is not None:
         width = max(width, 0.065 * len(_kind_label(node)) + 0.2)
-    return width
+    return width * scale
 
 
 def _kind_label(node: NodeSpec) -> str:
@@ -99,15 +102,19 @@ def _kind_label(node: NodeSpec) -> str:
     )
 
 
-def _layout(spec: dict[str, NodeSpec]) -> tuple[dict[str, tuple[float, float]], float]:
+def _layout(
+    spec: dict[str, NodeSpec], scale: float = 1.0
+) -> tuple[dict[str, tuple[float, float]], float]:
     """Layered left-to-right positions: a node sits one layer past its parents.
 
     Within a layer the nodes follow their parents' mean row (one barycenter
     sweep), which keeps most edges short and uncrossed on the DAGs this
-    package is for. Rows are centered on 0. Also gives the layer distance,
-    which grows with the widest node.
+    package is for. Rows are centered on 0, ``ROW_DY`` apart plus the growth
+    of the node height with the font scale ``scale``. Also gives the layer
+    distance, which grows with the widest node.
     """
-    layer_dx = max(_node_width(n, spec[n]) for n in spec) + 1.0
+    layer_dx = max(_node_width(n, spec[n], scale) for n in spec) + 1.0
+    row_dy = ROW_DY + NODE_H * (scale - 1)
     order = validate_and_sort(spec)
     depth: dict[str, int] = {}
     for name in order:
@@ -123,7 +130,7 @@ def _layout(spec: dict[str, NodeSpec]) -> tuple[dict[str, tuple[float, float]], 
                 key=lambda n: np.mean([pos[p][1] for p in node_parents(spec[n])])
             )
         for i, n in enumerate(names):
-            pos[n] = (d * layer_dx, ((len(names) - 1) / 2 - i) * ROW_DY)
+            pos[n] = (d * layer_dx, ((len(names) - 1) / 2 - i) * row_dy)
     return pos, layer_dx
 
 
@@ -140,17 +147,20 @@ def _term_edges(child: str, term) -> list[tuple[str, str, str, bool]]:
     ]
 
 
-def _draw_node(ax, name: str, node: NodeSpec, xy, st: dict, node_kind: bool):
+def _draw_node(
+    ax, name: str, node: NodeSpec, xy, st: dict, node_kind: bool, scale: float
+):
     from matplotlib.patches import Ellipse, FancyBboxPatch
 
     x, y = xy
-    w = _node_width(name, node if node_kind else None)
+    w = _node_width(name, node if node_kind else None, scale)
+    h = NODE_H * scale
     face, edge = st["node_face"][node.kind], st["node_edge"]
     if node.kind == "ordinal":
         patch = FancyBboxPatch(
-            (x - w / 2, y - NODE_H / 2),
+            (x - w / 2, y - h / 2),
             w,
-            NODE_H,
+            h,
             boxstyle="round,pad=0.0,rounding_size=0.12",
             fc=face,
             ec=edge,
@@ -158,10 +168,10 @@ def _draw_node(ax, name: str, node: NodeSpec, xy, st: dict, node_kind: bool):
             zorder=3,
         )
     else:
-        patch = Ellipse((x, y), w, NODE_H, fc=face, ec=edge, zorder=3)
+        patch = Ellipse((x, y), w, h, fc=face, ec=edge, zorder=3)
     ax.add_patch(patch)
     fs = st["font_scale"]
-    name_y = y + 0.06 if node_kind else y
+    name_y = y + 0.06 * scale if node_kind else y
     ax.text(
         x,
         name_y,
@@ -176,7 +186,7 @@ def _draw_node(ax, name: str, node: NodeSpec, xy, st: dict, node_kind: bool):
     if node_kind:
         ax.text(
             x,
-            y - 0.13,
+            y - 0.13 * scale,
             _kind_label(node),
             ha="center",
             va="center",
@@ -213,22 +223,22 @@ def _arc(pos, edge, bulge: float, t) -> np.ndarray:
     return (1 - t) ** 2 * p0 + 2 * t * (1 - t) * control + t**2 * p2
 
 
-def _hits(spec, pos, pts, skip=()) -> bool:
+def _hits(spec, pos, pts, scale: float, skip=()) -> bool:
     """Say whether any point lies on a node other than those in ``skip``.
 
     A modifier's target point is no node, so it is not tested.
     """
     return any(
         (
-            (np.abs(pts[:, 0] - x) < _node_width(n, spec[n]) / 2 + 0.1)
-            & (np.abs(pts[:, 1] - y) < NODE_H / 2 + 0.1)
+            (np.abs(pts[:, 0] - x) < _node_width(n, spec[n], scale) / 2 + 0.1)
+            & (np.abs(pts[:, 1] - y) < NODE_H * scale / 2 + 0.1)
         ).any()
         for n, (x, y) in pos.items()
         if n in spec and n not in skip
     )
 
 
-def _clear(spec, pos, edge, bulge: float) -> float:
+def _clear(spec, pos, edge, bulge: float, scale: float) -> float:
     """Give the smallest bend near ``bulge`` whose arc misses every other node.
 
     Bends on both sides are tried, up to 2 units beyond ``bulge``; when none
@@ -236,13 +246,13 @@ def _clear(spec, pos, edge, bulge: float) -> float:
     """
     t = np.linspace(0.1, 0.9, 25)
     for step in (0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0):
-        if not _hits(spec, pos, _arc(pos, edge, bulge + step, t), edge[:2]):
+        if not _hits(spec, pos, _arc(pos, edge, bulge + step, t), scale, edge[:2]):
             return bulge + step
     return bulge
 
 
 def _draw_edge(
-    ax, patches, spec, pos, edge, labels: bool, bulge: float, st: dict
+    ax, patches, spec, pos, edge, labels: bool, bulge: float, st: dict, scale: float
 ) -> None:
     """Draw one edge as an arc and, with ``labels``, its term name.
 
@@ -273,7 +283,7 @@ def _draw_edge(
     if labels:
         box = st["label_box"]
         at = _arc(pos, edge, bulge, [0.62])
-        if _hits(spec, pos, at):
+        if _hits(spec, pos, at, scale):
             at = _arc(pos, edge, bulge, [0.5])
         ax.text(
             *at[0],
@@ -327,7 +337,7 @@ def _dag_edges(spec, modifiers: str) -> tuple[list, list]:
     return edges, mods
 
 
-def _bulges(spec, pos, layer_dx: float, edges) -> dict:
+def _bulges(spec, pos, layer_dx: float, edges, scale: float) -> dict:
     """Give each edge its bend: parallel edges in lanes, every arc clear of nodes."""
     parallel = defaultdict(list)
     for edge in edges:
@@ -336,16 +346,18 @@ def _bulges(spec, pos, layer_dx: float, edges) -> dict:
     for pair in parallel.values():
         for k, edge in enumerate(pair):
             lane = 0.35 * (k - (len(pair) - 1) / 2)
-            bulges[edge] = _clear(spec, pos, edge, _bulge(pos, layer_dx, edge, lane))
+            bulges[edge] = _clear(
+                spec, pos, edge, _bulge(pos, layer_dx, edge, lane), scale
+            )
     return bulges
 
 
-def _limits(spec, pos, bulges) -> tuple[float, float, float, float]:
+def _limits(spec, pos, bulges, scale: float) -> tuple[float, float, float, float]:
     """Give the axes limits: the nodes plus room for the arcs."""
     xs, ys = (np.array(v) for v in zip(*pos.values(), strict=True))
     arcs = [_arc(pos, e, b, np.linspace(0, 1, 11))[:, 1] for e, b in bulges.items()]
     arc_y = np.concatenate([ys, *arcs])
-    half_w = max(_node_width(n, spec[n]) for n in spec) / 2
+    half_w = max(_node_width(n, spec[n], scale) for n in spec) / 2
     return (
         xs.min() - half_w - 0.2,
         xs.max() + half_w + 0.2,
@@ -522,18 +534,19 @@ def plot_dag(
     if not spec:
         raise ValueError("plot_dag needs a spec with at least one node")
     st = _style(style)
-    pos, layer_dx = _layout(spec)
+    scale = st["font_scale"]
+    pos, layer_dx = _layout(spec, scale)
     edges, mods = _dag_edges(spec, modifiers)
-    bulges = _bulges(spec, pos, layer_dx, edges)
+    bulges = _bulges(spec, pos, layer_dx, edges, scale)
     pos_all = pos | {
         (mod, t_edge): tuple(_arc(pos, t_edge, bulges[t_edge], [0.5])[0])
         for mod, t_edge in mods
     }
     mod_bulges = {
-        (mod, (mod, t_edge)): _clear(spec, pos_all, (mod, (mod, t_edge)), 0.0)
+        (mod, (mod, t_edge)): _clear(spec, pos_all, (mod, (mod, t_edge)), 0.0, scale)
         for mod, t_edge in mods
     }
-    x_lo, x_hi, y_lo, y_hi = _limits(spec, pos_all, bulges | mod_bulges)
+    x_lo, x_hi, y_lo, y_hi = _limits(spec, pos_all, bulges | mod_bulges, scale)
     created = ax is None
     if created:
         _, ax = plt.subplots(
@@ -548,11 +561,11 @@ def plot_dag(
         per_unit = min(box.width * w / (x_hi - x_lo), box.height * h / (y_hi - y_lo))
         st = st | dict(font_scale=st["font_scale"] * per_unit / INCH_PER_UNIT)
     patches = {
-        name: _draw_node(ax, name, spec[name], xy, st, node_kind)
+        name: _draw_node(ax, name, spec[name], xy, st, node_kind, scale)
         for name, xy in pos.items()
     }
     for edge, bulge in bulges.items():
-        _draw_edge(ax, patches, spec, pos, edge, labels, bulge, st)
+        _draw_edge(ax, patches, spec, pos, edge, labels, bulge, st, scale)
     for edge, bulge in mod_bulges.items():
         _draw_modifier(ax, patches, pos_all, edge, bulge, st)
     if legend:

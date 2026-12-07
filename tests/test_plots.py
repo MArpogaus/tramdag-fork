@@ -205,3 +205,44 @@ def test_plot_training_survives_a_diverged_epoch(ls_chain):
     lo, hi = plot_training(flow).get_ylim()
     assert math.isfinite(lo)
     assert math.isfinite(hi)
+
+
+def _long_name_spec():
+    return {
+        "age_at_baseline": ContinuousNode(),
+        "severity_grade_at_week_twelve": OrdinalNode(6, LS("age_at_baseline")),
+        "outcome": ContinuousNode(
+            CS("age_at_baseline", "severity_grade_at_week_twelve")
+        ),
+    }
+
+
+@pytest.mark.parametrize("given_ax", [False, True])
+@pytest.mark.parametrize("font_scale", [1.0, 2.5])
+def test_plot_dag_node_text_fits_its_box_at_any_font_scale(font_scale, given_ax):
+    """Name and kind label of every node lie inside the node's patch."""
+    import matplotlib.pyplot as plt
+
+    spec = _long_name_spec()
+    style = {"font_scale": font_scale}
+    if given_ax:
+        fig, ax = plt.subplots(figsize=(6.5, 2.6))
+        plot_dag(spec, ax=ax, style=style)
+    else:
+        ax = plot_dag(spec, style=style)
+        fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    node_patches = ax.patches[: len(spec)]
+    kinds = {"continuous", "ordinal · 6 levels"}
+    node_texts = [t for t in ax.texts if t.get_text() in set(spec) | kinds]
+    assert len(node_texts) == 2 * len(spec)
+    for i, name in enumerate(spec):
+        box = node_patches[i].get_window_extent(renderer)
+        for text in node_texts[2 * i : 2 * i + 2]:
+            ext = text.get_window_extent(renderer)
+            assert box.x0 <= ext.x0 + 1e-6, (name, text)
+            assert ext.x1 <= box.x1 + 1e-6, (name, text)
+            assert box.y0 <= ext.y0 + 1e-6, (name, text)
+            assert ext.y1 <= box.y1 + 1e-6, (name, text)
+    plt.close(fig)
