@@ -898,8 +898,7 @@ class FitMixin:
             Validation rows, with the same columns as ``train_df``, by
             default None.
         validation_split : float | None, optional
-            As in [`Node.fit`][tramdag.nodes.Node.fit]. Shuffle the frame
-            first if its row order means anything.
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
