@@ -25,7 +25,7 @@ holds the setup and the reasons behind the tooling.
   ```
 
   Notebooks keep their narrative cell structure instead. Guard: the
-  `section-markers` hook.
+  `section-markers` hook for the names, review for the order and the width.
 - Formatting, import order and line length follow ruff. Guard: the `ruff-check`
   and `ruff-format` hooks.
 
@@ -58,7 +58,8 @@ holds the setup and the reasons behind the tooling.
   column or an unknown node `KeyError`. Guard: review.
 - An error message starts lowercase, shows values as `{name!r}` and has no
   trailing period unless it has several sentences. Guard: the
-  `error-message-style` hook.
+  `error-message-style` hook for the case and the period of a one-line
+  message, review for the rest.
 - A message says what is wrong and what to do instead. Guard: review.
 - A condition that the caller can recover from warns with `warnings.warn`.
   The `stacklevel` points at the user's call. Guard: review.
