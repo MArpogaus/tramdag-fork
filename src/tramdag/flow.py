@@ -19,7 +19,7 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ComplexShiftModule, ShiftModule
+from .modules import ShiftModule
 from .nodes import (
     Node,
     check_columns,
@@ -123,8 +123,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         )
         if zero_shift_networks:
             for m in self.modules():
-                if isinstance(m, ComplexShiftModule):
-                    nn.init.zeros_(m.net[-1].weight)
+                if isinstance(m, ShiftModule):
+                    m.zero_shift()
         self.meta: dict = {}
         self.to(device)
 

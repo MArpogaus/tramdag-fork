@@ -63,6 +63,15 @@ There is one module class per term, and the term class holds it as `module`
 (`ComplexShift.module is ComplexShiftModule`). The module holds the term's
 network and owns the runtime hooks ([architecture.md](architecture.md)).
 
+| Name | Role |
+|----------------------------------|------------------------------------------------------------------------------|
+| [`ShiftModule`][tramdag.modules.ShiftModule] / [`InterceptModule`][tramdag.modules.InterceptModule] | The behavior hooks a term module owns. |
+| [`LinearShiftModule`][tramdag.modules.LinearShiftModule] | A linear layer without bias, because the intercept slot owns the constant. `.weight` is the interpretable coefficient. |
+| [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
+| [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
+
+## `networks.py`: the shipped network
+
 The default architectures replicate the PyTorch reference
 [buehlpa/TramDag](https://github.com/buehlpa/TramDag), file `tram_models.py`,
 so a fitted model stays comparable to it. They are not the paper's nets, which
@@ -70,10 +79,8 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`ShiftModule`][tramdag.modules.ShiftModule] / [`InterceptModule`][tramdag.modules.InterceptModule] | The behavior hooks a term module owns. |
-| [`LinearShiftModule`][tramdag.modules.LinearShiftModule] | A linear layer without bias, because the intercept slot owns the constant. `.weight` is the interpretable coefficient. |
-| [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
-| [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
+| [`MLP`][tramdag.networks.MLP] | The default network of `CI`, `CS` and the `VC` head: hidden layers and a bias-free output layer. `zero_output()` zeroes the output layer. |
+| `ACTIVATIONS` | The activation names that `MLP` takes. |
 
 ## `nodes.py`: the node model
 

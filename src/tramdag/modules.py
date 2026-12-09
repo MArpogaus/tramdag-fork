@@ -16,8 +16,7 @@ so ``spec`` can import it. The architecture guide holds the term contract
 | `SimpleInterceptModule` | free parameter vector, no parent | `I()` |
 | `VaryingCoefficientModule` | `beta0` + penalized hidden stack to 1 | `VC` |
 
-``ACTIVATIONS`` maps the activation names a term may name to their
-``torch.nn`` classes.
+Every hidden stack is a [`MLP`][tramdag.networks.MLP].
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -30,78 +29,16 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
+from .networks import MLP
+
 if TYPE_CHECKING:
     import pandas as pd
 
     from .nodes import Node
     from .spec import Term
 
-# %% global variables ------------------------------------------------------------------
-ACTIVATIONS = {"relu": nn.ReLU, "sigmoid": nn.Sigmoid, "tanh": nn.Tanh}
-
 
 # %% private functions -----------------------------------------------------------------
-def _nn(
-    n_in: int,
-    units: tuple[int, ...],
-    n_out: int,
-    *,
-    activation: str,
-    batch_norm: bool,
-    zero_init_last: bool = False,
-) -> nn.Sequential:
-    """Build the one NN shape every networked term uses.
-
-    Hidden layers of the given ``units``, each followed by ``activation``,
-    then a bias-free output layer. With ``batch_norm`` a ``BatchNorm1d`` sits
-    between each hidden layer and its activation.
-
-    Parameters
-    ----------
-    n_in : int
-        Input width.
-    units : tuple[int, ...]
-        Hidden layer widths.
-    n_out : int
-        Output width.
-    activation : str
-        Key of ``ACTIVATIONS``.
-    batch_norm : bool
-        Normalize each hidden layer before its activation. It needs more than
-        one row per batch, and the fitted function depends on the training
-        batch statistics, so inference runs in ``eval()`` mode.
-    zero_init_last : bool, optional
-        Zero the output layer, by default ``False``.
-
-    Returns
-    -------
-    nn.Sequential
-        The network.
-
-    Raises
-    ------
-    ValueError
-        If ``activation`` is not a key of ``ACTIVATIONS``.
-    """
-    if activation not in ACTIVATIONS:
-        raise ValueError(
-            f"unknown activation {activation!r}; choose one of {sorted(ACTIVATIONS)}"
-        )
-    make_activation = ACTIVATIONS[activation]
-    layers: list[nn.Module] = []
-    width = n_in
-    for u in units:
-        layers.append(nn.Linear(width, u))
-        if batch_norm:
-            layers.append(nn.BatchNorm1d(u))
-        layers.append(make_activation())
-        width = u
-    out = nn.Linear(width, n_out, bias=False)
-    if zero_init_last:
-        nn.init.zeros_(out.weight)
-    return nn.Sequential(*layers, out)
-
-
 def _attach_input_transform(
     m: nn.Module, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
 ) -> None:
@@ -263,6 +200,12 @@ class ShiftModule(TermModule, ABC):
     def post_init(self) -> None:
         """Re-apply construction-time invariants after a global weight init."""
 
+    def zero_shift(self) -> None:
+        """Start the shift at 0; ``CausalFlowDAG(zero_shift_networks=True)`` calls it.
+
+        A term without a network shift to zero does nothing.
+        """
+
     def regularizer(self) -> Tensor | None:
         """Give the term's penalty on the total-likelihood scale, or ``None``."""
         return None
@@ -396,12 +339,12 @@ class ComplexInterceptModule(InterceptModule):
 
     def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
         super().__init__()
-        self.net = _nn(
+        self.net = MLP(
             feat_width(schema, term.parents),
-            term.units,
             n_params,
-            activation=term.activation,
-            batch_norm=term.batch_norm,
+            term.units,
+            term.activation,
+            term.batch_norm,
         )
         self.groups = [tuple(term.parents)]
         self.ci_parents = list(term.parents)
@@ -440,12 +383,12 @@ class AdditiveInterceptModule(InterceptModule):
         self.groups = [(p,) for p in term.parents]
         self.ci_parents = list(term.parents)
         self.nets = nn.ModuleList(
-            _nn(
+            MLP(
                 feat_width(schema, grp),
-                term.units,
                 n_params,
-                activation=term.activation,
-                batch_norm=term.batch_norm,
+                term.units,
+                term.activation,
+                term.batch_norm,
             )
             for grp in self.groups
         )
@@ -528,12 +471,12 @@ class ComplexShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__()
         self.parents = tuple(term.parents)
-        self.net = _nn(
+        self.net = MLP(
             feat_width(schema, self.parents),
-            term.units,
             1,
-            activation=term.activation,
-            batch_norm=term.batch_norm,
+            term.units,
+            term.activation,
+            term.batch_norm,
         )
         self.key = "+".join(self.parents)
         _attach_input_transform(self, term, schema, self.parents)
@@ -541,6 +484,10 @@ class ComplexShiftModule(ShiftModule):
     def forward(self, x: Tensor) -> Tensor:
         """Give the shift ``(n,)`` from the encoded features ``(n, n_features)``."""
         return self.net(x).squeeze(-1)
+
+    def zero_shift(self) -> None:
+        """Zero the network's output layer, so the shift starts at 0."""
+        self.net.zero_output()
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         """Give the net over this term's (possibly input-transformed) features."""
@@ -579,14 +526,8 @@ class VaryingCoefficientModule(ShiftModule):
         self.register_buffer("center", torch.zeros(()))
         n_features = feat_width(schema, mods)
         if n_features > 0:
-            self.net = _nn(
-                n_features,
-                term.units,
-                1,
-                activation=term.activation,
-                batch_norm=term.batch_norm,
-                zero_init_last=True,
-            )
+            self.net = MLP(n_features, 1, term.units, term.activation, term.batch_norm)
+            self.net.zero_output()
         else:
             self.net = None
         self.key = t
@@ -665,7 +606,7 @@ class VaryingCoefficientModule(ShiftModule):
     def post_init(self) -> None:
         r"""Re-zero the head's output layer: $\beta(x) = \beta_0$ at start."""
         if self.net is not None:
-            nn.init.zeros_(self.net[-1].weight)
+            self.net.zero_output()
 
     def regularizer(self) -> Tensor | None:
         r"""Give the penalty $\lambda \lVert b_\Theta \rVert^2$ on the NLL scale.

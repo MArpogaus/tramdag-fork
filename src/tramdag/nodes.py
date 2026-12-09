@@ -60,10 +60,10 @@ def _unscaled_parents(
     """
     names = {}
     for term in node_spec.terms:
-        if term.name not in ("I", "CS", "VC") or term.input_transform is not None:
+        if not term.network_parents or term.input_transform is not None:
             continue
-        read = term.parents[1:] if term.name == "VC" else term.parents
-        names.update(dict.fromkeys(p for p in read if schema[p] == "continuous"))
+        read = [p for p in term.network_parents if schema[p] == "continuous"]
+        names.update(dict.fromkeys(read))
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 

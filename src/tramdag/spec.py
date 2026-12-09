@@ -497,6 +497,16 @@ class Term:
         """The parents that own an edge; every parent, for a plain term."""
         return self.parents
 
+    @property
+    def network_parents(self) -> tuple[str, ...]:
+        """The parents the term reads through a network; none for a plain term.
+
+        The acting options, the scaling warning of the calibration and the
+        ``input_transform`` checks read this. A term that overrides it
+        carries ``input_transform``.
+        """
+        return ()
+
     def cells(self) -> list[tuple[str, str, bool]]:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
 
@@ -580,7 +590,7 @@ class Intercept(Term):
         default ``(8, 8)``.
     activation : str, optional
         Activation of the network's hidden layers, by default ``"relu"``;
-        one of the keys of ``modules.ACTIVATIONS``.
+        one of the keys of ``networks.ACTIVATIONS``.
     batch_norm : bool, optional
         Batch-normalize the network's hidden layers, by default False.
     input_transform : str | callable | None, optional
@@ -647,7 +657,7 @@ class Intercept(Term):
         ``units=()``. ``allow_interaction`` acts with two parents or more.
         """
         names = [] if ordinal else ["transform", "transform_kwargs"]
-        if self.parents:
+        if self.network_parents:
             names.append("units")
             if self.units:
                 names += ["activation", "batch_norm", "input_transform"]
@@ -659,6 +669,11 @@ class Intercept(Term):
     def classical(self) -> bool:
         """Say yes only for a parentless ``I()``, the simple baseline."""
         return not self.parents
+
+    @property
+    def network_parents(self) -> tuple[str, ...]:
+        """Every parent: a complex intercept reads them through its networks."""
+        return self.parents
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Tag an intercept edge ``CI``: a cell exists only when it has parents.
@@ -750,9 +765,14 @@ class ComplexShift(Term):
     ) -> tuple[str, ...]:
         """Give the options that act; ``input_transform`` needs a continuous parent."""
         names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.parents):
+        if any(schema.get(p) == "continuous" for p in self.network_parents):
             return names
         return tuple(k for k in names if k != "input_transform")
+
+    @property
+    def network_parents(self) -> tuple[str, ...]:
+        """Every parent: the network reads them all."""
+        return self.parents
 
 
 class VaryingCoefficient(Term):
@@ -846,7 +866,7 @@ class VaryingCoefficient(Term):
     ) -> tuple[str, ...]:
         """Give the options that act, ``input_transform`` over a continuous modifier."""
         names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.parents[1:]):
+        if any(schema.get(p) == "continuous" for p in self.network_parents):
             return names
         return tuple(k for k in names if k != "input_transform")
 
@@ -896,6 +916,11 @@ class VaryingCoefficient(Term):
     def edge_parents(self) -> tuple[str, ...]:
         """Only the treatment owns an edge; the modifiers may repeat elsewhere."""
         return self.parents[:1]
+
+    @property
+    def network_parents(self) -> tuple[str, ...]:
+        """The modifiers: the treatment enters linearly, outside the network."""
+        return self.parents[1:]
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Tag the treatment cell ``VC`` and the modifiers ``VCm``; never joint."""
