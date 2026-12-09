@@ -53,8 +53,8 @@ options. That is what lets each term class hold its module class directly
 (`LinearShift.module is LinearShiftModule`). `fitting.py` and `readouts.py` are
 mixins: `Node` composes `NodeFitMixin`, and `CausalFlowDAG` composes `FitMixin`
 and `ReadoutsMixin`. `fitting` imports `flow` and `nodes` under `TYPE_CHECKING`
-at module load, and `nodes.seeded` inside the fit at call time, so the import
-graph is acyclic at module load.
+only, and `nodes.seeded` and `nodes.check_columns` inside its functions at
+call time, so the import graph is acyclic at module load.
 
 ## The term contract
 ```mermaid
@@ -70,6 +70,7 @@ classDiagram
         check(name, spec)
         edge_parents
         network_parents
+        context
         cells()
         classical
         options() / from_serialized()
@@ -80,8 +81,10 @@ classDiagram
     Term <|-- VaryingCoefficient : VC
     class TermModule {
         <<modules.py, nn.Module>>
+        context
         input_transform / calibrate(train_df)
         parameter_groups()
+        side columns: _side_columns(), _extra_columns(flow), _live_side(...)
     }
     class ShiftModule {
         __init__(term, schema): builds the net, sets key and parents

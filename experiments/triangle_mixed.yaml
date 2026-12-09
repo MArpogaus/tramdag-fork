@@ -52,19 +52,19 @@ paper_protocol: &paper_protocol
 x1: &x1
   kind: continuous
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
 
 x2: &x2
   kind: continuous
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
 
 x3_ls: &x3_ls
   kind: ordinal
   levels: 4
   terms:
-  - {term: I, parents: [], options: {}}
+  - {term: I, parents: [], options: {context: []}}
   - {term: LS, parents: [x1], options: {}}
   - {term: LS, parents: [x2], options: {}}
 
@@ -72,9 +72,9 @@ x3_cs: &x3_cs
   kind: ordinal
   levels: 4
   terms:
-  - {term: I, parents: [], options: {}}
+  - {term: I, parents: [], options: {context: []}}
   - {term: LS, parents: [x1], options: {}}
-  - {term: CS, parents: [x2], options: {net: tramdag.networks.MLP, net_kwargs: {units: [2, 2], activation: sigmoid, batch_norm: false}, input_transform: null}}
+  - {term: CS, parents: [x2], options: {context: [], net: tramdag.networks.MLP, net_kwargs: {units: [2, 2], activation: sigmoid, batch_norm: false}, input_transform: null}}
 
 variants:
   linear-ls:

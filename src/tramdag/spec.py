@@ -107,21 +107,36 @@ def _net_class(net) -> type[nn.Module]:
     return net
 
 
-def _tuples(value):
-    """Give ``value`` with every list as a tuple, at any depth of lists and dicts."""
-    if isinstance(value, (list, tuple)):
-        return tuple(_tuples(v) for v in value)
-    if isinstance(value, dict):
-        return {k: _tuples(v) for k, v in value.items()}
-    return value
+def _checked_context(term_name: str, context, net: type) -> tuple[str, ...]:
+    """Give the context column names as a tuple, or refuse them.
+
+    Raises
+    ------
+    TypeError
+        If ``context`` is a string instead of a list of names.
+    ValueError
+        If the term reads context columns through the default ``MLP``, which
+        reads the node parents only.
+    """
+    if isinstance(context, str):
+        raise TypeError(
+            f"context takes a list of column names, got the string {context!r}"
+        )
+    context = tuple(context)
+    if context and net is MLP:
+        raise ValueError(
+            f"{term_name}(context=...) needs its own net=: the default MLP "
+            "reads the node parents only"
+        )
+    return context
 
 
-def _lists(value):
-    """Give ``value`` with every tuple as a list, at any depth of lists and dicts."""
+def _nested(value, seq: type):
+    """Give ``value`` with every list and tuple as ``seq``, at any depth."""
     if isinstance(value, (list, tuple)):
-        return [_lists(v) for v in value]
+        return seq(_nested(v, seq) for v in value)
     if isinstance(value, dict):
-        return {k: _lists(v) for k, v in value.items()}
+        return {k: _nested(v, seq) for k, v in value.items()}
     return value
 
 
@@ -132,7 +147,7 @@ def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
     other class keeps them as written. Lists become tuples at any depth.
     """
     cls = _net_class(net)
-    kwargs = _tuples(dict(net_kwargs or {}))
+    kwargs = _nested(dict(net_kwargs or {}), tuple)
     return cls, (preset | kwargs if cls is MLP else kwargs)
 
 
@@ -153,7 +168,7 @@ def _serialized(term: Term) -> dict:
     return {
         "term": term.name if is_builtin else f"{cls.__module__}.{cls.__name__}",
         "parents": list(parents),
-        "options": _lists(options),
+        "options": _nested(options, list),
     }
 
 
@@ -177,7 +192,8 @@ def _checked_input_transform(term: Term, value):
     ------
     ValueError
         If a transform is neither a known name nor a callable
-        ``fn(x, train)``, or a mapping key names no network input.
+        ``fn(x, train)``, a mapping key names no network input, or a term
+        with context columns gets the plain form.
     """
     expected = (
         "input_transform must be 'minmax', 'standardize', a callable "
@@ -186,8 +202,13 @@ def _checked_input_transform(term: Term, value):
     if not isinstance(value, dict):
         if value is not None and not (callable(value) or value in INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {value!r}")
+        if value is not None and term.context:
+            raise ValueError(
+                f"{term.name}(...): a term with context takes input_transform "
+                "as a mapping from input name to transform"
+            )
         return value
-    inputs = term.network_parents
+    inputs = (*term.network_parents, *term.context)
     for key, entry in value.items():
         if not (callable(entry) or entry in INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {entry!r} for {key!r}")
@@ -331,12 +352,12 @@ def SI(**options) -> Intercept:
 
 
 def CI(*parents: str, **options) -> Intercept:
-    """Build the complex intercept, the paper's CI: ``I(*parents)`` with parents.
+    """Build the complex intercept, the paper's CI: ``I`` with parents or context.
 
     Parameters
     ----------
     *parents : str
-        Parent names, at least one.
+        Parent names, at least one unless ``context`` names a column.
     **options
         As for [`Intercept`][].
 
@@ -348,11 +369,12 @@ def CI(*parents: str, **options) -> Intercept:
     Raises
     ------
     ValueError
-        If no parent is given.
+        If neither a parent nor a context column is given.
     """
-    if not parents:
+    if not parents and not options.get("context"):
         raise ValueError(
-            "CI() needs at least one parent; the parentless baseline is SI()"
+            "CI() needs at least one parent or context column; the parentless "
+            "baseline is SI()"
         )
     return Intercept(*parents, **options)
 
@@ -542,6 +564,8 @@ class Term:
         every other built-in term's parents all own their edges.
     """
 
+    context: tuple[str, ...] = ()
+
     def __init_subclass__(cls, **kwargs):
         """Refuse a term class without ``name`` (the wire key) or ``module``."""
         super().__init_subclass__(**kwargs)
@@ -579,12 +603,23 @@ class Term:
         return False
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check the term against the spec it sits in; nothing to check here.
+        """Check the term against the spec it sits in: no context column is a node.
 
-        A built-in term's own checks need only its arguments and run in
-        ``__init__``. ``VC`` overrides this: its treatment and centering rules
-        need the other nodes.
+        A built-in term's other checks need only its arguments and run in
+        ``__init__``. ``VC`` overrides this: it has no context, and its
+        treatment and centering rules need the other nodes.
+
+        Raises
+        ------
+        ValueError
+            If a context column names a node of the spec.
         """
+        for c in self.context:
+            if c in spec:
+                raise ValueError(
+                    f"node {name!r}: context column {c!r} is a node; "
+                    "write it as a parent"
+                )
 
     @property
     def edge_parents(self) -> tuple[str, ...]:
@@ -650,11 +685,11 @@ class Term:
 class Intercept(Term):
     """The intercept term ``I``: the parents reshape the monotone transform.
 
-    Without parents it is the paper's simple intercept **SI**: one free
-    parameter vector, the same for every row. With parents it is the
-    complex intercept **CI**: the transform parameters become a function
-    of them. [`SI`][] and [`CI`][] are the two spellings with their
-    arity checked.
+    Without parents and context columns it is the paper's simple intercept
+    **SI**: one free parameter vector, the same for every row. With parents
+    or context columns it is the complex intercept **CI**: the transform
+    parameters become a function of them. [`SI`][] and [`CI`][] are the two
+    spellings with their arity checked.
 
     Parameters
     ----------
@@ -679,6 +714,11 @@ class Intercept(Term):
 
     Other Parameters
     ----------------
+    context : list[str] | tuple[str, ...], optional
+        Numeric columns outside the DAG that the network reads, by default
+        none. Such a term needs its own ``net``, which tramdag calls as
+        ``net(x, *context)``; the network guide (docs/networks.md) holds the
+        rules.
     net : type | str, optional
         The network class, or its import path, by default
         [`MLP`][tramdag.networks.MLP]. tramdag builds it as
@@ -706,12 +746,13 @@ class Intercept(Term):
     Raises
     ------
     ValueError
-        If a parentless term carries ``input_transform``, or
+        If a term without inputs carries ``input_transform``,
         ``allow_interaction=False`` comes with fewer than two parents (an
-        interaction to disallow needs two), or a ``net`` path does not
-        import.
+        interaction to disallow needs two) or with context columns, a
+        ``net`` path does not import, or the default ``MLP`` meets context
+        columns.
     TypeError
-        If ``net`` is no ``nn.Module`` class.
+        If ``net`` is no ``nn.Module`` class, or ``context`` is a string.
     """
 
     name = "I"
@@ -723,6 +764,7 @@ class Intercept(Term):
         transform: str | None = None,
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
+        context: list[str] | tuple[str, ...] = (),
         net: type | str = MLP,
         net_kwargs: dict | None = None,
         input_transform: object = None,
@@ -736,11 +778,17 @@ class Intercept(Term):
             net_kwargs,
             {"units": (8, 8), "activation": "relu", "batch_norm": False},
         )
+        self.context = _checked_context("I", context, self.net)
         self.input_transform = _checked_input_transform(self, input_transform)
-        if not self.parents and self.input_transform is not None:
+        if not self.parents and not self.context and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
                 "belongs on CI/CS/VC terms"
+            )
+        if not self.allow_interaction and self.context:
+            raise ValueError(
+                "CI(..., allow_interaction=False) takes no context columns; "
+                "read the context in a joint CI or in a CS term"
             )
         if not self.allow_interaction and len(self.parents) < 2:
             raise ValueError(
@@ -754,12 +802,14 @@ class Intercept(Term):
     ) -> tuple[str, ...]:
         """Give the options that act on this intercept.
 
-        An ordinal intercept is the cutpoint vector and takes no transform. A
-        parentless intercept has no network. ``allow_interaction`` acts with
-        two parents or more.
+        An ordinal intercept is the cutpoint vector and takes no transform.
+        ``context`` always acts. An intercept without parents and context
+        columns has no network. ``allow_interaction`` acts with two parents
+        or more.
         """
         names = [] if ordinal else ["transform", "transform_kwargs"]
-        if self.network_parents:
+        names.append("context")
+        if self.network_parents or self.context:
             names += ["net", "net_kwargs", "input_transform"]
         if len(self.parents) > 1:
             names.append("allow_interaction")
@@ -767,8 +817,8 @@ class Intercept(Term):
 
     @property
     def classical(self) -> bool:
-        """Say yes only for a parentless ``I()``, the simple baseline."""
-        return not self.parents
+        """Say yes only for ``I()`` without inputs, the simple baseline."""
+        return not self.parents and not self.context
 
     @property
     def network_parents(self) -> tuple[str, ...]:
@@ -820,30 +870,31 @@ class ComplexShift(Term):
     Parameters
     ----------
     *parents : str
-        At least one parent name. Several parents feed one joint network;
-        ``CS("a") + CS("b")`` are two additive terms instead.
+        Parent names, at least one unless ``context`` names a column.
+        Several parents feed one joint network; ``CS("a") + CS("b")`` are
+        two additive terms instead.
 
     Other Parameters
     ----------------
+    context : list[str] | tuple[str, ...], optional
+        As for [`Intercept`][], by default none.
     net : type | str, optional
-        The network class, or its import path, by default
-        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
-        ``net(n_in, n_out, **net_kwargs)``; the network guide
-        (docs/networks.md) holds the contract.
+        As for [`Intercept`][].
     net_kwargs : dict | None, optional
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (64, 128, 64), "activation":
         "relu", "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
-        As for [`Intercept`][], over the parents. ``None``, the default,
-        applies no transform.
+        As for [`Intercept`][], over the parents and the context columns.
+        ``None``, the default, applies no transform.
 
     Raises
     ------
     ValueError
-        If no parent is given, or a ``net`` path does not import.
+        If neither a parent nor a context column is given, a ``net`` path
+        does not import, or the default ``MLP`` meets context columns.
     TypeError
-        If ``net`` is no ``nn.Module`` class.
+        If ``net`` is no ``nn.Module`` class, or ``context`` is a string.
     """
 
     name = "CS"
@@ -852,26 +903,33 @@ class ComplexShift(Term):
     def __init__(
         self,
         *parents: str,
+        context: list[str] | tuple[str, ...] = (),
         net: type | str = MLP,
         net_kwargs: dict | None = None,
         input_transform: object = None,
     ):
         super().__init__(*parents)
+        if not self.parents and not context:
+            raise ValueError("CS() needs at least one parent or context column")
         self.net, self.net_kwargs = _network(
             net,
             net_kwargs,
             {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
         )
+        self.context = _checked_context("CS", context, self.net)
         self.input_transform = _checked_input_transform(self, input_transform)
-        if not self.parents:
-            raise ValueError("CS() needs at least one parent")
 
     def acting_options(
         self, ordinal: bool, schema: dict[str, str | int]
     ) -> tuple[str, ...]:
-        """Give the options that act; ``input_transform`` needs a continuous parent."""
+        """Give the options that act.
+
+        ``input_transform`` needs a continuous parent or a context column.
+        """
         names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.network_parents):
+        if self.context or any(
+            schema.get(p) == "continuous" for p in self.network_parents
+        ):
             return names
         return tuple(k for k in names if k != "input_transform")
 
@@ -915,10 +973,7 @@ class VaryingCoefficient(Term):
         frozen data; every query after the fit recomputes $\hat e$ from the
         flow's own treatment node. Requires a binary ordinal ``t``.
     net : type | str, optional
-        The network class of $b_\Theta$, or its import path, by default
-        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
-        ``net(n_in, n_out, **net_kwargs)``; the network guide
-        (docs/networks.md) holds the contract.
+        As for [`Intercept`][], the network of $b_\Theta$.
     net_kwargs : dict | None, optional
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (16,), "activation": "relu",

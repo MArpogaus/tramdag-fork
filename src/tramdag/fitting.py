@@ -381,7 +381,7 @@ class NodeFitMixin:
 
     def _side_columns(self) -> list[str]:
         """Name the frame columns the node's terms need beyond the parents."""
-        cols = [c for m in self.shifts.values() for c in m._side_columns()]
+        cols = [c for m in self._term_modules() for c in m._side_columns()]
         return list(dict.fromkeys(cols))
 
     def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
@@ -390,9 +390,13 @@ class NodeFitMixin:
         A centered ``VC`` needs its propensity column
         $P(t = 1 \mid \mathrm{pa}_t)$ per row, merged into the frame as an
         ordinary column. ``docs/varying-coefficients.md`` says how to compute
-        the column out of fold.
+        the column out of fold. A missing context column raises a ``KeyError``
+        first.
         """
-        for m in self.shifts.values():
+        from .nodes import check_columns
+
+        check_columns(train_df, self.context)
+        for m in self._term_modules():
             for col in m._side_columns():
                 if col not in train_df.columns:
                     raise ValueError(
@@ -462,7 +466,8 @@ class NodeFitMixin:
         ----------
         train_df : pd.DataFrame
             Training rows: the node's column, its parents' columns and its
-            side columns. Other columns are ignored.
+            side columns (its context columns and a centered VC's
+            propensity). Other columns are ignored.
         epochs : int
             Number of passes over the data. Required; there is no default.
         learning_rate : float, optional
@@ -889,7 +894,8 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the side columns.
+            Training data, one column per node, plus the context and side
+            columns.
         epochs : int | dict
             Passes over the data, one value or one per node. Required; there
             is no default.
@@ -1070,7 +1076,8 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the side columns.
+            Training data, one column per node, plus the context and side
+            columns.
         epochs : int
             Passes over the data. Required; there is no default.
         learning_rate : float, optional
@@ -1078,7 +1085,8 @@ class FitMixin:
         batch_size : int, optional
             Rows per gradient step, by default 512.
         validation_data : pd.DataFrame | None, optional
-            Validation rows, one column per node, by default None. A centered
+            Validation rows, with the same columns as ``train_df``, by
+            default None. A centered
             ``VC`` validates against the live propensity of its treatment
             node.
         validation_split : float | None, optional

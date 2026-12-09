@@ -52,6 +52,28 @@ def _attach_input_transform(
         m.add_module("_input_transform", _InputTransform(transforms))
 
 
+def _inputs(
+    module: TermModule, node: Node, feats: dict, parents, key: str
+) -> tuple[Tensor, list[Tensor]]:
+    """Give a network's inputs: the joined parents ``x`` and the context columns.
+
+    ``x`` comes from ``node.net_input``; without parents it is ``(n, 0)``. Each
+    context column enters as ``(n, 1)``, or as the output of its input
+    transform.
+    """
+    if parents:
+        x = node.net_input(feats, parents, key)
+    else:
+        first = feats[module.context[0]]
+        x = first.new_zeros((len(first), 0))
+    tr = module.input_transform
+    context = []
+    for c in module.context:
+        v = feats[c].view(-1, 1)
+        context.append(tr(v, c) if tr is not None and c in tr.cols else v)
+    return x, context
+
+
 # %% public functions ------------------------------------------------------------------
 def column_transforms(
     value, cols: tuple[str, ...], schema: dict[str, str | int]
@@ -60,27 +82,31 @@ def column_transforms(
 
     ``value`` is a term's ``input_transform``: ``None``, one transform for
     every continuous input, or a mapping ``{input: transform}``. An ordinal
-    input enters one-hot and gets none.
+    input enters one-hot and gets none. A context column is not in the
+    schema and counts as continuous.
     """
     if value is None:
         return {}
-    continuous = [c for c in cols if schema[c] == "continuous"]
+    continuous = [c for c in cols if schema.get(c, "continuous") == "continuous"]
     if isinstance(value, dict):
         return {c: value[c] for c in continuous if c in value}
     return dict.fromkeys(continuous, value)
 
 
-def net_output(net: nn.Module, label: str, n_out: int, x: Tensor) -> Tensor:
-    """Run a term's network on ``x`` and check that it gives ``(n, n_out)``.
+def net_output(
+    net: nn.Module, label: str, n_out: int, x: Tensor, *context: Tensor
+) -> Tensor:
+    """Run a term's network on ``x`` and the context, and check the output shape.
 
     ``label`` names the term in the error: the shift key, or ``"intercept"``.
+    The output must be ``(n, n_out)``.
 
     Raises
     ------
     ValueError
         If the output shape is not ``(n, n_out)``.
     """
-    out = net(x)
+    out = net(x, *context)
     if tuple(out.shape) != (x.shape[0], n_out):
         raise ValueError(
             f"term {label!r}: the network returned shape {tuple(out.shape)}; "
@@ -100,10 +126,11 @@ def intercept_module(
     """Construct the node's intercept module from its ``I`` term.
 
     One ``I`` term becomes one of three modules: the free theta without
-    parents, one joint net over all parents, or one net per parent with the
-    coefficient vectors summed (``allow_interaction=False``).
+    parents and context columns, one joint net over all inputs, or one net
+    per parent with the coefficient vectors summed
+    (``allow_interaction=False``).
     """
-    if not term.parents:
+    if not term.parents and not term.context:
         return SimpleInterceptModule(term, schema, n_params)
     if term.allow_interaction:
         return ComplexInterceptModule(term, schema, n_params)
@@ -175,15 +202,22 @@ class _InputTransform(nn.Module):
 
 # %% public classes --------------------------------------------------------------------
 class TermModule(nn.Module):
-    """What every term module shares: the input transform and its calibration."""
+    """What every term module shares: input transform, calibration, side columns.
+
+    ``context`` names the context columns the term's network reads; none by
+    default. The side-column hooks give them: a term reads its side columns
+    from the frame in training and in queries.
+    """
+
+    context: tuple[str, ...] = ()
 
     @property
     def input_transform(self):
         """The term's frozen network-input transform, or ``None``.
 
-        A module's ``__init__`` registers one (``_attach_input_transform``) when
-        the term declares ``input_transform=`` over continuous parents; a plain
-        class attribute would shadow the registered submodule.
+        A module's ``__init__`` registers one (``_attach_input_transform``)
+        when the term declares ``input_transform=`` over continuous network
+        inputs; a plain class attribute would shadow the registered submodule.
         """
         return self._modules.get("_input_transform")
 
@@ -214,6 +248,26 @@ class TermModule(nn.Module):
             dim=1,
         )
         tr.set_stats(cols)
+
+    def _side_columns(self) -> tuple[str, ...]:
+        """Name the data-frame columns this term needs beyond the parents.
+
+        Training reads them from ``train_df`` like any other column (so the
+        validation split and the minibatch slicing come for free). These are
+        the context columns, unless a term overrides this.
+        """
+        return self.context
+
+    def _check_column(self, node_name: str, col: str, values) -> None:
+        """Validate one side column's values at fit time."""
+
+    def _live_side(self, flow, values: dict, n: int) -> dict:
+        """Recompute the side columns from the fitted flow, at query time."""
+        return {}
+
+    def _extra_columns(self, flow) -> list[str]:
+        """List the extra columns queries must tensorize: the context columns."""
+        return list(self.context)
 
 
 class ShiftModule(TermModule, ABC):
@@ -268,25 +322,6 @@ class ShiftModule(TermModule, ABC):
         Empty for a term with no interpretable coefficient (``CS``).
         """
         return {}
-
-    def _side_columns(self) -> tuple[str, ...]:
-        """Name the data-frame columns this term needs beyond the parents.
-
-        Training reads them from ``train_df`` like any other column (so the
-        validation split and the minibatch slicing come for free).
-        """
-        return ()
-
-    def _check_column(self, node_name: str, col: str, values) -> None:
-        """Validate one side column's values at fit time."""
-
-    def _live_side(self, flow, values: dict, n: int) -> dict:
-        """Recompute the side columns from the fitted flow, at query time."""
-        return {}
-
-    def _extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize for ``_live_side``."""
-        return []
 
 
 class InterceptModule(TermModule, ABC):
@@ -378,7 +413,7 @@ class ComplexInterceptModule(InterceptModule):
     Parameters
     ----------
     term : Intercept
-        The intercept term, with at least one parent.
+        The intercept term, with at least one parent or context column.
     schema : dict[str, str | int]
         The parent schema, ``{parent: "continuous" | n_levels}``, for the
         parents' feature widths.
@@ -394,15 +429,17 @@ class ComplexInterceptModule(InterceptModule):
         )
         self.groups = [tuple(term.parents)]
         self.ci_parents = list(term.parents)
-        _attach_input_transform(self, term, schema, tuple(term.parents))
+        self.context = tuple(term.context)
+        _attach_input_transform(self, term, schema, (*term.parents, *self.context))
 
-    def forward(self, x: Tensor) -> Tensor:
-        """Map parent features ``(n, n_features)`` to parameters ``(n, n_params)``."""
-        return net_output(self.net, "intercept", self.n_params, x)
+    def forward(self, x: Tensor, *context: Tensor) -> Tensor:
+        """Map the parent features and the context to ``(n, n_params)``."""
+        return net_output(self.net, "intercept", self.n_params, x, *context)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
-        """Run the one net over the joint parent features."""
-        return self(node.net_input(feats, self.ci_parents, "@I"))
+        """Run the one net over the joint parent features and the context."""
+        x, context = _inputs(self, node, feats, self.ci_parents, "@I")
+        return self(x, *context)
 
 
 class AdditiveInterceptModule(InterceptModule):
@@ -497,10 +534,11 @@ class LinearShiftModule(ShiftModule):
 
 
 class ComplexShiftModule(ShiftModule):
-    """``CS``: an additive network shift ``g(x)`` over its parents.
+    """``CS``: an additive network shift ``g(x)`` over its parents and context.
 
-    One net over the concatenated parents, keyed ``'a'`` or ``'a+b'``. The
-    term's ``net`` and ``net_kwargs`` build the network.
+    One net over the concatenated parents and the context columns, keyed by
+    the parents and then the context columns: ``'a'``, ``'a+b'`` or
+    ``'a+img_id'``. The term's ``net`` and ``net_kwargs`` build the network.
 
     Parameters
     ----------
@@ -514,21 +552,23 @@ class ComplexShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__()
         self.parents = tuple(term.parents)
+        self.context = tuple(term.context)
         self.net = term.net(feat_width(schema, self.parents), 1, **term.net_kwargs)
-        self.key = "+".join(self.parents)
-        _attach_input_transform(self, term, schema, self.parents)
+        self.key = "+".join((*self.parents, *self.context))
+        _attach_input_transform(self, term, schema, (*self.parents, *self.context))
 
-    def forward(self, x: Tensor) -> Tensor:
-        """Give the shift ``(n,)`` from the encoded features ``(n, n_features)``."""
-        return net_output(self.net, self.key, 1, x).squeeze(-1)
+    def forward(self, x: Tensor, *context: Tensor) -> Tensor:
+        """Give the shift ``(n,)`` from the encoded features and the context."""
+        return net_output(self.net, self.key, 1, x, *context).squeeze(-1)
 
     def zero_shift(self) -> None:
         """Zero the network's output layer, so the shift starts at 0."""
         self.net.zero_output()
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
-        """Give the net over this term's (possibly input-transformed) features."""
-        return self(node.net_input(feats, self.parents, self.key))
+        """Give the net over this term's (possibly input-transformed) inputs."""
+        x, context = _inputs(self, node, feats, self.parents, self.key)
+        return self(x, *context)
 
 
 class VaryingCoefficientModule(ShiftModule):
@@ -701,5 +741,11 @@ class VaryingCoefficientModule(ShiftModule):
         return {self.propensity_col: p1}
 
     def _extra_columns(self, flow) -> list[str]:
-        """Give the treatment's parents (a treatment cannot be centered itself)."""
-        return list(flow.nodes[self.key].parents) if self.propensity_col else []
+        """Give the treatment's parents and context columns.
+
+        A treatment cannot be centered itself, so one level is all there is.
+        """
+        if not self.propensity_col:
+            return []
+        treatment = flow.nodes[self.key]
+        return [*treatment.parents, *treatment.context]

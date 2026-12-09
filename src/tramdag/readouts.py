@@ -28,7 +28,8 @@ class ReadoutsMixin:
         """Evaluate one fitted shift term on a 1-D grid of parent values.
 
         The parent runs over ``grid`` with the term's other inputs absent, so the
-        term must read exactly this one parent (an ``LS`` or one-parent ``CS``).
+        term must read exactly this one parent and no context column (an
+        ``LS``, or a ``CS`` of one parent and no context).
         The evaluation runs through the term's own ``shift_value``, so custom
         terms work too. The grid is copied, as in ``_tensorize``: torch warns on
         a non-writable numpy array, which a broadcast or read-only grid is.
@@ -55,8 +56,8 @@ class ReadoutsMixin:
             ``parent``.
         ValueError
             If the term keyed ``parent`` reads other inputs than ``parent``
-            alone, such as a joint ``CS`` or a ``VC`` with modifiers, or if
-            ``parent`` is an ordinal node.
+            alone, such as a joint ``CS``, a ``CS`` with context columns or a
+            ``VC`` with modifiers, or if ``parent`` is an ordinal node.
         """
         nd = self._node(node)
         if parent not in nd.shifts:
@@ -64,8 +65,9 @@ class ReadoutsMixin:
                 f"node {node!r} has no shift term keyed {parent!r}; "
                 f"available: {sorted(nd.shifts)}"
             )
-        inputs = nd.shifts[parent].parents
-        if inputs != (parent,):
+        term = nd.shifts[parent]
+        inputs = (*term.parents, *term.context)
+        if term.context or term.parents != (parent,):
             raise ValueError(
                 f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
                 "of a term that reads exactly one parent"
@@ -200,9 +202,11 @@ class ReadoutsMixin:
         ----------
         df : pd.DataFrame
             Rows over which to center and at which to evaluate the
-            contributions. Must contain every intercept-parent column.
+            contributions. Must contain every parent and context column of
+            the intercept.
         node : str
-            Name of a node whose intercept term has parents.
+            Name of a node whose intercept term has parents or context
+            columns.
 
         Returns
         -------
@@ -213,41 +217,56 @@ class ReadoutsMixin:
             node, ``levels - 1`` cutpoint parameters for an ordinal node.
             ``"contributions"`` is ``{term_label: (n, P) array}``: each
             term's mean-centered contribution at each row, columns summing
-            to about zero over the rows. ``term_label`` is the term's
-            parents joined by ``"+"``. ``"parents"`` is
-            ``{term_label: tuple(parent_names)}``.
+            to about zero over the rows. ``term_label`` is the network's
+            parents, then its context columns, joined by ``"+"``.
+            ``"parents"`` is ``{term_label: tuple(input_names)}``.
 
         Raises
         ------
         KeyError
-            If ``node`` is unknown, or if an intercept-parent column is
-            missing from ``df``.
+            If ``node`` is unknown, or if a parent or context column of the
+            intercept is missing from ``df``.
         ValueError
-            If the node's intercept term has no parents.
+            If the node's intercept term has no parents and no context
+            columns.
 
         Notes
         -----
         An additive intercept holds one network per parent group in its
-        ``nets``; a single intercept term, joint or not, is itself the one
-        network. The contributions live in the transform's unconstrained
-        parameter space, before the monotonicity constraint.
+        ``nets``; a joint intercept is one network, read through its
+        ``theta_value``. The contributions live in the transform's
+        unconstrained parameter space, before the monotonicity constraint.
         """
         nd = self._node(node)
         groups = nd.intercept.groups
         if not groups:
             raise ValueError(
-                f"node {node!r} has no complex-intercept (I) terms with parents. "
+                f"node {node!r} has no complex-intercept (I) terms with parents "
+                "or context columns. "
                 "Its intercept is unconditional, so there is nothing to decompose."
             )
-        feats = self._features(self._tensorize(df, nd.intercept.ci_parents))
-        nets = getattr(nd.intercept, "nets", [nd.intercept])
+        context = nd.intercept.context
+        values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
+        feats = self._features(values) | {c: values[c] for c in context}
+        nets = getattr(nd.intercept, "nets", None)
+        if nets is None:
+            raws = [nd.intercept.theta_value(nd, feats, len(df))]
+            groups = [(*groups[0], *context)]
+        else:
+            raws = [
+                net_output(
+                    net,
+                    "intercept",
+                    nd.intercept.n_params,
+                    nd.net_input(feats, grp, "@I"),
+                )
+                for net, grp in zip(nets, groups, strict=True)
+            ]
 
         contributions: dict[str, np.ndarray] = {}
         parents: dict[str, tuple] = {}
         baseline = None
-        for net, grp in zip(nets, groups, strict=True):
-            x = nd.net_input(feats, grp, "@I")
-            raw = net_output(net, "intercept", nd.intercept.n_params, x)
+        for raw, grp in zip(raws, groups, strict=True):
             mean = raw.mean(dim=0, keepdim=True)
             label = "+".join(grp)
             contributions[label] = (raw - mean).cpu().numpy()

@@ -182,7 +182,9 @@ for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for
 ordinal nodes. A counterfactual takes three steps: abduction, action and
 prediction [@pearl2009causality]. `abduct` gives the latents, `do=` sets the
-intervention, and `sample(u=..., do=...)` predicts.
+intervention, and `sample(u=..., do=...)` predicts. A flow with context
+columns also passes the factual rows as `sample(u=..., do=..., context=...)`
+([networks.md](networks.md#what-a-query-means)).
 
 ## What the model cannot do
 

@@ -71,6 +71,13 @@ Exercised in the [classical-fitting notebook](../notebooks/classical_fit_tram_da
 and under `do=` in `experiments/triangle_mixed.py`. Every run checks that script
 against committed ground truth.
 
+The swap difference reads one shift term of an ordinal node at each row,
+also a term with context columns. Take the logit of `pmf[:, 0]` for the row
+and for the same row with the term's input set to a reference value. The
+negated difference is the shift of the row against the reference, because
+$P(Y \le 0) = \sigma(\vartheta_0 - s)$. The difference holds when no other
+term of the node reads that input.
+
 ## Continuous nodes: density and one fitted shift
 
 `flow.density(df, node, grid, do=...)` is the continuous counterpart of
@@ -86,6 +93,13 @@ works too.
 A caution on both: the data fix a `CS` term only up to a constant, because
 that constant can move into the intercept. Compare a fitted curve to the truth
 after mean-centering both, not point by point.
+
+The swap difference reads a term that `shift_curve` cannot read, such as a
+`CS` with a context column. Take the `abduct` of a row minus the `abduct` of
+the same row with the term's input set to a reference value. The latent adds
+the shift, so the difference in the node's column is the shift of the row
+against the reference. The difference holds when no other term of the node
+reads that input.
 
 `density` runs in the
 [classical-fitting notebook](../notebooks/classical_fit_tram_dag.py), section
