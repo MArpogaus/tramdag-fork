@@ -264,6 +264,20 @@ def test_shift_curve_matches_the_manual_composition(ls_chain):
         flow.shift_curve("x2", "nope", grid)
 
 
+def test_shift_curve_names_a_term_with_several_parents():
+    """A joint CS reads several parents, so a 1-D grid is not its input; the
+    call names the term and what it reads.
+    """
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(CS("x1", "x2")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    with pytest.raises(ValueError, match=r"term 'x1\+x2' reads \('x1', 'x2'\)"):
+        flow.shift_curve("x3", "x1+x2", np.linspace(-1, 1, 5))
+
+
 def test_shift_curve_names_an_ordinal_parent_instead_of_dying_in_torch(ls_chain):
     """An ordinal parent enters one-hot, so a 1-D grid is not its input.
 

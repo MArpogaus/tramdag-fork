@@ -54,13 +54,21 @@ class ReadoutsMixin:
             If ``node`` is unknown, or the node has no shift term keyed
             ``parent``.
         ValueError
-            If ``parent`` is an ordinal node.
+            If the term keyed ``parent`` reads other inputs than ``parent``
+            alone, such as a joint ``CS`` or a ``VC`` with modifiers, or if
+            ``parent`` is an ordinal node.
         """
         nd = self._node(node)
         if parent not in nd.shifts:
             raise KeyError(
                 f"node {node!r} has no shift term keyed {parent!r}; "
                 f"available: {sorted(nd.shifts)}"
+            )
+        inputs = nd.shifts[parent].parents
+        if inputs != (parent,):
+            raise ValueError(
+                f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
+                "of a term that reads exactly one parent"
             )
         if self.spec[parent].kind == "ordinal":
             raise ValueError(
