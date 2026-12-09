@@ -42,19 +42,34 @@ if TYPE_CHECKING:
 def _attach_input_transform(
     m: nn.Module, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
 ) -> None:
-    """Register the term's input transform over its continuous parents.
+    """Register the term's input transform over its continuous network inputs.
 
-    Ordinal one-hots pass through untransformed, so a term whose network
-    parents are all ordinal carries none.
+    Ordinal one-hots pass through untransformed, so a term whose transformed
+    inputs are all ordinal carries none.
     """
-    if term.input_transform is None:
-        return
-    cps = tuple(p for p in parents if schema[p] == "continuous")
-    if cps:
-        m.add_module("_input_transform", _InputTransform(term.input_transform, cps))
+    transforms = column_transforms(term.input_transform, parents, schema)
+    if transforms:
+        m.add_module("_input_transform", _InputTransform(transforms))
 
 
 # %% public functions ------------------------------------------------------------------
+def column_transforms(
+    value, cols: tuple[str, ...], schema: dict[str, str | int]
+) -> dict[str, object]:
+    """Give the transform of each continuous network input, in the order of ``cols``.
+
+    ``value`` is a term's ``input_transform``: ``None``, one transform for
+    every continuous input, or a mapping ``{input: transform}``. An ordinal
+    input enters one-hot and gets none.
+    """
+    if value is None:
+        return {}
+    continuous = [c for c in cols if schema[c] == "continuous"]
+    if isinstance(value, dict):
+        return {c: value[c] for c in continuous if c in value}
+    return dict.fromkeys(continuous, value)
+
+
 def net_output(net: nn.Module, label: str, n_out: int, x: Tensor) -> Tensor:
     """Run a term's network on ``x`` and check that it gives ``(n, n_out)``.
 
@@ -97,50 +112,65 @@ def intercept_module(
 
 # %% private classes -------------------------------------------------------------------
 class _InputTransform(nn.Module):
-    """One term's frozen network-input transform.
+    """One term's frozen network-input transform, one method per column.
 
     ``calibrate`` takes the statistics from the training rows once:
     ``"minmax"`` freezes per-column lo/hi, ``"standardize"`` mean/std, and a
-    callable keeps the raw training columns and is applied per batch as
+    callable keeps the raw training column and is applied per batch as
     ``fn(x, train)``, so train statistics inside the callable are always the
-    frozen training data, never the batch's. ``cols`` are the term's continuous
-    parents, in parent order. A callable receives the raw train columns, shaped
-    at ``calibrate``.
+    frozen training data, never the batch's. ``cols`` are the transformed
+    columns in the term's column order. The buffers group the columns by
+    method, in that order, and each method computes its statistics on its
+    block of columns. ``methods`` names the method of each column.
     """
 
-    def __init__(self, value, cols: tuple[str, ...]):
+    def __init__(self, transforms: dict[str, object]):
         super().__init__()
-        self.method = "callable" if callable(value) else value
-        self.fn = value if callable(value) else None
-        self.cols = cols
-        k = len(cols)
-        if self.method == "minmax":
+        self.cols = tuple(transforms)
+        self.methods = {
+            c: "callable" if callable(v) else v for c, v in transforms.items()
+        }
+        self.fns = {c: v for c, v in transforms.items() if callable(v)}
+        self.blocks = {
+            m: [c for c in self.cols if self.methods[c] == m]
+            for m in ("minmax", "standardize", "callable")
+        }
+        if self.blocks["minmax"]:
+            k = len(self.blocks["minmax"])
             self.register_buffer("lo", torch.zeros(k))
             self.register_buffer("hi", torch.ones(k))
-        elif self.method == "standardize":
+        if self.blocks["standardize"]:
+            k = len(self.blocks["standardize"])
             self.register_buffer("mean", torch.zeros(k))
             self.register_buffer("std", torch.ones(k))
-        else:
+        if self.blocks["callable"]:
+            k = len(self.blocks["callable"])
             self.register_buffer("train_cols", torch.zeros(0, k))
 
     def set_stats(self, cols: Tensor) -> None:
-        """Freeze the statistics from the raw ``(n_train, k)`` train columns."""
-        if self.method == "minmax":
-            self.lo.copy_(cols.min(0).values)
-            self.hi.copy_(cols.max(0).values)
-        elif self.method == "standardize":
-            self.mean.copy_(cols.mean(0))
-            self.std.copy_(cols.std(0))
-        else:
-            self._buffers["train_cols"] = cols.detach().to(self.train_cols.device)
+        """Freeze the statistics from the raw ``(n_train, len(cols))`` train columns."""
+        for method, names in self.blocks.items():
+            if not names:
+                continue
+            block = cols[:, [self.cols.index(c) for c in names]]
+            if method == "minmax":
+                self.lo.copy_(block.min(0).values)
+                self.hi.copy_(block.max(0).values)
+            elif method == "standardize":
+                self.mean.copy_(block.mean(0))
+                self.std.copy_(block.std(0))
+            else:
+                self._buffers["train_cols"] = block.detach().to(self.train_cols.device)
 
-    def forward(self, x: Tensor, i: int) -> Tensor:
-        """Transform one continuous parent column ``(n, 1)``."""
-        if self.method == "minmax":
+    def forward(self, x: Tensor, col: str) -> Tensor:
+        """Transform the column ``col``, shape ``(n, 1)``, by its method."""
+        method = self.methods[col]
+        i = self.blocks[method].index(col)
+        if method == "minmax":
             return (x - self.lo[i]) / (self.hi[i] - self.lo[i])
-        if self.method == "standardize":
+        if method == "standardize":
             return (x - self.mean[i]) / self.std[i]
-        return self.fn(x, self.train_cols[:, i : i + 1])
+        return self.fns[col](x, self.train_cols[:, i : i + 1])
 
 
 # %% public classes --------------------------------------------------------------------

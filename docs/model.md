@@ -142,7 +142,9 @@ have no transform to pick.
 **`input_transform=` on `I`, `CS`, `VC`** transforms that term's continuous
 network inputs, with statistics frozen at the first fit: `"minmax"`,
 `"standardize"`, or a callable `fn(x, train)`. `LS` and the `VC` treatment
-stay raw, so their coefficients keep their units.
+stay raw, so their coefficients keep their units. A mapping from input name
+to transform gives each input its own transform
+([networks.md](networks.md#input-transforms)).
 
 Use `input_transform="standardize"` when a continuous parent has values far
 from unit scale, because a network that reads raw inputs fits poorly

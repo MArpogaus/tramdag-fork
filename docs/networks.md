@@ -4,7 +4,7 @@ The terms `CI`, `CS` and `VC` each read their inputs through a network. This
 guide holds the contract of such a network and the options that build it.
 [model.md](model.md) holds the terms and what they mean.
 
-## 1. The network contract
+## The network contract
 
 - **The class.** `net=` takes an `nn.Module` class or its import path, by
   default [`MLP`][tramdag.networks.MLP]. The spec holds the class, a
@@ -39,7 +39,7 @@ guide holds the contract of such a network and the options that build it.
   network keep their pretrained weights. The `init` parameter of
   [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule.
 
-## 2. `net_kwargs`
+## `net_kwargs`
 
 - **The `MLP` preset.** For `MLP`, `net_kwargs` merge over the preset of the
   term. Each preset sets `units`, `activation` and `batch_norm`. The
@@ -58,3 +58,28 @@ guide holds the contract of such a network and the options that build it.
   through pickle only.
 - **A wrong keyword.** It fails when tramdag builds the node, with Python's
   own `TypeError`.
+
+## Input transforms
+
+- **Two forms.** The plain form of `input_transform=` applies one transform
+  to every continuous network input of the term
+  ([model.md](model.md#the-three-knobs-on-a-term)). The mapping form names
+  one transform per input, as a mapping from input name to transform. An
+  input that the mapping does not name stays raw. A key that is not a
+  network input of the term raises a `ValueError` at construction.
+- **Ordinal inputs.** An ordinal parent enters one-hot and takes no
+  transform. The mapping ignores its key, as the plain form ignores it.
+- **The statistics.** The first fit freezes the statistics of each input
+  from the training rows. The scaling warning names every continuous parent
+  that a network reads raw, also one that a mapping skips.
+- **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of
+  shape `(n, 1)`, in the dtype and on the device of the model. `train` is
+  the frozen training column. The callable returns a tensor in the dtype of
+  `x` and on its device. A transform of a parent keeps the width of the
+  column; tramdag does not check it.
+- **Queries.** The transform also runs at query time. So a random
+  augmentation belongs in the network, under `self.training`, not in the
+  transform.
+- **Pickling.** A callable serializes through pickle only, so a spec with a
+  callable has no YAML form. The callable must be a module-level function
+  or an instance of a module-level class.

@@ -166,20 +166,37 @@ def _check_written(
             raise ValueError(f"node {name!r}: term {wire['term']!r} omits option {k!r}")
 
 
-def _checked_input_transform(value):
-    """Give ``input_transform`` back, or refuse a value no term can apply.
+def _checked_input_transform(term: Term, value):
+    """Give ``input_transform`` back, or refuse a value the term cannot apply.
+
+    The plain form is one transform for every continuous network input; the
+    mapping form names a transform per input, as ``{input: transform}``. A
+    mapping key must be an input that the term reads through its network.
 
     Raises
     ------
     ValueError
-        If the value is neither a known name nor a callable ``fn(x, train)``.
+        If a transform is neither a known name nor a callable
+        ``fn(x, train)``, or a mapping key names no network input.
     """
-    if value is not None and not (callable(value) or value in INPUT_TRANSFORMS):
-        raise ValueError(
-            "input_transform must be 'minmax', 'standardize' or a callable "
-            f"fn(x, train), got {value!r}"
-        )
-    return value
+    expected = (
+        "input_transform must be 'minmax', 'standardize', a callable "
+        "fn(x, train) or a mapping of these, got"
+    )
+    if not isinstance(value, dict):
+        if value is not None and not (callable(value) or value in INPUT_TRANSFORMS):
+            raise ValueError(f"{expected} {value!r}")
+        return value
+    inputs = term.network_parents
+    for key, entry in value.items():
+        if not (callable(entry) or entry in INPUT_TRANSFORMS):
+            raise ValueError(f"{expected} {entry!r} for {key!r}")
+        if key not in inputs:
+            raise ValueError(
+                f"{term.name}(...): input_transform names {key!r}, which the "
+                f"term does not read through its network; it reads {inputs!r}"
+            )
+    return dict(value)
 
 
 def _check_term(value) -> Term:
@@ -404,7 +421,7 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     spec round-trips through ``json``/YAML as well as through
     ``torch.save``, except when a term carries a *callable*
     ``input_transform``, which serializes only through pickle
-    (``torch.save``) and only as a module-level function.
+    (``torch.save``); the network guide (docs/networks.md) holds the rule.
 
     A custom term is written as its import path, ``module.ClassName``, and
     [`spec_from_dict`][] imports it from there. A term's ``net`` is written
@@ -671,11 +688,14 @@ class Intercept(Term):
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (8, 8), "activation": "relu",
         "batch_norm": False}``; any other class gets them as written.
-    input_transform : str | callable | None, optional
+    input_transform : str | callable | dict | None, optional
         ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``
-        applied per continuous parent column (``train`` is that column's
-        raw training data, frozen at calibration). Parents only.
-        ``None``, the default, applies no transform.
+        applied to every continuous network input, or a mapping
+        ``{input: transform}`` with one transform per input. ``train`` is
+        that column's raw training data, frozen at calibration. A mapping key
+        that is an ordinal parent is ignored. ``None``, the default, applies
+        no transform. The network guide (docs/networks.md) holds the
+        contract of a callable.
 
     Notes
     -----
@@ -716,7 +736,7 @@ class Intercept(Term):
             net_kwargs,
             {"units": (8, 8), "activation": "relu", "batch_norm": False},
         )
-        self.input_transform = _checked_input_transform(input_transform)
+        self.input_transform = _checked_input_transform(self, input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
@@ -814,9 +834,9 @@ class ComplexShift(Term):
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (64, 128, 64), "activation":
         "relu", "batch_norm": False}``; any other class gets them as written.
-    input_transform : str | callable | None, optional
-        As for [`Intercept`][]. ``None``, the default, applies no
-        transform.
+    input_transform : str | callable | dict | None, optional
+        As for [`Intercept`][], over the parents. ``None``, the default,
+        applies no transform.
 
     Raises
     ------
@@ -842,7 +862,7 @@ class ComplexShift(Term):
             net_kwargs,
             {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
         )
-        self.input_transform = _checked_input_transform(input_transform)
+        self.input_transform = _checked_input_transform(self, input_transform)
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
 
@@ -903,7 +923,7 @@ class VaryingCoefficient(Term):
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (16,), "activation": "relu",
         "batch_norm": False}``; any other class gets them as written.
-    input_transform : str | callable | None, optional
+    input_transform : str | callable | dict | None, optional
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
 
@@ -945,7 +965,7 @@ class VaryingCoefficient(Term):
         self.net, self.net_kwargs = _network(
             net, net_kwargs, {"units": (16,), "activation": "relu", "batch_norm": False}
         )
-        self.input_transform = _checked_input_transform(input_transform)
+        self.input_transform = _checked_input_transform(self, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"

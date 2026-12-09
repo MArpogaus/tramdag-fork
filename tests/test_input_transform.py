@@ -149,7 +149,7 @@ def test_save_load_keeps_option_and_calibration(tmp_path):
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     flow.save(tmp_path / "flow.pt")
     loaded = CausalFlowDAG.load(tmp_path / "flow.pt")
-    assert loaded.nodes["x2"].intercept.input_transform.method == "minmax"
+    assert loaded.nodes["x2"].intercept.input_transform.methods["x1"] == "minmax"
     u = pd.DataFrame(np.random.default_rng(1).logistic(size=(20, 3)), columns=SPEC)
     pd.testing.assert_frame_equal(
         flow.sample(20, u=u, do={"x1": 9.0}), loaded.sample(20, u=u, do={"x1": 9.0})
@@ -303,3 +303,81 @@ def test_calibrate_is_silent_with_a_transform_or_a_small_parent(recwarn):
     spec["y"] = ContinuousNode(LS("age"))
     CausalFlowDAG(spec, seed=0)._calibrate(big)
     assert not [w for w in recwarn if "input_transform" in str(w.message)]
+
+
+def test_a_mapping_gives_each_input_its_own_transform():
+    """Each kind freezes its statistics in the term's column order, whatever
+    the order of the mapping; an input the mapping skips stays raw.
+    """
+    df = _frame()
+    term = CS(
+        "x1",
+        "x2",
+        "x3",
+        net_kwargs={"units": [4]},
+        input_transform={"x3": "minmax", "x2": "standardize", "x1": "minmax"},
+    )
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(),
+        "y": ContinuousNode(term),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(df.assign(y=0.0 + df["x1"]))
+    tr = flow.nodes["y"].shifts["x1+x2+x3"].input_transform
+    cols = torch.tensor(df[["x1", "x3"]].to_numpy(), dtype=torch.float32)
+    assert torch.equal(tr.lo, cols.min(0).values)
+    assert torch.equal(tr.hi, cols.max(0).values)
+    x2 = torch.tensor(df[["x2"]].to_numpy(), dtype=torch.float32)
+    assert torch.equal(tr.mean, x2.mean(0))
+    assert tr.methods == {"x1": "minmax", "x2": "standardize", "x3": "minmax"}
+
+    partial = CS("x1", "x2", input_transform={"x2": "minmax"})
+    spec["y"] = ContinuousNode(partial)
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(df.assign(y=0.0 + df["x1"]))
+    nd = flow.nodes["y"]
+    feats = nd.features(_tensors(df))
+    x = nd.net_input(feats, ("x1", "x2"), "x1+x2")
+    assert torch.equal(x[:, 0], feats["x1"][:, 0])
+    assert not torch.equal(x[:, 1], feats["x2"][:, 0])
+
+
+@pytest.mark.parametrize(
+    ("make", "match"),
+    [
+        (
+            lambda: CS("x1", input_transform={"x9": "minmax"}),
+            r"CS\(\.\.\.\): input_transform names 'x9'.*it reads \('x1',\)",
+        ),
+        (
+            lambda: VC("x1", t="t", input_transform={"t": "minmax"}),
+            r"VC\(\.\.\.\): input_transform names 't'.*it reads \('x1',\)",
+        ),
+        (
+            lambda: CI("x1", input_transform={"x1": "zscale"}),
+            r"or a mapping of these, got 'zscale' for 'x1'",
+        ),
+        (
+            lambda: CI("x1", input_transform="zscale"),
+            r"or a mapping of these, got 'zscale'$",
+        ),
+    ],
+)
+def test_a_mapping_names_inputs_the_network_reads(make, match):
+    with pytest.raises(ValueError, match=match):
+        make()
+
+
+def test_a_mapping_ignores_an_ordinal_input_and_warns_for_a_skipped_one():
+    """An ordinal key is ignored, as the plain form ignores ordinal parents;
+    a continuous parent the mapping skips keeps its scaling warning.
+    """
+    df = _age_frame(True).assign(s=lambda d: (d["age"] > 70).astype(int))
+    term = CS("age", "s", input_transform={"s": "minmax"})
+    spec = {"age": ContinuousNode(), "s": OrdinalNode(2), "y": ContinuousNode(term)}
+    flow = CausalFlowDAG(spec, seed=0)
+    with pytest.warns(UserWarning, match=r"\['age'\]"):
+        flow._calibrate(df)
+    assert flow.nodes["y"].shifts["age+s"].input_transform is None

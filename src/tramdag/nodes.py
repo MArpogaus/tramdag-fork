@@ -24,7 +24,7 @@ import torch
 from torch import Tensor, nn
 
 from .fitting import NodeFitMixin
-from .modules import LinearShiftModule, VaryingCoefficientModule
+from .modules import LinearShiftModule, VaryingCoefficientModule, column_transforms
 from .spec import (
     Intercept,
     LinearShift,
@@ -55,14 +55,20 @@ def _unscaled_parents(
     """List the continuous parents a network reads raw while far from unit scale.
 
     A network term reads its parents (a ``VC`` its modifiers) through its own
-    ``input_transform``. A parent is listed when a term without one reads it
-    and its training column has a magnitude above ``UNSCALED_LIMIT``.
+    ``input_transform``. A parent is listed when a term reads it without a
+    transform for that column and its training column has a magnitude above
+    ``UNSCALED_LIMIT``.
     """
     names = {}
     for term in node_spec.terms:
-        if not term.network_parents or term.input_transform is not None:
+        if not term.network_parents:
             continue
-        read = [p for p in term.network_parents if schema[p] == "continuous"]
+        done = column_transforms(term.input_transform, term.network_parents, schema)
+        read = [
+            p
+            for p in term.network_parents
+            if schema[p] == "continuous" and p not in done
+        ]
         names.update(dict.fromkeys(read))
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
@@ -142,8 +148,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     Raises
     ------
     ValueError
-        If the spec does not pickle (a callable ``input_transform`` that is not
-        a module-level function).
+        If the spec does not pickle: a callable ``input_transform`` pickles
+        only as a module-level function or an instance of a module-level
+        class (docs/networks.md).
     """
     from . import __version__
 
@@ -159,8 +166,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
             "the spec does not serialize: a callable input_transform "
-            "must be a picklable module-level function; use "
-            "'minmax'/'standardize', or def the function at module level"
+            "must be picklable, a module-level function or an instance of a "
+            "module-level class; use 'minmax'/'standardize', or define the "
+            "callable at module level"
         ) from err
 
 
@@ -321,8 +329,8 @@ class Node(NodeFitMixin, nn.Module):
         train ``range_q``/``1 - range_q`` quantiles (a transform option, set in
         ``transform_kwargs``, default 5%/95%; ``0.0`` is the min/max) onto the
         transform's pre-scaled domain, and every term with an ``input_transform=``
-        freezes its statistics (minmax lo/hi, standardize mean/std, a
-        callable's frozen train columns).
+        freezes the statistics of each transformed input (minmax lo/hi,
+        standardize mean/std, a callable's frozen train column).
 
         The first ``fit`` or ``fit_classical`` calls this when it has not run
         yet; a loaded node is already calibrated, and later fits on other rows
@@ -363,9 +371,9 @@ class Node(NodeFitMixin, nn.Module):
             warnings.warn(
                 f"node {self.name!r}: a network term reads the continuous "
                 f"parent(s) {unscaled!r} raw, with values above "
-                f"{UNSCALED_LIMIT:g} in magnitude; pass "
-                "input_transform='standardize' to the term so the network "
-                "sees inputs near unit scale",
+                f"{UNSCALED_LIMIT:g} in magnitude; pass the term "
+                f"input_transform={{{unscaled[0]!r}: 'standardize'}}, one entry "
+                "per parent, so the network sees inputs near unit scale",
                 UserWarning,
                 stacklevel=stacklevel,
             )
@@ -420,8 +428,8 @@ class Node(NodeFitMixin, nn.Module):
         """Concatenate parent features for one term's network.
 
         ``key`` names the term ("@I" for the intercept, the shift key
-        otherwise); a term with an ``input_transform`` gets its continuous
-        parent columns transformed with the statistics frozen at
+        otherwise); a term with an ``input_transform`` gets each transformed
+        continuous parent column transformed with the statistics frozen at
         calibration. Every network input goes through here, training and
         the read-outs (``varying_coefficients``, ``intercept_contributions``) alike,
         so the model seen at inference is the model that was fitted. Linear
@@ -434,7 +442,7 @@ class Node(NodeFitMixin, nn.Module):
         for p in parents:
             x = feats[p]
             if tr is not None and p in tr.cols:
-                x = tr(x, tr.cols.index(p))
+                x = tr(x, p)
             cols.append(x)
         return torch.cat(cols, dim=1)
 
