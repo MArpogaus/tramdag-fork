@@ -78,6 +78,25 @@ def test_custom_regularizer_joins_the_loss(ls_chain):
     assert flow.nodes["x2"].shifts["x1"].calls >= 4
 
 
+def test_seeded_fit_repeats_a_dropout_term(ls_chain):
+    """A seeded fit draws a term's dropout masks from its own stream, so two
+    seeded fits give the same weights, per node and joint.
+    """
+    df = ls_chain["draw"](300, 0)[["x1", "x2"]]
+    fits = [
+        lambda f: f.fit(df, epochs=3, batch_size=50, seed=4),
+        lambda f: f.fit_jointly(df, epochs=3, batch_size=50, seed=4),
+    ]
+    for fit in fits:
+        states = []
+        for _ in range(2):
+            flow = CausalFlowDAG(_two_node(DROP("x1")), seed=0)
+            fit(flow)
+            states.append(flow.state_dict())
+        for k, v in states[0].items():
+            assert torch.equal(v, states[1][k]), k
+
+
 # %% private classes -------------------------------------------------------------------
 class _ScaledLS(ShiftModule):
     def __init__(self, term, schema):
@@ -125,3 +144,21 @@ class PEN(Term):
 
     name = "PEN"
     module = _PenShift
+
+
+class _DropShift(ShiftModule):
+    def __init__(self, term, schema):
+        nn.Module.__init__(self)
+        self.net = nn.Sequential(nn.Linear(1, 8), nn.Dropout(0.5), nn.Linear(8, 1))
+        self.key = term.parents[0]
+        self.parents = tuple(term.parents)
+
+    def shift_value(self, node, feats):
+        return self.net(feats[self.parents[0]]).squeeze(-1)
+
+
+class DROP(Term):
+    """A custom term with dropout: a seeded fit must repeat its masks."""
+
+    name = "DROP"
+    module = _DropShift

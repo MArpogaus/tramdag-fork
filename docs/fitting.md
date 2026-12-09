@@ -69,7 +69,8 @@ the final weights unless a callback restores others. The
   `collections.defaultdict` gives its own fallback.
 - **Shuffle.** Every node shuffles its rows from the fit's `seed=`. So a
   node fits as `Node.fit` with that seed, and `fit_jointly` sees the same
-  row order.
+  row order. The seed also keys the random draws of the networks, such as
+  dropout ([code-map.md](code-map.md#flowpy-the-model)).
 - **Calibration.** The first fit calibrates each node on the training frame.
   Every term freezes its data-dependent state there: the intercept its
   `range_q` quantiles and each `input_transform=` its statistics. A loaded

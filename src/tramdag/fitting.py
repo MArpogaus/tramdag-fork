@@ -487,12 +487,13 @@ class NodeFitMixin:
             epochs and on the final epoch: node, epoch counter, train NLL,
             validation NLL when validation is configured.
         seed : int | None, optional
-            Seeds the minibatch shuffling with a private generator, by
-            default None (torch's global RNG). ``CausalFlowDAG.fit`` and
-            ``fit_jointly`` shuffle from the same generator, so with the same
-            ``seed`` all three see the same row order in every epoch.
-            ``Node(seed=)`` and ``CausalFlowDAG(seed=)`` seed the weight
-            initialization.
+            Seeds the minibatch shuffling with a private generator and the
+            random draws of the networks (dropout) with a stream keyed on
+            ``(seed, node name)``, by default None (torch's global RNG).
+            ``CausalFlowDAG.fit`` and ``fit_jointly`` shuffle from the same
+            generator, so with the same ``seed`` all three see the same row
+            order in every epoch. ``Node(seed=)`` and
+            ``CausalFlowDAG(seed=)`` seed the weight initialization.
         marginal_init : bool, optional
             Start a simple intercept at its column's marginal, by default
             ``False``. Applied only by the fit that calibrates the node. A
@@ -560,19 +561,22 @@ class NodeFitMixin:
             with torch.no_grad():
                 return {self.name: float(-self.row_log_prob(val_values).mean())}
 
-        _train_loop(
-            self,
-            self.name,
-            [self],
-            values,
-            validate,
-            opt,
-            cbs,
-            epochs=epochs,
-            batch_size=batch_size,
-            verbose=verbose,
-            generator=generator,
-        )
+        from .nodes import seeded
+
+        with seeded(seed, f"fit/{self.name}"):
+            _train_loop(
+                self,
+                self.name,
+                [self],
+                values,
+                validate,
+                opt,
+                cbs,
+                epochs=epochs,
+                batch_size=batch_size,
+                verbose=verbose,
+                generator=generator,
+            )
         return self
 
     def _recenter(self, values: dict[str, Tensor]) -> None:
@@ -903,8 +907,9 @@ class FitMixin:
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
-            Seeds the minibatch shuffling, by default None. Every node fits
-            with this ``seed``, so a node shuffles as
+            Seeds the minibatch shuffling and the random draws of the
+            networks, by default None. Every node fits with this ``seed``,
+            so a node shuffles and draws as
             [`Node.fit`][tramdag.nodes.Node.fit] with the same ``seed``. The
             result does not depend on the other nodes or on ``n_jobs``.
             Unseeded with ``n_jobs > 1``, one seed is drawn from torch's
@@ -1082,8 +1087,10 @@ class FitMixin:
             0 (default) is silent; ``N >= 1`` prints the summed NLLs every
             ``N`` epochs and on the final epoch.
         seed : int | None, optional
-            Seeds the minibatch shuffling, by default None. The row order of
-            every epoch is that of ``fit`` with the same ``seed``.
+            Seeds the minibatch shuffling and the random draws of the
+            networks, by default None. The row order of every epoch is that
+            of ``fit`` with the same ``seed``; the network draws come from
+            one stream for the whole flow.
         marginal_init : bool, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : torch.optim.Optimizer | callable | None, optional
@@ -1119,19 +1126,22 @@ class FitMixin:
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
         generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
-        _train_loop(
-            self,
-            "flow",
-            nodes,
-            values,
-            lambda: None if validation_data is None else self.nll(validation_data),
-            opt,
-            cbs,
-            epochs=epochs,
-            batch_size=batch_size,
-            verbose=verbose,
-            generator=generator,
-        )
+        from .nodes import seeded
+
+        with seeded(seed, "fit/joint"):
+            _train_loop(
+                self,
+                "flow",
+                nodes,
+                values,
+                lambda: None if validation_data is None else self.nll(validation_data),
+                opt,
+                cbs,
+                epochs=epochs,
+                batch_size=batch_size,
+                verbose=verbose,
+                generator=generator,
+            )
         return self
 
     def fit_classical(
