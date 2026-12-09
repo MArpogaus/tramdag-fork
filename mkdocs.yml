@@ -41,6 +41,7 @@ nav:
   - Additive vs joint intercepts: notebooks/additive_vs_joint_ci.py
   - Varying coefficients: notebooks/varying_coefficients.py
   - Classical fitting: notebooks/classical_fit_tram_dag.py
+  - An image shift: notebooks/image_shift.py
 - API:
   - tramdag: api/tramdag.md
   - spec: api/spec.md

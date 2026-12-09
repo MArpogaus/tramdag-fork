@@ -91,6 +91,8 @@ network reads.
   because a module name cannot.
 - **Plots.** `plot_dag` and `to_matrix` show the nodes only, so they leave
   out the context columns.
+- **An example.** The [image notebook](../notebooks/image_shift.py) fits an
+  image shift through a context column of image IDs.
 
 ## What a query means
 
@@ -163,3 +165,5 @@ node in
 [its section](interpretation.md#continuous-nodes-density-and-one-fitted-shift),
 for an ordinal node in
 [its section](interpretation.md#ordinal-nodes-cutpoints-and-the-interventional-pmf).
+The [image notebook](../notebooks/image_shift.py) reads the shift of each
+image this way.
