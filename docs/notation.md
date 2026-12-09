@@ -36,7 +36,7 @@ $\boldsymbol{\vartheta}$.
 | $\beta$ | a linear-shift coefficient; $e^\beta$ is an odds ratio | `LS`; `flow.ls_coefficients()` |
 | $g_j$ | a complex shift, an NN of one term's parents | `CS` |
 | $\beta_0$ | the constant treatment effect of a `VC` term | `beta0` |
-| $b_{\boldsymbol{\Theta}}$ | the penalized effect-modification network | the `VC` net; `units=` sets its layers |
+| $b_{\boldsymbol{\Theta}}$ | the penalized effect-modification network | the `VC` net; `net=` and `net_kwargs=` set it |
 | $\lambda$ | the L2 weight on $b_{\boldsymbol{\Theta}}$ | `penalty=` |
 | $\sigma$ | the logistic function | `torch.sigmoid` |
 

@@ -92,7 +92,9 @@ def test_i_dispatches_to_si_and_ci():
     assert I(transform="spline", transform_kwargs={"bins": 6}) == SI(
         transform="spline", transform_kwargs={"bins": 6}
     )
-    assert I("a", "b", units=[4]) == CI("a", "b", units=[4])
+    assert I("a", "b", net_kwargs={"units": [4]}) == CI(
+        "a", "b", net_kwargs={"units": [4]}
+    )
     with pytest.raises(ValueError, match="at least one parent"):
         CI()
 
@@ -187,7 +189,7 @@ def test_every_option_survives_the_roundtrip():
         "t": OrdinalNode(2, [LS("a")]),
         "y": ContinuousNode(
             [
-                I("a", "b", allow_interaction=False, units=[4, 4]),
+                I("a", "b", allow_interaction=False, net_kwargs={"units": [4, 4]}),
                 VC("b", t="t", penalty=2.5, propensity="ps_b"),
             ]
         ),
@@ -195,7 +197,7 @@ def test_every_option_survives_the_roundtrip():
     back = spec_from_dict(spec_to_dict(spec))
     assert back == spec
     i_term, vc_term = back["y"].terms
-    assert (i_term.allow_interaction, i_term.units) == (False, (4, 4))
+    assert (i_term.allow_interaction, i_term.net_kwargs["units"]) == (False, (4, 4))
     assert (vc_term.penalty, vc_term.propensity) == (2.5, "ps_b")
     assert back["a"].transform_kwargs == {"bins": 6}
 
@@ -242,11 +244,14 @@ def test_paper_symbols_are_the_classes():
     assert not hasattr(td, "linear_shift")
 
 
-def test_units_reach_the_networks():
+def test_net_kwargs_reach_the_networks():
     spec = {
         "x1": ContinuousNode(),
-        "x2": ContinuousNode(CS("x1", units=[16])),
-        "y": ContinuousNode(I("x2", units=[4, 4]) + VC("x2", t="x1", units=[8])),
+        "x2": ContinuousNode(CS("x1", net_kwargs={"units": [16]})),
+        "y": ContinuousNode(
+            I("x2", net_kwargs={"units": [4, 4]})
+            + VC("x2", t="x1", net_kwargs={"units": [8]})
+        ),
     }
     flow = CausalFlowDAG(spec)
     assert flow.nodes["x2"].shifts["x1"].net[0].out_features == 16
@@ -281,11 +286,16 @@ def test_spec_survives_a_json_roundtrip():
     spec = {
         "x": ContinuousNode([SI(transform="spline", transform_kwargs={"bins": 6})]),
         "t": OrdinalNode(2, [LS("x")]),
-        "y": ContinuousNode([CI("x", units=[8, 8]), VC("x", t="t", units=[4])]),
+        "y": ContinuousNode(
+            [
+                CI("x", net_kwargs={"units": [8, 8]}),
+                VC("x", t="t", net_kwargs={"units": [4]}),
+            ]
+        ),
     }
     back = spec_from_dict(json.loads(json.dumps(spec_to_dict(spec))))
     assert back == spec
-    assert back["y"].terms[0].units == (8, 8)
+    assert back["y"].terms[0].net_kwargs["units"] == (8, 8)
     assert hash(back["y"].terms[1]) == hash(spec["y"].terms[1])
 
 

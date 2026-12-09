@@ -44,6 +44,7 @@ the guides, the executed notebooks and the API reference.
   [`docs/notation.md`](docs/notation.md)
 - Reading a fitted model: [`docs/interpretation.md`](docs/interpretation.md)
 - Fitting: [`docs/fitting.md`](docs/fitting.md)
+- Term networks: [`docs/networks.md`](docs/networks.md)
 - Treatment effects that vary with covariates:
   [`docs/varying-coefficients.md`](docs/varying-coefficients.md) and
   [`docs/scores.md`](docs/scores.md)

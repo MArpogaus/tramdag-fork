@@ -26,12 +26,15 @@ import importlib
 import sys
 from graphlib import CycleError, TopologicalSorter
 
+from torch import nn
+
 from .modules import (
     ComplexShiftModule,
     LinearShiftModule,
     VaryingCoefficientModule,
     intercept_module,
 )
+from .networks import MLP
 
 # %% global variables ------------------------------------------------------------------
 DEFAULT_TRANSFORM = "bernstein"
@@ -70,6 +73,69 @@ def _term_class(name: str) -> type[Term]:
     return cls
 
 
+def _net_class(net) -> type[nn.Module]:
+    """Give the network class that ``net=`` names: a class or its import path.
+
+    A string resolves as ``module.ClassName`` with ``importlib``, so the error
+    of a failing import names its real cause.
+
+    Raises
+    ------
+    TypeError
+        If ``net`` is no ``nn.Module`` class, such as an instance or a
+        function.
+    ValueError
+        If the path does not import, or is a bare name without a module.
+    """
+    if isinstance(net, str):
+        module_name, _, attr = net.rpartition(".")
+        try:
+            cls = getattr(importlib.import_module(module_name), attr)
+        except (ImportError, AttributeError, ValueError) as err:
+            raise ValueError(
+                f"net {net!r} does not import: {err!r}; write the full import "
+                "path of a class, for example 'tramdag.networks.MLP'"
+            ) from err
+        if not (isinstance(cls, type) and issubclass(cls, nn.Module)):
+            raise TypeError(f"net {net!r} is not an nn.Module class")
+        return cls
+    if not (isinstance(net, type) and issubclass(net, nn.Module)):
+        raise TypeError(
+            "net takes an nn.Module class that tramdag builds as "
+            f"net(n_in, n_out, **net_kwargs), got {net!r}"
+        )
+    return net
+
+
+def _tuples(value):
+    """Give ``value`` with every list as a tuple, at any depth of lists and dicts."""
+    if isinstance(value, (list, tuple)):
+        return tuple(_tuples(v) for v in value)
+    if isinstance(value, dict):
+        return {k: _tuples(v) for k, v in value.items()}
+    return value
+
+
+def _lists(value):
+    """Give ``value`` with every tuple as a list, at any depth of lists and dicts."""
+    if isinstance(value, (list, tuple)):
+        return [_lists(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _lists(v) for k, v in value.items()}
+    return value
+
+
+def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
+    """Give a term's network class and its keyword arguments.
+
+    For ``MLP`` the keyword arguments merge over the term's ``preset``; any
+    other class keeps them as written. Lists become tuples at any depth.
+    """
+    cls = _net_class(net)
+    kwargs = _tuples(dict(net_kwargs or {}))
+    return cls, (preset | kwargs if cls is MLP else kwargs)
+
+
 def _serialized(term: Term) -> dict:
     """Give one term's wire entry: its name, its parents, its other options.
 
@@ -82,12 +148,12 @@ def _serialized(term: Term) -> dict:
     parents = options.pop("parents")
     cls = type(term)
     is_builtin = getattr(sys.modules[__name__], term.name, None) is cls
+    if "net" in options:
+        options["net"] = f"{options['net'].__module__}.{options['net'].__name__}"
     return {
         "term": term.name if is_builtin else f"{cls.__module__}.{cls.__name__}",
         "parents": list(parents),
-        "options": {
-            k: list(v) if isinstance(v, tuple) else v for k, v in options.items()
-        },
+        "options": _lists(options),
     }
 
 
@@ -334,16 +400,22 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     only the options it cares about: [`spec_from_dict`][] passes them to the
     term's constructor, which fills in the rest.
 
-    The result is JSON- and YAML-safe (tuple options such as ``units`` become
-    lists), so a spec round-trips through ``json``/YAML as well as through
+    The result is JSON- and YAML-safe (tuples become lists at any depth), so a
+    spec round-trips through ``json``/YAML as well as through
     ``torch.save``, except when a term carries a *callable*
     ``input_transform``, which serializes only through pickle
     (``torch.save``) and only as a module-level function.
 
     A custom term is written as its import path, ``module.ClassName``, and
-    [`spec_from_dict`][] imports it from there. The class must be defined at
-    module level; one defined in ``__main__`` (a script, a notebook cell)
-    loads in the same process only.
+    [`spec_from_dict`][] imports it from there. A term's ``net`` is written
+    the same way, without a check, so the class must import from that path.
+    Such a class must be defined at module level; one defined in ``__main__``
+    (a script, a notebook cell) loads in the same process only.
+
+    ``net_kwargs`` is written as the term holds it: for ``MLP`` the preset
+    merged with the given options, for any other class only the options
+    given. The own defaults of such a class are not written, so a change of
+    them changes a loaded model.
 
     Parameters
     ----------
@@ -429,11 +501,16 @@ class Term:
     class in [`modules`][tramdag.modules] that trains it, constructed as
     ``module(term, schema)``; the intercept slot adds ``n_params``.
 
-    Subclass to add a term: set ``name`` (what the ``term`` key serializes)
-    and ``module`` (a [`ShiftModule`][tramdag.modules.ShiftModule] subclass)
-    as class attributes, assign the options (the keyword arguments of
-    ``__init__``, with their defaults) to ``self``, and raise ``ValueError``
-    in ``__init__`` on a bad option or parent count.
+    A new network needs no subclass: ``CI``, ``CS`` and ``VC`` take any
+    ``nn.Module`` class as ``net=``. Subclass to add a term behavior, on one
+    of two paths. A shift subclasses ``Term`` with a
+    [`ShiftModule`][tramdag.modules.ShiftModule] subclass as ``module``; an
+    intercept subclasses [`Intercept`][] with an
+    [`InterceptModule`][tramdag.modules.InterceptModule] subclass as
+    ``module``. Either way, set ``name`` (what the ``term`` key serializes)
+    and ``module`` as class attributes, assign the options (the keyword
+    arguments of ``__init__``, with their defaults) to ``self``, and raise
+    ``ValueError`` in ``__init__`` on a bad option or parent count.
 
     A term is exactly its ``__dict__``: the parents the base assigns and the
     options each subclass assigns from its own signature. That is what makes
@@ -585,14 +662,15 @@ class Intercept(Term):
 
     Other Parameters
     ----------------
-    units : list[int] | tuple[int, ...], optional
-        Hidden layers of the term's network, for example ``units=[16]``, by
-        default ``(8, 8)``.
-    activation : str, optional
-        Activation of the network's hidden layers, by default ``"relu"``;
-        one of the keys of ``networks.ACTIVATIONS``.
-    batch_norm : bool, optional
-        Batch-normalize the network's hidden layers, by default False.
+    net : type | str, optional
+        The network class, or its import path, by default
+        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
+        ``net(n_in, n_out, **net_kwargs)``; the network guide
+        (docs/networks.md) holds the contract.
+    net_kwargs : dict | None, optional
+        The keyword arguments of ``net``. For ``MLP`` they merge over the
+        preset ``{"units": (8, 8), "activation": "relu",
+        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | None, optional
         ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``
         applied per continuous parent column (``train`` is that column's
@@ -610,7 +688,10 @@ class Intercept(Term):
     ValueError
         If a parentless term carries ``input_transform``, or
         ``allow_interaction=False`` comes with fewer than two parents (an
-        interaction to disallow needs two).
+        interaction to disallow needs two), or a ``net`` path does not
+        import.
+    TypeError
+        If ``net`` is no ``nn.Module`` class.
     """
 
     name = "I"
@@ -622,18 +703,19 @@ class Intercept(Term):
         transform: str | None = None,
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
-        units: tuple[int, ...] | list[int] = (8, 8),
-        activation: str = "relu",
-        batch_norm: bool = False,
+        net: type | str = MLP,
+        net_kwargs: dict | None = None,
         input_transform: object = None,
     ):
         super().__init__(*parents)
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        self.units = tuple(units)
-        self.activation = activation
-        self.batch_norm = batch_norm
+        self.net, self.net_kwargs = _network(
+            net,
+            net_kwargs,
+            {"units": (8, 8), "activation": "relu", "batch_norm": False},
+        )
         self.input_transform = _checked_input_transform(input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
@@ -653,14 +735,12 @@ class Intercept(Term):
         """Give the options that act on this intercept.
 
         An ordinal intercept is the cutpoint vector and takes no transform. A
-        parentless intercept has no network, and neither has one with
-        ``units=()``. ``allow_interaction`` acts with two parents or more.
+        parentless intercept has no network. ``allow_interaction`` acts with
+        two parents or more.
         """
         names = [] if ordinal else ["transform", "transform_kwargs"]
         if self.network_parents:
-            names.append("units")
-            if self.units:
-                names += ["activation", "batch_norm", "input_transform"]
+            names += ["net", "net_kwargs", "input_transform"]
         if len(self.parents) > 1:
             names.append("allow_interaction")
         return tuple(names)
@@ -725,12 +805,15 @@ class ComplexShift(Term):
 
     Other Parameters
     ----------------
-    units : list[int] | tuple[int, ...], optional
-        Hidden layers, for example ``units=[16]``, by default ``(64, 128, 64)``.
-    activation : str, optional
-        Activation of the hidden layers, by default ``"relu"``.
-    batch_norm : bool, optional
-        Batch-normalize the hidden layers, by default False.
+    net : type | str, optional
+        The network class, or its import path, by default
+        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
+        ``net(n_in, n_out, **net_kwargs)``; the network guide
+        (docs/networks.md) holds the contract.
+    net_kwargs : dict | None, optional
+        The keyword arguments of ``net``. For ``MLP`` they merge over the
+        preset ``{"units": (64, 128, 64), "activation":
+        "relu", "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | None, optional
         As for [`Intercept`][]. ``None``, the default, applies no
         transform.
@@ -738,7 +821,9 @@ class ComplexShift(Term):
     Raises
     ------
     ValueError
-        If no parent is given.
+        If no parent is given, or a ``net`` path does not import.
+    TypeError
+        If ``net`` is no ``nn.Module`` class.
     """
 
     name = "CS"
@@ -747,15 +832,16 @@ class ComplexShift(Term):
     def __init__(
         self,
         *parents: str,
-        units: tuple[int, ...] | list[int] = (64, 128, 64),
-        activation: str = "relu",
-        batch_norm: bool = False,
+        net: type | str = MLP,
+        net_kwargs: dict | None = None,
         input_transform: object = None,
     ):
         super().__init__(*parents)
-        self.units = tuple(units)
-        self.activation = activation
-        self.batch_norm = batch_norm
+        self.net, self.net_kwargs = _network(
+            net,
+            net_kwargs,
+            {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
+        )
         self.input_transform = _checked_input_transform(input_transform)
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
@@ -808,12 +894,15 @@ class VaryingCoefficient(Term):
         $\beta(x)\,(x_t - \hat e(\mathrm{pa}_t))$. Training reads the column as
         frozen data; every query after the fit recomputes $\hat e$ from the
         flow's own treatment node. Requires a binary ordinal ``t``.
-    units : list[int] | tuple[int, ...], optional
-        Hidden layers of $b_\Theta$, by default ``(16,)``.
-    activation : str, optional
-        Activation of $b_\Theta$'s hidden layers, by default ``"relu"``.
-    batch_norm : bool, optional
-        Batch-normalize $b_\Theta$'s hidden layers, by default False.
+    net : type | str, optional
+        The network class of $b_\Theta$, or its import path, by default
+        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
+        ``net(n_in, n_out, **net_kwargs)``; the network guide
+        (docs/networks.md) holds the contract.
+    net_kwargs : dict | None, optional
+        The keyword arguments of ``net``. For ``MLP`` they merge over the
+        preset ``{"units": (16,), "activation": "relu",
+        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | None, optional
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
@@ -821,9 +910,11 @@ class VaryingCoefficient(Term):
     Raises
     ------
     ValueError
-        If ``t`` is also a modifier or if ``penalty`` is negative.
+        If ``t`` is also a modifier, ``penalty`` is negative, or a ``net``
+        path does not import.
     TypeError
-        If ``propensity`` is neither a string nor None.
+        If ``propensity`` is neither a string nor None, or ``net`` is no
+        ``nn.Module`` class.
     """
 
     name = "VC"
@@ -835,9 +926,8 @@ class VaryingCoefficient(Term):
         t: str,
         penalty: float = 1.0,
         propensity: str | None = None,
-        units: tuple[int, ...] | list[int] = (16,),
-        activation: str = "relu",
-        batch_norm: bool = False,
+        net: type | str = MLP,
+        net_kwargs: dict | None = None,
         input_transform: object = None,
     ):
         if penalty < 0:
@@ -852,9 +942,9 @@ class VaryingCoefficient(Term):
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
-        self.units = tuple(units)
-        self.activation = activation
-        self.batch_norm = batch_norm
+        self.net, self.net_kwargs = _network(
+            net, net_kwargs, {"units": (16,), "activation": "relu", "batch_norm": False}
+        )
         self.input_transform = _checked_input_transform(input_transform)
         if t in modifiers:
             raise ValueError(

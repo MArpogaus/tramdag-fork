@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .modules import VaryingCoefficientModule
+from .modules import VaryingCoefficientModule, net_output
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -246,7 +246,8 @@ class ReadoutsMixin:
         parents: dict[str, tuple] = {}
         baseline = None
         for net, grp in zip(nets, groups, strict=True):
-            raw = net(nd.net_input(feats, grp, "@I"))
+            x = nd.net_input(feats, grp, "@I")
+            raw = net_output(net, "intercept", nd.intercept.n_params, x)
             mean = raw.mean(dim=0, keepdim=True)
             label = "+".join(grp)
             contributions[label] = (raw - mean).cpu().numpy()

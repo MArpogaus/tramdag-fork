@@ -25,6 +25,7 @@ nav:
   - Notation: notation.md
   - Interpretation: interpretation.md
   - Fitting: fitting.md
+  - Term networks: networks.md
   - Scores: scores.md
   - Varying coefficients: varying-coefficients.md
   - Paper replication: paper-replication.md

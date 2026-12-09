@@ -10,13 +10,15 @@ so ``spec`` can import it. The architecture guide holds the term contract
 | Module | Network | Term |
 |--------------------------|-------------------------------------------|------|
 | `LinearShiftModule` | `Linear(n, 1, bias=False)` | `LS` |
-| `ComplexShiftModule` | hidden stack to 1 output, no bias | `CS` |
-| `ComplexInterceptModule` | hidden stack to `n_params` outputs, no bias | `I(...)` |
-| `AdditiveInterceptModule` | one stack per parent, outputs summed | additive `I` |
+| `ComplexShiftModule` | one network to 1 output | `CS` |
+| `ComplexInterceptModule` | one network to `n_params` outputs | `I(...)` |
+| `AdditiveInterceptModule` | one network per parent, outputs summed | additive `I` |
 | `SimpleInterceptModule` | free parameter vector, no parent | `I()` |
-| `VaryingCoefficientModule` | `beta0` + penalized hidden stack to 1 | `VC` |
+| `VaryingCoefficientModule` | `beta0` + penalized network to 1 | `VC` |
 
-Every hidden stack is a [`MLP`][tramdag.networks.MLP].
+A term builds each network as ``term.net(n_in, n_out, **term.net_kwargs)``,
+by default a [`MLP`][tramdag.networks.MLP], and runs it through
+[`net_output`][], which checks the output shape.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -28,8 +30,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 from torch import Tensor, nn
-
-from .networks import MLP
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -55,6 +55,25 @@ def _attach_input_transform(
 
 
 # %% public functions ------------------------------------------------------------------
+def net_output(net: nn.Module, label: str, n_out: int, x: Tensor) -> Tensor:
+    """Run a term's network on ``x`` and check that it gives ``(n, n_out)``.
+
+    ``label`` names the term in the error: the shift key, or ``"intercept"``.
+
+    Raises
+    ------
+    ValueError
+        If the output shape is not ``(n, n_out)``.
+    """
+    out = net(x)
+    if tuple(out.shape) != (x.shape[0], n_out):
+        raise ValueError(
+            f"term {label!r}: the network returned shape {tuple(out.shape)}; "
+            f"it must return (n, {n_out})"
+        )
+    return out
+
+
 def feat_width(schema: dict[str, str | int], parents: tuple[str, ...]) -> int:
     """Total feature width of the parents (ordinal one-hot, continuous raw)."""
     return sum(1 if schema[p] == "continuous" else schema[p] for p in parents)
@@ -324,7 +343,7 @@ class ComplexInterceptModule(InterceptModule):
     """A single (possibly joint multi-parent) complex intercept net.
 
     Several parents given to one term feed a single network, so they interact.
-    The term's ``units``, ``activation`` and ``batch_norm`` size the network.
+    The term's ``net`` and ``net_kwargs`` build the network.
 
     Parameters
     ----------
@@ -339,12 +358,9 @@ class ComplexInterceptModule(InterceptModule):
 
     def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
         super().__init__()
-        self.net = MLP(
-            feat_width(schema, term.parents),
-            n_params,
-            term.units,
-            term.activation,
-            term.batch_norm,
+        self.n_params = n_params
+        self.net = term.net(
+            feat_width(schema, term.parents), n_params, **term.net_kwargs
         )
         self.groups = [tuple(term.parents)]
         self.ci_parents = list(term.parents)
@@ -352,7 +368,7 @@ class ComplexInterceptModule(InterceptModule):
 
     def forward(self, x: Tensor) -> Tensor:
         """Map parent features ``(n, n_features)`` to parameters ``(n, n_params)``."""
-        return self.net(x)
+        return net_output(self.net, "intercept", self.n_params, x)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Run the one net over the joint parent features."""
@@ -380,16 +396,11 @@ class AdditiveInterceptModule(InterceptModule):
 
     def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
         super().__init__()
+        self.n_params = n_params
         self.groups = [(p,) for p in term.parents]
         self.ci_parents = list(term.parents)
         self.nets = nn.ModuleList(
-            MLP(
-                feat_width(schema, grp),
-                n_params,
-                term.units,
-                term.activation,
-                term.batch_norm,
-            )
+            term.net(feat_width(schema, grp), n_params, **term.net_kwargs)
             for grp in self.groups
         )
         _attach_input_transform(self, term, schema, tuple(term.parents))
@@ -397,7 +408,9 @@ class AdditiveInterceptModule(InterceptModule):
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Sum the per-parent nets in coefficient space."""
         return sum(
-            net(node.net_input(feats, grp, "@I"))
+            net_output(
+                net, "intercept", self.n_params, node.net_input(feats, grp, "@I")
+            )
             for net, grp in zip(self.nets, self.groups, strict=True)
         )
 
@@ -457,7 +470,7 @@ class ComplexShiftModule(ShiftModule):
     """``CS``: an additive network shift ``g(x)`` over its parents.
 
     One net over the concatenated parents, keyed ``'a'`` or ``'a+b'``. The
-    term's ``units``, ``activation`` and ``batch_norm`` size the network.
+    term's ``net`` and ``net_kwargs`` build the network.
 
     Parameters
     ----------
@@ -471,19 +484,13 @@ class ComplexShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__()
         self.parents = tuple(term.parents)
-        self.net = MLP(
-            feat_width(schema, self.parents),
-            1,
-            term.units,
-            term.activation,
-            term.batch_norm,
-        )
+        self.net = term.net(feat_width(schema, self.parents), 1, **term.net_kwargs)
         self.key = "+".join(self.parents)
         _attach_input_transform(self, term, schema, self.parents)
 
     def forward(self, x: Tensor) -> Tensor:
         """Give the shift ``(n,)`` from the encoded features ``(n, n_features)``."""
-        return self.net(x).squeeze(-1)
+        return net_output(self.net, self.key, 1, x).squeeze(-1)
 
     def zero_shift(self) -> None:
         """Zero the network's output layer, so the shift starts at 0."""
@@ -526,7 +533,7 @@ class VaryingCoefficientModule(ShiftModule):
         self.register_buffer("center", torch.zeros(()))
         n_features = feat_width(schema, mods)
         if n_features > 0:
-            self.net = MLP(n_features, 1, term.units, term.activation, term.batch_norm)
+            self.net = term.net(n_features, 1, **term.net_kwargs)
             self.net.zero_output()
         else:
             self.net = None
@@ -545,7 +552,8 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return (self.beta0 - self.center).expand(n)
-        return self.beta0 + self.net(mod_feats).squeeze(-1) - self.center
+        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        return self.beta0 + head - self.center
 
     def forward(self, t: Tensor, mod_feats: Tensor | None) -> Tensor:
         r"""Give the shift $\beta(\text{modifiers})\, t$, shape ``(n,)``.
@@ -574,7 +582,8 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return
-        delta = (self.net(mod_feats).squeeze(-1) - self.center).mean()
+        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        delta = (head - self.center).mean()
         self.center += delta
         self.beta0 += delta
 

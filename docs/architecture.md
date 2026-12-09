@@ -28,7 +28,8 @@ graph TD
     plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]
 
     spec --> modules
-    modules --> networks
+    spec --> networks
+    flow --> networks
     nodes --> spec
     nodes --> transforms
     nodes --> fitting
@@ -113,7 +114,9 @@ Each module builds its layers in a fixed order under fixed attribute names.
 So the state-dict paths (`nodes.<n>.shifts.<key>.…`) and the seeded RNG stream
 are stable. `tests/test_statedict_stability.py` pins them.
 
-A custom term is two classes:
+A new network needs no new term: a term takes any `nn.Module` class as
+`net=` ([networks.md](networks.md)). A new term behavior is two classes, on
+one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which builds the
   network from the parent schema and sets `key`, `parents` and
@@ -124,6 +127,11 @@ A custom term is two classes:
   `super().__init__(*parents)`; its rules are the checks after that, plus
   `check` and `edge_parents`. A term that reads parents through a network
   names them in `network_parents`.
+
+An intercept is an `InterceptModule` subclass with
+`__init__(term, schema, n_params)` and `theta_value`, and a
+`tramdag.Intercept` subclass that names it as `module`. The normalization
+finds the intercept of a formula by `isinstance(term, Intercept)`.
 
 ## Node kinds
 

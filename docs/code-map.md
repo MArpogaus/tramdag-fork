@@ -148,19 +148,24 @@ instead.
 
 ## Decisions behind the training defaults
 
-The signatures hold the defaults. This list keeps the reasons.
+The signatures and the `MLP` presets in the term docstrings hold the
+defaults. This list keeps the reasons.
 
 - **Weight initialization is `CausalFlowDAG(init=)`.** Initialization happens
   at construction, so the constructor seed makes the initial weights
   reproducible. `"torch"` is the `nn.Linear` default. `"glorot"` is the Keras
   `Dense` default, the paper's reference, and it is decisive under the paper's
-  full-batch protocol. `zero_shift_networks=True` starts every `CS` shift
-  at 0.
-- **Network widths and `activation=`** follow the default classes of the
-  PyTorch reference, for parity. The `VC` head has no counterpart there.
-  `"sigmoid"` and `"tanh"` are the paper's activations.
-- **`batch_norm=` is off**, because neither reference uses it. When on, it
-  needs more than one row per batch, and inference needs `eval()` mode. `fit`
-  and `load` leave the flow there.
+  full-batch protocol. `init=` re-draws only a linear layer whose direct
+  parent is an `MLP` or a term module; the `init` parameter of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule.
+  `zero_shift_networks=True` starts every `CS` shift at 0.
+- **The `units` and `activation` of the `MLP` presets** follow the default
+  classes of the PyTorch reference, for parity. The `VC` head has no
+  counterpart there. `"sigmoid"` and `"tanh"` are the paper's activations.
+- **`batch_norm` is off in every preset**, because neither reference uses
+  it. `net_kwargs={"batch_norm": True}` turns it on. It then needs more than
+  one row per batch, and inference needs `eval()` mode. `fit` and `load`
+  leave the flow there. Batch statistics update during a fit, so a user
+  network that must freeze them does so itself.
 - **The transform domain** is `transforms.BOUND`, a constant. The order of the
   Bernstein coefficients is in [zuko-upstream.md](zuko-upstream.md).

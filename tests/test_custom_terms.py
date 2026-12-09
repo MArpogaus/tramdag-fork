@@ -1,9 +1,12 @@
-"""Custom shift terms: the two-class term contract.
+"""Custom terms: the two-class term contract.
 
-The extension contract of 1.0: a new term is a ``tramdag.Term`` subclass (its
-options and checks) whose ``module`` is a ``tramdag.modules.ShiftModule``
-subclass. A checkpoint carries the term's own import path, so loading a custom
-spec imports it from there.
+A new network is a ``net=`` class (``tests/test_networks.py``). A new term
+behavior takes one of two extension paths. A shift is a ``tramdag.Term``
+subclass (its options and checks) whose ``module`` is a
+``tramdag.modules.ShiftModule`` subclass. An intercept is a
+``tramdag.Intercept`` subclass whose ``module`` is a
+``tramdag.modules.InterceptModule`` subclass. A checkpoint carries the term's
+own import path, so loading a custom spec imports it from there.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -12,8 +15,8 @@ import pytest
 import torch
 from torch import nn
 
-from tramdag import CausalFlowDAG, ContinuousNode, Term, spec_from_dict
-from tramdag.modules import ShiftModule
+from tramdag import CausalFlowDAG, ContinuousNode, Intercept, Term, spec_from_dict
+from tramdag.modules import InterceptModule, ShiftModule
 
 
 # %% private functions -----------------------------------------------------------------
@@ -40,6 +43,22 @@ def test_custom_term_builds_fits_and_round_trips(ls_chain, tmp_path):
     flow = CausalFlowDAG(_two_node(term), seed=0)
     flow.fit(df, epochs=10, batch_size=200, learning_rate=1e-1, seed=0)
     assert float(flow.nodes["x2"].shifts["x1"].w) != 0.0
+    flow.save(tmp_path / "m.pt")
+    loaded = CausalFlowDAG.load(tmp_path / "m.pt")
+    assert loaded.spec == flow.spec
+    assert np.array_equal(loaded.log_prob(df), flow.log_prob(df))
+
+
+def test_custom_intercept_builds_fits_and_round_trips(ls_chain, tmp_path):
+    """An Intercept subclass naming its InterceptModule takes the intercept
+    slot: it fits, serializes by its import path and loads back.
+    """
+    df = ls_chain["draw"](600, 0)[["x1", "x2"]]
+    spec = {"x1": ContinuousNode(), "x2": ContinuousNode([SCI(scale=2.0)])}
+    flow = CausalFlowDAG(spec, seed=0)
+    assert isinstance(flow.nodes["x2"].intercept, _ScaledIntercept)
+    flow.fit(df, epochs=10, batch_size=200, learning_rate=1e-1, seed=0)
+    assert float(flow.nodes["x2"].intercept.theta.abs().sum()) > 0.0
     flow.save(tmp_path / "m.pt")
     loaded = CausalFlowDAG.load(tmp_path / "m.pt")
     assert loaded.spec == flow.spec
@@ -162,3 +181,25 @@ class DROP(Term):
 
     name = "DROP"
     module = _DropShift
+
+
+class _ScaledIntercept(InterceptModule):
+    def __init__(self, term, schema, n_params):
+        super().__init__()
+        self.theta = nn.Parameter(torch.zeros(n_params))
+        self.scale = term.scale
+        self.groups, self.ci_parents = [], []
+
+    def theta_value(self, node, feats, n):
+        return (self.scale * self.theta).unsqueeze(0).expand(n, -1)
+
+
+class SCI(Intercept):
+    """A custom intercept: a free theta times a fixed scale."""
+
+    name = "SCI"
+    module = _ScaledIntercept
+
+    def __init__(self, *parents, scale: float = 1.0, **options):
+        super().__init__(*parents, **options)
+        self.scale = scale

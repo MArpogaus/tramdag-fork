@@ -19,7 +19,8 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ShiftModule
+from .modules import ShiftModule, TermModule
+from .networks import MLP
 from .nodes import (
     Node,
     check_columns,
@@ -78,16 +79,27 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         seed, the weights come from torch's global RNG. ``fit``,
         ``fit_jointly``, ``sample`` and ``abduct`` take their own ``seed=``.
     init : str, optional
-        Weight initialization of every linear layer (the LS weights and the
-        CI/CS/VC networks): ``"torch"`` (default, ``nn.Linear``'s
-        Kaiming-uniform), ``"glorot"`` (glorot-uniform weights, zero biases)
-        or ``"normal"`` (N(0, 0.05^2) weights and biases). A VC head's
-        output layer stays zero either way. Stored in the checkpoint.
+        Weight initialization of the linear layers that tramdag builds:
+        ``"torch"`` (default, ``nn.Linear``'s Kaiming-uniform),
+        ``"glorot"`` (glorot-uniform weights, zero biases) or ``"normal"``
+        (N(0, 0.05^2) weights and biases). The rule: a linear layer is
+        re-drawn when its direct parent is an [`MLP`][tramdag.networks.MLP]
+        or a term module. So the LS weight, every layer of an ``MLP`` (also
+        an ``MLP`` inside a user network), ``CS(net=nn.Linear)`` and a user
+        class that subclasses ``nn.Linear`` are re-drawn. Every other layer
+        of a user network keeps its weights, so its pretrained weights
+        survive. The ``nn.Linear`` of an additive CI sits in its
+        ``ModuleList`` and keeps its weights too. A custom term's layers
+        inside its own ``nn.Sequential`` or ``nn.ModuleList`` keep torch's
+        init. A VC head's output layer stays zero either way. Stored in the
+        checkpoint.
     zero_shift_networks : bool, optional
-        Zero the output layer of every ``CS`` network after ``init``, so
-        each shift starts at 0, by default ``False``. It draws no random
-        numbers, so the other weights stay those of the seed. A ``VC`` head
-        starts at zero anyway. Not stored: a checkpoint holds the weights.
+        Call ``zero_shift()`` of every shift term after ``init``, by default
+        ``False``. A ``CS`` then calls ``zero_output()`` of its network, so
+        each shift starts at 0; a user network without that method fails
+        with an ``AttributeError``. It draws no random numbers, so the other
+        weights stay those of the seed. A ``VC`` head starts at zero anyway.
+        Not stored: a checkpoint holds the weights.
 
     Attributes
     ----------
@@ -159,8 +171,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         with seeded(seed, name):
             node = Node(name, self.spec[name], self._schema(name))
             if self.init != "torch":
-                for m in node.modules():
-                    if isinstance(m, nn.Linear):
+                mods = dict(node.named_modules())
+                for path, m in mods.items():
+                    owner = mods[path.rpartition(".")[0]]
+                    if isinstance(m, nn.Linear) and isinstance(
+                        owner, (MLP, TermModule)
+                    ):
                         _init_linear(m, self.init)
                 for m in node.modules():
                     if isinstance(m, ShiftModule):

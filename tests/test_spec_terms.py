@@ -153,26 +153,32 @@ def test_strict_spec_loading_names_the_omitted_option():
     """``strict=True`` refuses an entry that omits an option that shapes its term."""
     d = spec_to_dict(_terms_spec())
     assert spec_from_dict(d, strict=True) == _terms_spec()
-    del d["X3"]["terms"][1]["options"]["units"]
+    del d["X3"]["terms"][1]["options"]["net_kwargs"]
     assert spec_from_dict(d) == spec_from_dict(d, strict=False)
-    with pytest.raises(ValueError, match=r"node 'X3'.*'CS'.*'units'"):
+    with pytest.raises(ValueError, match=r"node 'X3'.*'CS'.*'net_kwargs'"):
         spec_from_dict(d, strict=True)
 
 
 def test_strict_spec_loading_skips_options_that_cannot_act():
     """A parentless or ordinal intercept needs no network or transform options."""
     d = spec_to_dict({"A": ContinuousNode(), "Y": OrdinalNode(3, [CI("A")])})
-    del d["A"]["terms"][0]["options"]["units"]
+    del d["A"]["terms"][0]["options"]["net_kwargs"]
     del d["Y"]["terms"][0]["options"]["transform"]
     spec_from_dict(d, strict=True)
 
 
-def test_strict_spec_loading_requires_the_switches():
-    """An off-by-default switch that acts on the term must be written too."""
-    d = spec_to_dict(_terms_spec())
-    del d["X3"]["terms"][1]["options"]["batch_norm"]
-    with pytest.raises(ValueError, match=r"'CS'.*'batch_norm'"):
-        spec_from_dict(d, strict=True)
+def test_spec_to_dict_writes_the_mlp_options_inside_net_kwargs():
+    """``spec_to_dict`` writes ``units``, ``activation`` and ``batch_norm``
+    inside ``net_kwargs`` of ``CS("a")``, next to the path of ``net``.
+    """
+    d = spec_to_dict({"a": ContinuousNode(), "y": ContinuousNode(CS("a"))})
+    options = d["y"]["terms"][1]["options"]
+    assert options["net"] == "tramdag.networks.MLP"
+    assert options["net_kwargs"] == {
+        "units": [64, 128, 64],
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
 
 def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
@@ -181,7 +187,14 @@ def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
         "sex": OrdinalNode(2, [I()]),
         "age": ContinuousNode([I()]),
         "t": OrdinalNode(2, [I()]),
-        "y": OrdinalNode(3, [I(), CS("sex", units=(4,)), VC("sex", t="t", units=(4,))]),
+        "y": OrdinalNode(
+            3,
+            [
+                I(),
+                CS("sex", net_kwargs={"units": (4,)}),
+                VC("sex", t="t", net_kwargs={"units": (4,)}),
+            ],
+        ),
     }
     d = spec_to_dict(spec)
     for term in d["y"]["terms"][1:]:
@@ -190,12 +203,3 @@ def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
     d["y"]["terms"][1]["parents"] = ["age"]
     with pytest.raises(ValueError, match=r"'CS'.*'input_transform'"):
         spec_from_dict(d, strict=True)
-
-
-def test_strict_spec_loading_skips_network_options_without_units():
-    """An intercept with parents and ``units=()`` has no network."""
-    spec = {"x": ContinuousNode([I()]), "y": OrdinalNode(2, [I("x", units=())])}
-    d = spec_to_dict(spec)
-    for k in ("activation", "batch_norm", "input_transform"):
-        del d["y"]["terms"][0]["options"][k]
-    assert spec_from_dict(d, strict=True) == spec
