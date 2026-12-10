@@ -108,9 +108,9 @@ names the parents its term depends on. The paper's symbols `I`, `LS`, `CS`,
 Three rules follow from the model.
 
 - **Exactly one intercept, first.** A formula written without one gets `I()`
-  prepended. `I()` without parents or context columns is the simple
-  intercept, `I(...)` with parents or context columns the complex one;
-  `SI()` and `CI(...)` spell that out with the arity checked.
+  prepended. `I()` without parents is the simple intercept, `I(...)` with
+  parents the complex one; `SI()` and `CI(...)` spell that out with the
+  arity checked.
 - **Joint versus additive is argument grouping.** Several parents in one term
   form one network over all of them, an interaction. The same parents in
   separate terms act additively. A node takes at most one intercept with
@@ -182,9 +182,10 @@ for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for
 ordinal nodes. A counterfactual takes three steps: abduction, action and
 prediction [@pearl2009causality]. `abduct` gives the latents, `do=` sets the
-intervention, and `sample(u=..., do=...)` predicts. A flow with context
-columns also passes the factual rows as `sample(u=..., do=..., context=...)`
-([networks.md](networks.md#what-a-query-means)).
+intervention, and `sample(u=..., do=...)` predicts. A flow with sources also
+passes the factual rows as `sample(u=..., do=..., sources=...)`. A
+counterfactual image takes a changed `sources` frame
+([what the model cannot do](#what-the-model-cannot-do)).
 
 ## What the model cannot do
 
@@ -197,3 +198,19 @@ columns also passes the factual rows as `sample(u=..., do=..., context=...)`
   does not discover the graph.
 - Identification is the usual causal one. No hidden confounding, and the graph
   has to be right.
+- The spec takes a source ([networks.md](networks.md#sources)) as given. It
+  does not model the causes of a source and its links to the other nodes, so
+  the DAG is incomplete. Every query reads the sources from the frame and
+  holds them fixed.
+- A `do` on a parent gives its effect with the sources held fixed. For a
+  source downstream of the parent, a mediator, that is the direct effect, not
+  the total effect through the source. For a source upstream of the parent,
+  such as a site, a `do` with fixed sources loses nothing. A source must not
+  be a descendant of the node that reads it. Otherwise a `do` or a
+  counterfactual on that node is not causal.
+- `do` cannot set a source. To change one, change its column in the
+  `sources` frame.
+- `sample` draws the nodes without a model of how nodes and sources depend
+  on each other. When they depend on each other in the data, the drawn
+  marginals differ from the data. [`plot_marginals`][tramdag.plots.plot_marginals]
+  is then no fit check.

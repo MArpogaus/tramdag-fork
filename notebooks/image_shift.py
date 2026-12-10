@@ -12,29 +12,35 @@
 # ---
 
 # %% [markdown]
-# # An image shift: a context column read by a user network
+# # An image shift: an image source read by a CNN
 #
-# A context column is a numeric column outside the DAG that a term network
-# reads. Here each row has an image, and the column `img_id` holds its
-# integer ID. An input transform maps the ID to the image, and a small CNN
-# gives the shift of the outcome. [`docs/networks.md`](../docs/networks.md)
-# holds the rules of context columns and the contract of the network.
+# A source is a given input outside the DAG. Here each row has an image, and
+# the column `img_id` holds its integer ID. The source `ImageSourceNode` maps
+# the ID to the image, and the shipped `CNN` gives the shift of the outcome.
+# [`docs/networks.md`](../docs/networks.md) holds the rules of sources and
+# the contract of the network.
 #
 # The data are synthetic, so every fitted number has a known truth: the age
 # coefficient, the shift of each image and a counterfactual.
 
 # %%
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import torch
-from torch import nn
 
-from tramdag import CS, LS, CausalFlowDAG, ContinuousNode, plot_marginals
+from tramdag import (
+    CNN,
+    CS,
+    LS,
+    CausalFlowDAG,
+    ContinuousNode,
+    ImageSourceNode,
+    plot_dag,
+    plot_marginals,
+)
 
 # %% [markdown]
 # ## The data
@@ -72,66 +78,30 @@ val = simulate(1000, seed=2)
 train.head()
 
 # %% [markdown]
-# ## The lookup and the network
+# ## The source and the network
 #
-# The lookup is a frozen dataclass; the cell applies `dataclass(frozen=True)`
-# after the class body. It holds the path of a `.npy` file, not the images,
-# so the spec pickles small. It reads the file at each call with
-# `mmap_mode="r"` and returns the images in the dtype and on the device of
-# the ID column. A class at module level pickles, so the flow saves and
-# loads.
+# `ImageSourceNode` holds the path of a `.npy` file, not the images, so the
+# spec pickles small. It reads the file at each call, memory-mapped, and
+# gives the images in the dtype and on the device of the ID column.
 #
-# The network gets the joined parents `x` and one tensor per context column,
-# here the images of shape `(n, 8, 8)`. The term has no parents, so `x` has
-# the width 0.
+# `CS("img_id", net=CNN)` names the source as a parent. The network gets the
+# node parents `x` and the images, of shape `(n, 8, 8)`. The term has no node
+# parent, so `x` has the width 0. The DAG draws the source as a dashed box:
+# the spec does not model its causes.
 
 # %%
 folder = Path(tempfile.mkdtemp())
 np.save(folder / "images.npy", images)
 
-
-class ImageLookup:
-    """Map a column of image IDs to the images of a `.npy` file."""
-
-    path: str
-
-    def __call__(self, x, train):
-        """Give the images of the IDs in `x`, shape `(n, 8, 8)`."""
-        stack = np.load(self.path, mmap_mode="r")
-        ids = x[:, 0].long().cpu().numpy()
-        return torch.as_tensor(np.asarray(stack[ids]), dtype=x.dtype, device=x.device)
-
-
-ImageLookup = dataclass(frozen=True)(ImageLookup)
-
-
-class ImageNet(nn.Module):
-    """A small CNN: one convolution, global average pooling, a linear head."""
-
-    def __init__(self, n_in, n_out):
-        super().__init__()
-        self.conv = nn.Conv2d(1, 4, 3, padding=1)
-        self.head = nn.Linear(4, n_out, bias=False)
-
-    def forward(self, x, img):
-        """Give the shift of each image, shape `(n, 1)`; `x` has the width 0."""
-        h = torch.relu(self.conv(img.unsqueeze(1))).mean(dim=(2, 3))
-        return self.head(h)
-
-
 spec = {
+    "img_id": ImageSourceNode(folder / "images.npy"),
     "age": ContinuousNode(),
-    "y": ContinuousNode(
-        LS("age")
-        + CS(
-            context=["img_id"],
-            net=ImageNet,
-            input_transform={"img_id": ImageLookup(str(folder / "images.npy"))},
-        )
-    ),
+    "y": ContinuousNode(LS("age") + CS("img_id", net=CNN)),
 }
 flow = CausalFlowDAG(spec, seed=0)
-print(flow.context)
+print(flow.sources)
+plot_dag(flow)
+plt.show()
 
 # %% [markdown]
 # ## Fit
@@ -181,9 +151,8 @@ plt.show()
 # %% [markdown]
 # ## Save and load
 #
-# The checkpoint pickles the lookup with its path and the class `ImageNet`
-# by name. A class that a notebook defines loads only in a process that
-# defines it.
+# The checkpoint holds the source with its absolute path and the class `CNN`
+# by its import path, so it loads in any process that can read the file.
 
 # %%
 flow.save(folder / "flow.pt")
@@ -203,18 +172,18 @@ assert np.allclose(np.concatenate(chunks), flow.log_prob(val))
 # %% [markdown]
 # ## Sampling and a counterfactual
 #
-# `sample(context=val)` draws one row per row of `val`, with the image of
+# `sample(sources=val)` draws one row per row of `val`, with the image of
 # that row held fixed. The counterfactual passes the factual rows twice: as
-# the latents and as the context. Under `do(age=70)` the data-generating
+# the latents and as the sources. Under `do(age=70)` the data-generating
 # counterfactual is $y + \beta\,(\text{age} - 70)$, because $\varepsilon$ and
 # the image stay.
 
 # %%
-draw = flow.sample(seed=0, context=val)
+draw = flow.sample(seed=0, sources=val)
 assert draw.index.equals(val.index)
 
 factual = val.iloc[:200]
-cf = flow.sample(u=flow.abduct(factual), do={"age": 70.0}, context=factual)
+cf = flow.sample(u=flow.abduct(factual), do={"age": 70.0}, sources=factual)
 cf_true = factual["y"] + BETA * (factual["age"] - 70.0)
 print(f"mean counterfactual error {np.abs(cf['y'] - cf_true).mean():.3f}")
 assert np.abs(cf["y"] - cf_true).mean() < 0.15
@@ -223,7 +192,7 @@ assert np.abs(cf["y"] - cf_true).mean() < 0.15
 # ## Marginals
 #
 # Age and the images are independent here, so the drawn marginals match the
-# data. With a dependence between nodes and context columns they would not
+# data. With a dependence between nodes and sources they would not
 # ([`plot_marginals`](../docs/api/plots.md)).
 
 # %%

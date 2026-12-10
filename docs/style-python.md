@@ -43,6 +43,10 @@ holds the setup and the reasons behind the tooling.
   Its options are the keyword arguments of `__init__`, assigned to `self`.
   Guard: `Term.__init_subclass__` for the class attributes, review for the
   options.
+- A source type is a `SourceNode` subclass that defines `load`. Its options
+  are the keyword arguments of `__init__`, assigned to `self`. `SourceNode` is
+  the one shared base of the node classes. Guard:
+  `SourceNode.__init_subclass__` for `load`, review for the options.
 - No registries, no shared base classes between the built-in `Term`
   subclasses, no compatibility shims. Term modules share behavior through the
   base classes of [architecture.md](architecture.md#the-term-contract). Prefer

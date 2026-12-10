@@ -1,6 +1,6 @@
 # Architecture
 
-The package has eleven modules and one rule. Term-specific behavior lives on the
+The package has twelve modules and one rule. Term-specific behavior lives on the
 term's two classes: its `Term` subclass (the spec) and its module in
 `modules.py`. Node-kind maths lives in five `Node` methods, `nodes.encode` and
 the score derivative in `scores.py` ([scores.md](scores.md)). Everything else is
@@ -11,13 +11,14 @@ framework code.
 graph TD
     subgraph data["spec"]
         spec["spec.py<br/>DSL: Term + one subclass per term<br/>(Intercept LinearShift ComplexShift<br/>VaryingCoefficient = I LS CS VC),<br/>each holding its module class;<br/>nodes, normalization, topological sort, (de)serialization"]
+        sources["sources.py<br/>SourceNode: a given input,<br/>ImageSourceNode"]
     end
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width, _InputTransform;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
-        networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>ACTIVATIONS"]
+        networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>StandardLogistic"]
         nodes["nodes.py<br/>Node: intercept + shifts,<br/>encode, log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, save/load"]
-        flow["flow.py<br/>CausalFlowDAG: construct, calibrate (private),<br/>log_prob, sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
+        flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
         fitting["fitting.py<br/>NodeFitMixin: fit (Adam loop, callbacks),<br/>fit_classical (L-BFGS), nll;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
@@ -29,6 +30,8 @@ graph TD
 
     spec --> modules
     spec --> networks
+    spec --> sources
+    flow --> sources
     flow --> networks
     nodes --> spec
     nodes --> transforms
@@ -70,7 +73,8 @@ classDiagram
         check(name, spec)
         edge_parents
         network_parents
-        context
+        reads_sources
+        context: the resolved source parents
         cells()
         classical
         options() / from_serialized()
@@ -81,7 +85,7 @@ classDiagram
     Term <|-- VaryingCoefficient : VC
     class TermModule {
         <<modules.py, nn.Module>>
-        context
+        context: the source columns
         input_transform / calibrate(train_df)
         parameter_groups()
         side columns: _side_columns(), _extra_columns(flow), _live_side(...)
@@ -137,6 +141,18 @@ An intercept is an `InterceptModule` subclass with
 finds the intercept of a formula by `isinstance(term, Intercept)`.
 
 ## Node kinds
+
+A spec holds two families of entries. The modelled nodes are
+`ContinuousNode` and `OrdinalNode`. A source is a `SourceNode` subclass, a
+given input that the spec does not model ([networks.md](networks.md#sources)).
+
+`CausalFlowDAG.__init__` resolves the written spec. For each term that names
+a source as a parent, a copy of the term moves the source into its context
+path, `net(x, *sources)`. The `load` of the source becomes the input transform
+of that column. So the nodes, the term modules, the fits and the scores see
+the context path only. `flow.spec` keeps the written form for `save`, the
+plot and equality. The topological order and `to_matrix` leave out the
+sources.
 
 The two node kinds are continuous and ordinal. The maths that differs by
 kind is an if/else in three places.

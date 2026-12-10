@@ -72,7 +72,7 @@ and under `do=` in `experiments/triangle_mixed.py`. Every run checks that script
 against committed ground truth.
 
 The swap difference reads one shift term of an ordinal node at each row,
-also a term with context columns. Take the logit of `pmf[:, 0]` for the row
+also a term that reads a source. Take the logit of `pmf[:, 0]` for the row
 and for the same row with the term's input set to a reference value. The
 negated difference is the shift of the row against the reference, because
 $P(Y \le 0) = \sigma(\vartheta_0 - s)$. The difference holds when no other
@@ -96,7 +96,7 @@ that constant can move into the intercept. Compare a fitted curve to the truth
 after mean-centering both, not point by point.
 
 The swap difference reads a term that `shift_curve` cannot read, such as a
-`CS` with a context column. Take the `abduct` of a row minus the `abduct` of
+`CS` that reads a source. Take the `abduct` of a row minus the `abduct` of
 the same row with the term's input set to a reference value. The latent adds
 the shift, so the difference in the node's column is the shift of the row
 against the reference. The difference holds when no other term of the node
@@ -110,7 +110,7 @@ with the true function against committed ground truth.
 
 ## The price of a complex intercept
 
-`I(...)` with parents or context columns is the flexible end of the family.
+`I(...)` with parents is the flexible end of the family.
 The parents control the transform parameters, so the node can bend in ways no
 additive shift can express. The cost is that there is no single coefficient to read.
 

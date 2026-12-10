@@ -1,10 +1,11 @@
 # Term networks
 
 The terms `CI`, `CS` and `VC` each read their inputs through a network. This
-guide holds the contract of such a network and the options that build it. It
-also holds the context columns: numeric columns outside the DAG that a
-network reads.
-[model.md](model.md) holds the terms and what they mean.
+guide holds the contract of such a network, the options that build it and the
+shipped networks. It also holds the sources: given inputs outside the DAG,
+such as images, that a network reads.
+[model.md](model.md) holds the terms and what they mean, and
+[what the model cannot do](model.md#what-the-model-cannot-do) with sources.
 
 ## The network contract
 
@@ -20,13 +21,13 @@ network reads.
   it loads a checkpoint. `n_in` is the width of the parents that the network
   reads. `n_out` is 1 for a `CS` and for the head of a `VC`. For an
   intercept it is the parameter count of the node's transform.
-- **The call.** tramdag calls the network as `net(x, *context)`. `x` holds
-  the parents in written order, in the dtype of the model, with shape
-  `(n, n_in)`. A continuous parent fills one column and an ordinal parent
-  one one-hot column per level, so a network can slice `x`. Without parents,
-  `x` has the width 0. One tensor per context column follows, in the order
-  of `context=`. The network returns `(n, n_out)`. Any other shape raises a
-  `ValueError` that names the term.
+- **The call.** tramdag calls the network as `net(x, *sources)`. `x` holds
+  the parents that are nodes, in written order, in the dtype of the model,
+  with shape `(n, n_in)`. A continuous parent fills one column and an
+  ordinal parent one one-hot column per level, so a network can slice `x`.
+  Without such parents, `x` has the width 0. One tensor per source parent
+  follows, in written order: the `load` of the source. The network returns
+  `(n, n_out)`. Any other shape raises a `ValueError` that names the term.
 - **A shift network.** A constant in the output of a `CS` network is not
   identified, because the intercept holds it
   ([interpretation.md](interpretation.md#continuous-nodes-density-and-one-fitted-shift)).
@@ -63,86 +64,106 @@ network reads.
 - **A wrong keyword.** It fails when tramdag builds the node, with Python's
   own `TypeError`.
 
-## Context columns
+## The shipped networks
 
-- **Columns outside the DAG.** `context=` on `I` (as `CI`) and on `CS` names
-  columns that the network reads and that no node models. The terms `LS`
-  and `VC` and the additive intercept take none. A term with context needs
-  its own `net=`, because the default `MLP` reads the parents only. So a
-  plain numeric column outside the DAG needs a user network, or it becomes
-  a root node.
-- **Numbers only.** A context column holds numbers. An image enters as one
-  fixed integer ID over all frames, for example from one mapping of paths
-  to IDs. An input transform then maps the ID to the image. A factorization
-  per frame gives one image different IDs in two frames. An ID must be
-  exact in the dtype of the model, so float32 takes the integers up to
-  2^24. A larger integer, or a column that is not numeric, raises a
-  `ValueError` that names the column.
-- **Every frame.** A fit frame and every query frame carry the context
+- **`MLP`.** [`MLP`][tramdag.networks.MLP] is the default network of `CI`,
+  `CS` and the `VC` head. It reads the parents only.
+- **`CNN`.** [`CNN`][tramdag.networks.CNN] reads the parents and one image
+  source: `CS("img_id", net=CNN)`. Convolution blocks and global average
+  pooling take an image of any size, and `dims=3` takes a volume. A bias-free
+  head reads the pooled features joined with `x`. The `init` rule of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] keeps the weights of its
+  head, because the parent of the head is the `CNN`.
+
+## Sources
+
+- **A given input.** A source is a spec entry next to the nodes, a
+  [`SourceNode`][tramdag.sources.SourceNode]. The spec does not model it, so
+  it is not in the likelihood, and the flow never samples or abducts it.
+  [model.md](model.md#what-the-model-cannot-do) says what a query then
+  means. A numeric covariate outside the DAG is a root node
+  `ContinuousNode()`, not a source.
+- **Who reads it.** A `CI` or a `CS` names a source as a parent:
+  `CS("img_id", net=CNN)`. The term needs its own `net=`, because the default
+  `MLP` reads the parents only. `LS`, `VC`, an additive `CI` and a custom
+  term refuse a source; the term attribute `reads_sources` says so. At least
+  one term reads each source. A source enters a node through one term, so a
+  source in the `CI` and in a `CS` of one node raises.
+- **The column.** The source column holds one fixed integer ID per row over
+  all frames, for example from one mapping of paths to IDs. A factorization
+  per frame gives one image different IDs in two frames. An ID must be exact
+  in the dtype of the model, so float32 takes the integers up to 2^24. A
+  larger integer, or a column that is not numeric, raises a `ValueError`
+  that names the column.
+- **`load`.** tramdag calls `load(x)` of the source on each batch. `x` is the
+  source column, of shape `(n, 1)`, in the dtype and on the device of the
+  model. `load` returns a tensor of shape `(n, ...)` in the dtype of `x` and
+  on its device, for example an image per row. It is the input transform of
+  that column, so an `input_transform` entry for a source raises. `load`
+  also runs at query time, so a random augmentation belongs in the network,
+  under `self.training`.
+- **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
+  reads the images of the IDs from one `.npy` array, opened memory-mapped
+  at each call. New images go into that file under new IDs.
+- **A new source type.** Subclass `SourceNode` at module level in an
+  importable module and define `load`. The options are the keyword
+  arguments of `__init__`, assigned to `self`. A source holds options only,
+  such as a path, and reads its data at each `load` call, so it pickles
+  small. A path or text column needs such a source, whose `load` maps the
+  IDs into a corpus. The class attribute `style` names a face key of
+  [`plot_dag`][tramdag.plots.plot_dag]; the class name gives the plot label.
+- **Every frame.** A fit frame and every query frame carry the source
   columns; a missing one raises a `KeyError` that names it. `sample` draws
-  one row per row of `sample(context=df)`.
-- **Descendants.** A context column on a node that is not the outcome makes
-  the queries of its descendants need that column as well.
-- **Names.** The key of a `CS` joins its parents and context columns with
-  `+`, and two shift terms with the same key raise. A name holds no `.`,
-  because a module name cannot.
-- **Plots.** `plot_dag` and `to_matrix` show the nodes only, so they leave
-  out the context columns.
+  one row per row of `sample(sources=df)`. A source of a node that is not
+  the outcome makes the queries of its descendants need that column as
+  well.
+- **Names.** The key of a `CS` joins its node parents and then its sources
+  with `+`, and two shift terms with the same key raise. A name holds no
+  `.`, because a module name cannot.
+- **Checkpoints and YAML.** A spec writes a source as
+  `{"kind": "source", "source": <class>, "options": {...}}`, with the name of
+  a built-in class or the import path of any other. So a spec with sources
+  has a YAML form. `ImageSourceNode` holds the absolute `data_path`, so a
+  loaded checkpoint reads the images from that path.
+- **Plots.** `plot_dag` draws a source as a dashed box.
+  [`to_matrix`][tramdag.flow.CausalFlowDAG.to_matrix] shows the nodes only.
 - **An example.** The [image notebook](../notebooks/image_shift.py) fits an
-  image shift through a context column of image IDs.
-
-## What a query means
-
-- **Fixed context.** Every query holds the context of each row fixed. A
-  `do` on a parent then gives its effect with the context held fixed. For a
-  context column downstream of the parent, a mediator, that is the direct
-  effect, not the total effect through the context. For a context column
-  upstream of the parent, such as a site, a `do` with fixed context loses
-  nothing.
-- **No descendants.** A context column must not be a descendant of the node
-  that reads it. Otherwise a `do` or a counterfactual on that node is not
-  causal.
-- **Sampling.** `sample` draws the nodes without a model of how nodes and
-  context columns depend on each other. When they depend on each other in
-  the data, the drawn marginals differ from the data, as the docstring of
-  [`plot_marginals`][tramdag.plots.plot_marginals] says.
+  image shift through an `ImageSourceNode` and a `CNN`.
 
 ## Input transforms
 
 - **Two forms.** The plain form of `input_transform=` applies one transform
-  to every continuous network input of the term
+  to every continuous parent that the network reads
   ([model.md](model.md#the-three-knobs-on-a-term)). The mapping form names
-  one transform per input, as a mapping from input name to transform. An
-  input that the mapping does not name stays raw. A key that is not a
-  network input of the term raises a `ValueError` at construction. A term
-  with context columns takes the mapping form only.
+  one transform per parent, as a mapping from parent name to transform. A
+  parent that the mapping does not name stays raw. A key that is not a
+  network input of the term raises a `ValueError` at construction. A source
+  takes no transform: its `load` is its transform.
 - **Ordinal inputs.** An ordinal parent enters one-hot and takes no
   transform. The mapping ignores its key, as the plain form ignores it.
 - **The statistics.** The first fit freezes the statistics of each input
   from the training rows. The scaling warning names every continuous parent
   that a network reads raw, also one that a mapping skips. It checks no
-  context column.
+  source.
 - **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of
   shape `(n, 1)`, in the dtype and on the device of the model. `train` is
   the frozen training column. The callable returns a tensor in the dtype of
   `x` and on its device. A transform of a parent keeps the width of the
-  column; tramdag does not check it. A transform of a context column can
-  give any shape, for example an image per row.
+  column; tramdag does not check it.
 - **Queries.** The transform also runs at query time. So a random
   augmentation belongs in the network, under `self.training`, not in the
   transform.
 - **Pickling.** A callable serializes through pickle only, so a spec with a
   callable has no YAML form. The callable must be a module-level function
   or an instance of a module-level class.
-- **A lookup.** A callable that maps IDs to images holds the path of its
-  file, not the data. A lookup that reads its file at each call sees new
-  images, so new images go into that file under new IDs.
 
 ## Limits
 
 - **Memory.** The validation and every query run one batch over all rows,
   with no data loader and no prefetch
-  ([fitting.md](fitting.md#memory-and-disk)).
+  ([fitting.md](fitting.md#memory-and-disk)). With large inputs such as
+  images, `load` gives the images of all rows at once. Pass a smaller
+  `validation_data` and split a query by rows.
 - **Dropout.** A seeded fit repeats the dropout masks on the CPU only
   ([code-map.md](code-map.md#flowpy-the-model)).
 - **Batch norm.** A fit updates the batch statistics; the freeze in a user
@@ -153,7 +174,7 @@ network reads.
 
 ## Reading one term's shift
 
-`shift_curve` reads a term of one parent and no context. For any other term,
+`shift_curve` reads a term of one parent and no source. For any other term,
 the swap difference reads the shift of each row against a reference input.
 [interpretation.md](interpretation.md) holds both forms: for a continuous
 node in
