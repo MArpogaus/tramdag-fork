@@ -130,7 +130,7 @@ def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
 
 
 def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
-    """Refuse a context column whose integers change in the model dtype."""
+    """Refuse a source whose integers change in the model dtype."""
     whole = values == np.round(values)
     if (whole & (column.double().cpu().numpy() != values)).any():
         limit = int(2 / torch.finfo(column.dtype).eps)
@@ -155,7 +155,7 @@ def tensorize(
         If the frame lacks one of the columns.
     ValueError
         If a column is not numeric, an ordinal column is not a level index,
-        a column holds nan or inf, or a context column holds an integer that
+        a column holds nan or inf, or a source holds an integer that
         ``dtype`` cannot hold.
     """
     check_columns(df, cols)
@@ -254,7 +254,7 @@ class Node(NodeFitMixin, nn.Module):
 
     The node builds one module per shift term in formula order, because the
     draws of one seeded stream are pinned to it. Each shift names its own key: the
-    parent, ``"a+b"`` for a joint CS (its context columns follow the parents),
+    parent, ``"a+b"`` for a joint CS (its sources follow the parents),
     the treatment for a VC. Two shifts with the same key raise. The
     ``intercept_module`` of the first term picks the intercept slot: the free
     theta_0, one joint net, or one net per parent summed in coefficient space.
@@ -289,7 +289,7 @@ class Node(NodeFitMixin, nn.Module):
     meta : dict
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
     context : tuple[str, ...]
-        The context columns that the node's terms read, in term order.
+        The sources that the node's terms read, in term order.
     """
 
     def __init__(
@@ -337,7 +337,7 @@ class Node(NodeFitMixin, nn.Module):
 
     @property
     def context(self) -> tuple[str, ...]:
-        """The context columns that the node's terms read, in term order."""
+        """The sources that the node's terms read, in term order."""
         cols = [c for m in self._term_modules() for c in m.context]
         return tuple(dict.fromkeys(cols))
 
@@ -358,7 +358,7 @@ class Node(NodeFitMixin, nn.Module):
 
         ``cols=None`` takes the node's own column and its parents. Ordinal
         columns, own or parent, are checked to hold level indices, and the
-        node's context columns to hold integers that the dtype holds exactly.
+        node's sources to hold integers that the dtype holds exactly.
 
         Raises
         ------
@@ -366,7 +366,7 @@ class Node(NodeFitMixin, nn.Module):
             If the frame lacks one of the columns.
         ValueError
             If a column is not numeric, an ordinal column is not a level
-            index, or a context column holds an integer the dtype cannot hold.
+            index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
         entries = self.schema | {self.name: self.encoding}
@@ -392,7 +392,7 @@ class Node(NodeFitMixin, nn.Module):
         column's marginal: a Bernstein intercept at the Bernstein
         approximation of $\operatorname{logit} \hat F(y)$, an ordinal one at
         the marginal class log-odds; spline/affine intercepts and intercepts
-        with parents or context columns are untouched. The start rides on
+        with parents or sources are untouched. The start rides on
         this method's guard, so a second ``fit`` (the next phase of a
         schedule) continues training instead of discarding the intercept it
         just trained.
@@ -510,7 +510,7 @@ class Node(NodeFitMixin, nn.Module):
         ----------
         feats : dict[str, Tensor]
             Encoded parent features keyed by parent name, plus the terms'
-            side columns: the raw context columns, and a centered VC's
+            side columns: the raw sources, and a centered VC's
             propensities (frozen from the training frame, injected live by
             the flow at query time).
         n : int

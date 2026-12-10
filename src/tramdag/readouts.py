@@ -28,8 +28,8 @@ class ReadoutsMixin:
         """Evaluate one fitted shift term on a 1-D grid of parent values.
 
         The parent runs over ``grid`` with the term's other inputs absent, so the
-        term must read exactly this one parent and no context column (an
-        ``LS``, or a ``CS`` of one parent and no context).
+        term must read exactly this one parent and no source (an
+        ``LS``, or a ``CS`` of one parent and no source).
         The evaluation runs through the term's own ``shift_value``, so custom
         terms work too. The grid is copied, as in ``_tensorize``: torch warns on
         a non-writable numpy array, which a broadcast or read-only grid is.
@@ -56,7 +56,7 @@ class ReadoutsMixin:
             ``parent``.
         ValueError
             If the term keyed ``parent`` reads other inputs than ``parent``
-            alone, such as a joint ``CS``, a ``CS`` with context columns or a
+            alone, such as a joint ``CS``, a ``CS`` with sources or a
             ``VC`` with modifiers, or if ``parent`` is an ordinal node.
         """
         nd = self._node(node)
@@ -177,11 +177,12 @@ class ReadoutsMixin:
             treatment, or ``"VCm"`` for a VC modifier. An empty cell means
             there is no edge. A multi-parent term carries its parent group
             as a suffix. When several terms share a cell, their tags join
-            with ``"+"``.
+            with ``"+"``. The matrix holds the modelled nodes only, so a
+            source has no row and its edges no cell.
         """
         m = pd.DataFrame("", index=list(self.order), columns=list(self.order))
         for child in self.order:
-            for term in self.spec[child].terms:
+            for term in self.nodes[child].node_spec.terms:
                 for p, tag, joint in term.cells():
                     if joint:
                         tag = f"{tag}{list(term.parents)}"
@@ -202,7 +203,7 @@ class ReadoutsMixin:
         ----------
         df : pd.DataFrame
             Rows over which to center and at which to evaluate the
-            contributions. Must contain every parent and context column of
+            contributions. Must contain every parent and source of
             the intercept.
         node : str
             Name of a node whose intercept term has parents or context
@@ -218,13 +219,13 @@ class ReadoutsMixin:
             ``"contributions"`` is ``{term_label: (n, P) array}``: each
             term's mean-centered contribution at each row, columns summing
             to about zero over the rows. ``term_label`` is the network's
-            parents, then its context columns, joined by ``"+"``.
+            parents, then its sources, joined by ``"+"``.
             ``"parents"`` is ``{term_label: tuple(input_names)}``.
 
         Raises
         ------
         KeyError
-            If ``node`` is unknown, or if a parent or context column of the
+            If ``node`` is unknown, or if a parent or source of the
             intercept is missing from ``df``.
         ValueError
             If the node's intercept term has no parents and no context
@@ -242,7 +243,7 @@ class ReadoutsMixin:
         if not groups:
             raise ValueError(
                 f"node {node!r} has no complex-intercept (I) terms with parents "
-                "or context columns. "
+                "or sources. "
                 "Its intercept is unconditional, so there is nothing to decompose."
             )
         context = nd.intercept.context

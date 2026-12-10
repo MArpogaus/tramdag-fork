@@ -8,6 +8,7 @@ from .flow import CausalFlowDAG
 from .networks import MLP
 from .nodes import Node
 from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coefficients
+from .sources import ImageSourceNode, SourceNode
 from .spec import (
     CI,
     CS,
@@ -40,10 +41,12 @@ __all__ = [
     "ContinuousNode",
     "EarlyStopping",
     "I",
+    "ImageSourceNode",
     "Intercept",
     "LinearShift",
     "Node",
     "OrdinalNode",
+    "SourceNode",
     "Term",
     "VaryingCoefficient",
     "plot_dag",

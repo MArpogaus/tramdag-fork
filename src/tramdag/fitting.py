@@ -397,7 +397,7 @@ class NodeFitMixin:
         A centered ``VC`` needs its propensity column
         $P(t = 1 \mid \mathrm{pa}_t)$ per row, merged into the frame as an
         ordinary column. ``docs/varying-coefficients.md`` says how to compute
-        the column out of fold. A missing context column raises a ``KeyError``
+        the column out of fold. A missing source raises a ``KeyError``
         first.
         """
         from .nodes import check_columns
@@ -473,7 +473,7 @@ class NodeFitMixin:
         ----------
         train_df : pd.DataFrame
             Training rows: the node's column, its parents' columns and its
-            side columns (its context columns and a centered VC's
+            side columns (its sources and a centered VC's
             propensity). Other columns are ignored.
         epochs : int
             Number of passes over the data. Required; there is no default.
@@ -897,7 +897,7 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the context and side
+            Training data, one column per node, plus the sources and side
             columns.
         epochs : int | dict
             Passes over the data, one value or one per node. Required; there
@@ -1079,7 +1079,7 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the context and side
+            Training data, one column per node, plus the sources and side
             columns.
         epochs : int
             Passes over the data. Required; there is no default.

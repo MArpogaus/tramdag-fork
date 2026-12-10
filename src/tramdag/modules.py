@@ -55,10 +55,10 @@ def _attach_input_transform(
 def _inputs(
     module: TermModule, node: Node, feats: dict, parents, key: str
 ) -> tuple[Tensor, list[Tensor]]:
-    """Give a network's inputs: the joined parents ``x`` and the context columns.
+    """Give a network's inputs: the joined parents ``x`` and the sources.
 
     ``x`` comes from ``node.net_input``; without parents it is ``(n, 0)``. Each
-    context column enters as ``(n, 1)``, or as the output of its input
+    source enters as ``(n, 1)``, or as the output of its input
     transform.
     """
     if parents:
@@ -82,7 +82,7 @@ def column_transforms(
 
     ``value`` is a term's ``input_transform``: ``None``, one transform for
     every continuous input, or a mapping ``{input: transform}``. An ordinal
-    input enters one-hot and gets none. A context column is not in the
+    input enters one-hot and gets none. A source is not in the
     schema and counts as continuous.
     """
     if value is None:
@@ -126,7 +126,7 @@ def intercept_module(
     """Construct the node's intercept module from its ``I`` term.
 
     One ``I`` term becomes one of three modules: the free theta without
-    parents and context columns, one joint net over all inputs, or one net
+    parents and sources, one joint net over all inputs, or one net
     per parent with the coefficient vectors summed
     (``allow_interaction=False``).
     """
@@ -204,7 +204,7 @@ class _InputTransform(nn.Module):
 class TermModule(nn.Module):
     """What every term module shares: input transform, calibration, side columns.
 
-    ``context`` names the context columns the term's network reads; none by
+    ``context`` names the sources the term's network reads; none by
     default. The side-column hooks give them: a term reads its side columns
     from the frame in training and in queries.
     """
@@ -254,7 +254,7 @@ class TermModule(nn.Module):
 
         Training reads them from ``train_df`` like any other column (so the
         validation split and the minibatch slicing come for free). These are
-        the context columns, unless a term overrides this.
+        the sources, unless a term overrides this.
         """
         return self.context
 
@@ -266,7 +266,7 @@ class TermModule(nn.Module):
         return {}
 
     def _extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize: the context columns."""
+        """List the extra columns queries must tensorize: the sources."""
         return list(self.context)
 
 
@@ -413,7 +413,7 @@ class ComplexInterceptModule(InterceptModule):
     Parameters
     ----------
     term : Intercept
-        The intercept term, with at least one parent or context column.
+        The intercept term, with at least one parent or source.
     schema : dict[str, str | int]
         The parent schema, ``{parent: "continuous" | n_levels}``, for the
         parents' feature widths.
@@ -433,11 +433,11 @@ class ComplexInterceptModule(InterceptModule):
         _attach_input_transform(self, term, schema, (*term.parents, *self.context))
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Map the parent features and the context to ``(n, n_params)``."""
+        """Map the parent features and the sources to ``(n, n_params)``."""
         return net_output(self.net, "intercept", self.n_params, x, *context)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
-        """Run the one net over the joint parent features and the context."""
+        """Run the one net over the joint parent features and the sources."""
         x, context = _inputs(self, node, feats, self.ci_parents, "@I")
         return self(x, *context)
 
@@ -534,10 +534,10 @@ class LinearShiftModule(ShiftModule):
 
 
 class ComplexShiftModule(ShiftModule):
-    """``CS``: an additive network shift ``g(x)`` over its parents and context.
+    """``CS``: an additive network shift ``g(x)`` over its parents and sources.
 
-    One net over the concatenated parents and the context columns, keyed by
-    the parents and then the context columns: ``'a'``, ``'a+b'`` or
+    One net over the concatenated parents and the sources, keyed by
+    the parents and then the sources: ``'a'``, ``'a+b'`` or
     ``'a+img_id'``. The term's ``net`` and ``net_kwargs`` build the network.
 
     Parameters
@@ -558,7 +558,7 @@ class ComplexShiftModule(ShiftModule):
         _attach_input_transform(self, term, schema, (*self.parents, *self.context))
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Give the shift ``(n,)`` from the encoded features and the context."""
+        """Give the shift ``(n,)`` from the encoded features and the sources."""
         return net_output(self.net, self.key, 1, x, *context).squeeze(-1)
 
     def zero_shift(self) -> None:
@@ -741,7 +741,7 @@ class VaryingCoefficientModule(ShiftModule):
         return {self.propensity_col: p1}
 
     def _extra_columns(self, flow) -> list[str]:
-        """Give the treatment's parents and context columns.
+        """Give the treatment's parents and sources.
 
         A treatment cannot be centered itself, so one level is all there is.
         """

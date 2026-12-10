@@ -603,8 +603,8 @@ def plot_marginals(
 
     Ordinal nodes compare level proportions side by side; continuous nodes a
     density histogram of the data with the flow's sample as a step outline.
-    The sample has as many rows as ``df`` and takes the context columns of
-    each row from ``df``. When the nodes and the context columns depend on
+    The sample has as many rows as ``df`` and takes the sources of
+    each row from ``df``. When the nodes and the sources depend on
     each other in the data, the drawn marginals differ from the data, so the
     plot is then no fit check; the ``nll`` of held-out rows still is.
 
@@ -642,7 +642,7 @@ def plot_marginals(
         are switched off).
     """
     plt = _plt()
-    sample = flow.sample(seed=seed, context=df)
+    sample = flow.sample(seed=seed, sources=df)
     created = ax is None
     if created:
         nrows = -(-len(flow.order) // ncols)

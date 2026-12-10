@@ -101,8 +101,8 @@ def test_custom_term_with_a_net_string_option_round_trips(ls_chain, tmp_path):
 
 
 def test_custom_term_with_its_own_context_option_builds():
-    """A custom term may name an option ``context``; only ``I`` and ``CS``
-    read it as columns.
+    """A custom term may name an option ``context``; only the copies of ``I``
+    and ``CS`` that read sources fill it with columns.
     """
     flow = CausalFlowDAG(_two_node(CTXOPT("x1")), seed=0)
     assert flow.spec["x2"].terms[1].context is None

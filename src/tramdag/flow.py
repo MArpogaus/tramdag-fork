@@ -10,6 +10,7 @@ that only read fitted weights live in ``readouts.py``.
 from __future__ import annotations
 
 import copy
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -32,8 +33,10 @@ from .nodes import (
     write_checkpoint,
 )
 from .readouts import ReadoutsMixin
+from .sources import SourceNode
 from .spec import (
     NodeSpec,
+    Term,
     node_parents,
     spec_from_dict,
     spec_to_dict,
@@ -61,14 +64,43 @@ def _init_linear(m: nn.Linear, init: str) -> None:
             nn.init.normal_(m.bias, std=0.05)
 
 
+def _load(source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
+    """Give ``source.load(x)``; the frozen training column ``train`` is unused."""
+    return source.load(x)
+
+
+def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
+    """Give the term with its source parents moved into its context path.
+
+    A term without source parents comes back as it is. Otherwise a copy
+    keeps the other parents and reads the sources as ``context``, each
+    through the ``load`` of its source as the input transform of its column.
+    The plain form of ``input_transform`` becomes one mapping entry per
+    remaining parent.
+    """
+    read = tuple(p for p in term.parents if p in sources)
+    if not read:
+        return term
+    out = copy.copy(term)
+    out.parents = tuple(p for p in term.parents if p not in sources)
+    out.context = read
+    value = term.input_transform
+    mapping = value if isinstance(value, dict) else {}
+    if value is not None and not mapping:
+        mapping = dict.fromkeys(out.parents, value)
+    out.input_transform = mapping | {s: partial(_load, sources[s]) for s in read}
+    return out
+
+
 # %% public classes --------------------------------------------------------------------
 class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     """A causal normalizing flow defined by a DAG specification.
 
     Parameters
     ----------
-    spec : dict[str, NodeSpec]
-        The DAG specification, ``{name: ContinuousNode | OrdinalNode}``.
+    spec : dict[str, NodeSpec | SourceNode]
+        The DAG specification, ``{name: ContinuousNode | OrdinalNode}``, and
+        the sources, ``{name: SourceNode}``, that the terms read.
     device : str, optional
         Torch device, by default ``"cpu"``.
     seed : int | None, optional
@@ -106,10 +138,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     nodes : nn.ModuleDict
         One [`Node`][tramdag.nodes.Node] per variable, in topological order.
     order : list[str]
-        The node names in topological order.
-    context : tuple[str, ...]
-        The context columns that the nodes read, see
-        [`context`][tramdag.flow.CausalFlowDAG.context].
+        The node names in topological order, without the sources.
+    sources : dict[str, SourceNode]
+        The sources of the spec, by name. Every query frame and
+        ``sample(sources=)`` carries their columns.
     history : dict
         The nodes' fit histories, see
         [`history`][tramdag.flow.CausalFlowDAG.history].
@@ -132,6 +164,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             )
         self.spec = copy.deepcopy(spec)
         self.order = validate_and_sort(spec)
+        self.sources = {n: e for n, e in self.spec.items() if e.kind == "source"}
         self.init = init
         self.nodes = nn.ModuleDict(
             {name: self._build_node(name, seed) for name in self.order}
@@ -163,16 +196,24 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return sinks[0]
 
     def _schema(self, name: str) -> dict[str, str | int]:
-        """Give a node's parent schema, ``{parent: "continuous" | n_levels}``."""
-        return {p: schema_entry(self.spec[p]) for p in node_parents(self.spec[name])}
+        """Give a node's parent schema, ``{parent: "continuous" | n_levels}``.
+
+        The sources have no entry: the network reads them as its context.
+        """
+        parents = [p for p in node_parents(self.spec[name]) if p not in self.sources]
+        return {p: schema_entry(self.spec[p]) for p in parents}
 
     def _build_node(self, name: str, seed: int | None) -> Node:
         """Build and initialize one node from ``(seed, name)``.
 
-        Without a seed the node draws from torch's global stream.
+        The node gets the resolved spec, whose terms read their sources
+        through the context path. Without a seed the node draws from torch's
+        global stream.
         """
+        node_spec = copy.copy(self.spec[name])
+        node_spec.terms = [_resolved_term(t, self.sources) for t in node_spec.terms]
         with seeded(seed, name):
-            node = Node(name, self.spec[name], self._schema(name))
+            node = Node(name, node_spec, self._schema(name))
             if self.init != "torch":
                 mods = dict(node.named_modules())
                 for path, m in mods.items():
@@ -185,15 +226,6 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     if isinstance(m, ShiftModule):
                         m.post_init()
         return node
-
-    @property
-    def context(self) -> tuple[str, ...]:
-        """The context columns that the nodes read, in topological order.
-
-        Every query frame and ``sample(context=)`` carries them.
-        """
-        cols = [c for nd in self.nodes.values() for c in nd.context]
-        return tuple(dict.fromkeys(cols))
 
     @property
     def device(self) -> torch.device:
@@ -219,7 +251,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """DataFrame columns -> one ``(n,)`` tensor each, in the model dtype.
 
         ``cols=None`` takes every node, in topological order, and then the
-        context columns. ``levels=False`` skips the ordinal level check, for a
+        sources. ``levels=False`` skips the ordinal level check, for a
         frame of *latents* whose columns carry node names but real values.
 
         Raises
@@ -232,7 +264,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             one-hot encoding would otherwise truncate 1.5 to level 1 in
             silence, or fail inside ``one_hot`` without naming the node.
         """
-        cols = [*self.order, *self.context] if cols is None else cols
+        cols = [*self.order, *self.sources] if cols is None else cols
         ordinal = {n: nd.levels for n, nd in self.nodes.items() if nd.kind == "ordinal"}
         return tensorize(
             df,
@@ -240,7 +272,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             ordinal if levels else {},
             self._dtype,
             self.device,
-            self.context,
+            tuple(self.sources),
         )
 
     def _to_frame(self, values: dict[str, Tensor], index=None) -> pd.DataFrame:
@@ -264,8 +296,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return self.nodes[name]
 
     def _check_do(self, do: dict[str, float]) -> None:
-        """Refuse an unknown ``do`` node or an ordinal value off the levels."""
+        """Refuse a source, an unknown node or an ordinal value off the levels."""
         for name, value in do.items():
+            if name in self.sources:
+                raise ValueError(
+                    f"do cannot set the source {name!r}; change its column in "
+                    "the sources frame instead"
+                )
             if self._node(name).kind == "ordinal":
                 check_level_values(name, [value], self.spec[name].levels)
 
@@ -273,7 +310,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return {
             name: self.nodes[name].encode(v)
             for name, v in values.items()
-            if name in self.spec
+            if name in self.nodes
         }
 
     def _theta_shift(
@@ -311,9 +348,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     def _query_side_columns(self, nd: Node) -> list[str]:
         """List the extra columns a query needs to recompute live side inputs.
 
-        These are the columns beyond ``nd.parents``: the context columns, and
-        the parents and context columns of the treatment nodes (which cannot
-        be centered themselves, so one level is all there is).
+        These are the columns beyond ``nd.parents``: the sources, and the
+        parents and sources of the treatment nodes (which cannot be centered
+        themselves, so one level is all there is).
         """
         cols = [p for m in nd._term_modules() for p in m._extra_columns(self)]
         return [c for c in dict.fromkeys(cols) if c not in nd.parents]
@@ -324,7 +361,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         $P(x \le 0) = \sigma(\vartheta_0 - s)$, so the answer is
         $\sigma(s - \vartheta_0)$. Chained centering is refused by the spec, so
-        a treatment node's side columns are its context columns only.
+        a treatment node's side columns are its sources only.
         """
         theta, shift = self._theta_shift(nd, nd.features(values), values, n)
         return torch.sigmoid(shift - theta[:, 0])
@@ -423,7 +460,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node, plus the context columns.
+            Observations, one column per node and per source.
         nodes : list[str] | None, optional
             Sum only these nodes' contributions. A subset is exact, because
             the per-node losses are independent: ``nodes=["Y"]`` is the
@@ -457,7 +494,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node, plus the context columns.
+            Observations, one column per node and per source.
 
         Returns
         -------
@@ -475,14 +512,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         do: dict[str, float] | None = None,
         u: pd.DataFrame | None = None,
         seed: int | None = None,
-        context: pd.DataFrame | None = None,
+        sources: pd.DataFrame | None = None,
     ) -> pd.DataFrame:
         """Sample from the flow, with optional interventions.
 
         Parameters
         ----------
         n : int | None, optional
-            Number of samples. Ignored if ``u`` or ``context`` is given.
+            Number of samples. Ignored if ``u`` or ``sources`` is given.
         do : dict[str, float] | None, optional
             Interventions, as ``{node: value}``. An intervened node is
             clamped and its parent dependence removed (graph mutilation).
@@ -492,10 +529,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             counterfactual.
         seed : int | None, optional
             If given, seeds the latent draw. Ignored if ``u`` is given.
-        context : pd.DataFrame | None, optional
-            Rows that hold the context columns, one draw per row. A flow
-            with context columns requires it. With ``u``, its index must
-            equal the index of ``u``.
+        sources : pd.DataFrame | None, optional
+            Rows that hold the source columns, one draw per row. A flow with
+            sources requires it. With ``u``, its index must equal the index
+            of ``u``.
 
         Returns
         -------
@@ -505,25 +542,25 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Raises
         ------
         ValueError
-            If ``n``, ``u`` and ``context`` are all omitted, a flow with
-            context columns gets no ``context``, the indexes of ``u`` and
-            ``context`` differ, or a ``do`` value of an ordinal node is not a
-            level index.
+            If ``n``, ``u`` and ``sources`` are all omitted, a flow with
+            sources gets no ``sources``, the indexes of ``u`` and ``sources``
+            differ, ``do`` names a source, or a ``do`` value of an ordinal
+            node is not a level index.
         KeyError
-            If ``context`` lacks a context column.
+            If ``sources`` lacks a source column.
 
         Notes
         -----
         Under ``do``, a centered VC re-derives ``t_do - e_hat(x)``, so the
         features of a node are never cached. With ``u`` given, the result takes
         the index of ``u``, so a counterfactual lines up with its factual row;
-        with only ``context`` given, the index of ``context``. The draw holds
-        each row's context fixed; the network guide (docs/networks.md) says
+        with only ``sources`` given, the index of ``sources``. The draw holds
+        the sources of each row fixed; the model guide (docs/model.md) says
         what that means.
         """
         do = do or {}
         self._check_do(do)
-        n, index, values, u_vals = self._sample_inputs(n, u, seed, context)
+        n, index, values, u_vals = self._sample_inputs(n, u, seed, sources)
         for name in self.order:
             if name in do:
                 values[name] = torch.full(
@@ -541,26 +578,26 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         n: int | None,
         u: pd.DataFrame | None,
         seed: int | None,
-        context: pd.DataFrame | None,
+        sources: pd.DataFrame | None,
     ) -> tuple[int, pd.Index | None, dict[str, Tensor], dict[str, Tensor]]:
-        """Give the row count, the index, the context tensors and the latents.
+        """Give the row count, the index, the source tensors and the latents.
 
-        The rows are those of ``u``, else of ``context``, else ``n`` fresh
+        The rows are those of ``u``, else of ``sources``, else ``n`` fresh
         draws without an index.
         """
-        if self.context and context is None:
+        if self.sources and sources is None:
             raise ValueError(
-                f"this flow reads the context columns {list(self.context)}; "
-                "pass sample(context=<frame>)"
+                f"this flow reads the sources {list(self.sources)}; "
+                "pass sample(sources=<frame>)"
             )
-        if u is not None and context is not None and not u.index.equals(context.index):
-            raise ValueError("sample(): the index of context must equal the index of u")
-        rows = u if u is not None else context
+        if u is not None and sources is not None and not u.index.equals(sources.index):
+            raise ValueError("sample(): the index of sources must equal the index of u")
+        rows = u if u is not None else sources
         if rows is not None:
             n = len(rows)
         elif n is None:
-            raise ValueError("sample() needs n, u or context")
-        values = {} if context is None else self._tensorize(context, list(self.context))
+            raise ValueError("sample() needs n, u or sources")
+        values = {} if sources is None else self._tensorize(sources, list(self.sources))
         if u is not None:
             return n, rows.index, values, self._tensorize(u, self.order, levels=False)
         gen = self._generator(seed)
@@ -584,7 +621,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node, plus the context columns.
+            Observations, one column per node and per source.
         seed : int | None, optional
             If given, seeds the truncated draw for the ordinal nodes.
 
@@ -614,7 +651,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Rows that supply the parent and context values of the node.
+            Rows that supply the parent and source values of the node.
         node : str
             Name of the ordinal node.
         do : dict[str, float] | None, optional
@@ -660,7 +697,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Rows that supply the parent and context values of the node.
+            Rows that supply the parent and source values of the node.
         node : str
             Name of the continuous node.
         grid : array-like
