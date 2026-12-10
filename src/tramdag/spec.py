@@ -107,6 +107,14 @@ def _net_class(net) -> type[nn.Module]:
     return net
 
 
+def _check_context_not_nodes(term: Term, name: str, spec: dict) -> None:
+    for c in term.context:
+        if c in spec:
+            raise ValueError(
+                f"node {name!r}: context column {c!r} is a node; write it as a parent"
+            )
+
+
 def _checked_context(term_name: str, context, net: type) -> tuple[str, ...]:
     """Give the context column names as a tuple, or refuse them.
 
@@ -604,23 +612,13 @@ class Term:
         return False
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check the term against the spec it sits in: no context column is a node.
+        """Check the term against the spec it sits in; nothing to check here.
 
-        A built-in term's other checks need only its arguments and run in
-        ``__init__``. ``VC`` overrides this: it has no context, and its
-        treatment and centering rules need the other nodes.
-
-        Raises
-        ------
-        ValueError
-            If a context column names a node of the spec.
+        A built-in term's own checks need only its arguments and run in
+        ``__init__``. ``I`` and ``CS`` check their context columns against
+        the nodes. ``VC`` overrides this: its treatment and centering rules
+        need the other nodes.
         """
-        for c in self.context:
-            if c in spec:
-                raise ValueError(
-                    f"node {name!r}: context column {c!r} is a node; "
-                    "write it as a parent"
-                )
 
     @property
     def edge_parents(self) -> tuple[str, ...]:
@@ -816,6 +814,16 @@ class Intercept(Term):
             names.append("allow_interaction")
         return tuple(names)
 
+    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
+        """Check that no context column is a node of the spec.
+
+        Raises
+        ------
+        ValueError
+            If a context column names a node; write it as a parent.
+        """
+        _check_context_not_nodes(self, name, spec)
+
     @property
     def classical(self) -> bool:
         """Say yes only for ``I()`` without inputs, the simple baseline."""
@@ -933,6 +941,16 @@ class ComplexShift(Term):
         ):
             return names
         return tuple(k for k in names if k != "input_transform")
+
+    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
+        """Check that no context column is a node of the spec.
+
+        Raises
+        ------
+        ValueError
+            If a context column names a node; write it as a parent.
+        """
+        _check_context_not_nodes(self, name, spec)
 
     @property
     def network_parents(self) -> tuple[str, ...]:

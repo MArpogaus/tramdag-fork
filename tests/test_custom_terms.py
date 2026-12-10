@@ -100,6 +100,14 @@ def test_custom_term_with_a_net_string_option_round_trips(ls_chain, tmp_path):
     assert np.array_equal(loaded.log_prob(df), flow.log_prob(df))
 
 
+def test_custom_term_with_its_own_context_option_builds():
+    """A custom term may name an option ``context``; only ``I`` and ``CS``
+    read it as columns.
+    """
+    flow = CausalFlowDAG(_two_node(CTXOPT("x1")), seed=0)
+    assert flow.spec["x2"].terms[1].context is None
+
+
 def test_custom_regularizer_joins_the_loss(ls_chain):
     """Fit adds regularizer()/n — the hook, not VC's internals."""
     df = ls_chain["draw"](300, 0)[["x1", "x2"]]
@@ -163,6 +171,18 @@ class NETOPT(Term):
     def __init__(self, *parents, net: str = "small"):
         super().__init__(*parents)
         self.net = net
+
+
+class CTXOPT(Term):
+    """A custom term whose own ``context`` option is not a column list."""
+
+    name = "CTXOPT"
+    module = _ScaledLS
+    scale = 1.0
+
+    def __init__(self, *parents, context=None):
+        super().__init__(*parents)
+        self.context = context
 
 
 class _PenShift(ShiftModule):
