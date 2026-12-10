@@ -119,9 +119,9 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
     Raises
     ------
     ValueError
-        If the term reads a source through the default ``MLP``, which reads
-        the node parents only, its ``input_transform`` names a source, or
-        it reads sources only and carries the plain ``input_transform``.
+        If the default ``MLP``, which reads node parents only, meets a
+        source. If ``input_transform`` names a source. If a term of sources
+        only carries the plain ``input_transform``.
     """
     read = [p for p in term.parents if spec[p].kind == "source"]
     if read and term.net is MLP:
@@ -738,9 +738,9 @@ class Intercept(Term):
     *parents : str
         Parent names. Several parents form one **joint** network (an
         interaction) unless ``allow_interaction=False``. A parent can be a
-        source, which a joint network with its own ``net`` reads; tramdag
-        then calls it as ``net(x, *sources)``, and the network guide
-        (docs/networks.md) holds the rules.
+        source. A joint network with its own ``net`` reads it, as
+        ``net(x, *sources)``. The network guide (docs/networks.md) holds the
+        rules.
     transform : str | None, optional
         A continuous node's monotone transform: ``"bernstein"``,
         ``"spline"`` or ``"affine"``. ``None``, the default, means the node
