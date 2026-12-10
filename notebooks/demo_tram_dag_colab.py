@@ -28,7 +28,7 @@
 # | L3 counterfactual | what would $x_i$ have been, had $x_j$ been $a$? | `u = flow.abduct(df)`, then `flow.sample(do={...}, u=u)` |
 #
 # This notebook uses the first benchmark of the paper. It is a three-variable
-# process with a bimodal source, and its ground truth is known analytically.
+# process with a bimodal root node, and its ground truth is known analytically.
 # Every claim below is therefore a computed check, not a statement. A failed
 # check stops the notebook.
 #
@@ -75,13 +75,13 @@ print(f"torch {torch.__version__}  device: {DEVICE}")
 # $$
 # \begin{aligned}
 # x_1 &\sim \tfrac12\,\mathcal N(-2,\,1.5) + \tfrac12\,\mathcal N(1.5,\,1)
-#       &&\text{(bimodal source)}\\
+#       &&\text{(bimodal root node)}\\
 # x_2 &= -x_1 + \mathcal N(0,1)\\
 # x_3 &= x_1 + 0.25\,x_2 + \mathcal N(0,1)
 # \end{aligned}
 # $$
 #
-# The DAG is $x_1 \to x_2$, $x_1 \to x_3$, $x_2 \to x_3$. The source is
+# The DAG is $x_1 \to x_2$, $x_1 \to x_3$, $x_2 \to x_3$. The root node is
 # bimodal, which is the part that a location-scale model cannot fit; the
 # monotone transform of each node is what fits it
 # ([`docs/model.md`](../docs/model.md)).
@@ -134,7 +134,7 @@ train, val = df.iloc[: N - 2_000], df.iloc[N - 2_000 :]
 
 fig, ax = plt.subplots(figsize=(5.5, 3))
 ax.hist(df["x1"], bins=80, density=True, alpha=0.7)
-ax.set_title(f"the source $x_1$ has two modes ({N:,} rows)")
+ax.set_title(f"the root node $x_1$ has two modes ({N:,} rows)")
 ax.set_xlabel("$x_1$")
 ax.set_ylabel("density")
 fig.tight_layout()

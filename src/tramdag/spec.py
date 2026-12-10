@@ -253,14 +253,14 @@ def _check_term(value) -> Term:
 def _normalize_terms(value):
     """Flatten a node's formula into its canonical term list.
 
-    Accepted: ``None`` (a source node), one term, a ``+`` sum, or a list of
+    Accepted: ``None`` (a root node), one term, a ``+`` sum, or a list of
     terms. A ``+`` sum is already flat, so
     a list of lists is a mistake rather than a shape to flatten.
 
     The canonical form starts with the intercept: a formula written
     without one gets ``I()`` prepended, so ``terms[0]`` is always the
     intercept term. Exactly one intercept is allowed, and it must come
-    first when written; a source node (``None``) gives ``[I()]``.
+    first when written; a root node (``None``) gives ``[I()]``.
     """
     if value is None:
         return [Intercept()]
@@ -1134,7 +1134,7 @@ class ContinuousNode:
     ----------
     terms : Term | list[Term] | None, optional
         The additive formula for ``h``: a ``+`` sum of terms or a single
-        term. ``None`` (default) is a source node. The
+        term. ``None`` (default) is a root node. The
         class of the monotone transform is chosen on the intercept term,
         ``I(..., transform="spline")``; the default is ``"bernstein"``. The
         arguments of the transform class go in
