@@ -127,7 +127,7 @@ class CNN(nn.Module):
         """Give ``(n, n_out)`` from the parents ``(n, n_in)`` and one image.
 
         The image has the shape ``(n, channels, *axes)``. With one channel,
-        ``(n, *axes)`` also works: the channel axis is added.
+        ``(n, *axes)`` also works: the network adds the channel axis.
         """
         if image.ndim == self.dims + 1:
             image = image.unsqueeze(1)

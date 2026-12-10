@@ -29,6 +29,7 @@ from tramdag import (
     ContinuousNode,
     I,
     ImageSourceNode,
+    Node,
     OrdinalNode,
     SourceNode,
     plot_marginals,
@@ -268,6 +269,13 @@ def test_an_unread_source_and_a_source_with_terms_are_refused():
     }
     with pytest.raises(ValueError, match=r"the source 'c' takes no terms"):
         CausalFlowDAG(spec)
+
+
+def test_two_shifts_with_one_key_are_refused():
+    """A lone node does not run the spec checks, so the node refuses the key."""
+    spec = ContinuousNode(CS("x", net=_CatMLP) + CS("x", net=_CatMLP))
+    with pytest.raises(ValueError, match="two shift terms have the key 'x'"):
+        Node("y", spec, {"x": "continuous"})
 
 
 def test_a_source_class_needs_load():

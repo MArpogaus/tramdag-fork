@@ -1,10 +1,11 @@
 """The DAG specification: nodes, terms, validation and (de)serialization.
 
-A model is one dict ``{node_name: NodeSpec}`` of [`ContinuousNode`][] and
-[`OrdinalNode`][]. Each node declares its transformation as an additive
-formula of [`Term`][] subclasses, a ``+`` sum, whose first entry
-is the intercept ([`Intercept`][], written or prepended as ``I()``) followed
-by shifts ([`LinearShift`][], [`ComplexShift`][], [`VaryingCoefficient`][]).
+A model is one dict of [`ContinuousNode`][], [`OrdinalNode`][] and the
+sources ([`SourceNode`][tramdag.sources.SourceNode]). Each node declares its
+transformation as an additive formula of [`Term`][] subclasses, a ``+`` sum,
+whose first entry is the intercept ([`Intercept`][], written or prepended as
+``I()``) followed by shifts ([`LinearShift`][], [`ComplexShift`][],
+[`VaryingCoefficient`][]).
 The paper's symbols ``I``, ``LS``, ``CS``, ``VC`` are the same classes;
 ``SI()`` and ``CI(*parents)`` are the two intercept spellings with their
 arity checked.
@@ -542,8 +543,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     Raises
     ------
     ValueError
-        If the entry names an unknown term, a term's own checks refuse it, or
-        ``strict`` finds an omitted option.
+        If the entry names an unknown term or source, a term's own checks
+        refuse it, or ``strict`` finds an omitted option.
     TypeError
         If a term does not take an option the entry names.
     """

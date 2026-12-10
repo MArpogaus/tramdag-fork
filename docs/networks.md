@@ -113,8 +113,8 @@ such as images, that a network reads.
   corpus. The class attribute `style` names a face key of
   [`plot_dag`][tramdag.plots.plot_dag]; the class name gives the plot label.
 - **Every frame.** A fit frame and every query frame carry the source
-  columns; a missing one raises a `KeyError` that names it. `sample` draws
-  one row per row of `sample(sources=df)`.
+  columns; a missing one raises a `KeyError` that names it.
+  `sample(sources=df)` draws one row per row of `df`.
 - **Names.** The key of a `CS` joins its node parents and then its sources
   with `+`, and two shift terms with the same key raise. A name holds no
   `.`, because a module name cannot.

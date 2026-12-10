@@ -486,7 +486,7 @@ class Node(NodeFitMixin, nn.Module):
         frozen at calibration. Every parent input of a network goes through here,
         training and the read-outs (``varying_coefficients``,
         ``intercept_contributions``) alike, so the model seen at inference is
-        the model that was fitted. Context columns reach the network next to
+        the model that was fitted. The sources reach the network next to
         this tensor. Linear shifts and the VC treatment column are not
         network inputs and never pass through.
         """
