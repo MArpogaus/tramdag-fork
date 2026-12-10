@@ -210,45 +210,52 @@ def _train_loop(
     epochs: int,
     batch_size: int,
     verbose: int,
-    generator: torch.Generator | None,
+    seed: int | None,
 ) -> None:
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
     names it in the progress line. ``validate`` gives the validation NLL per
     node, or None without validation. Each node's history gets its own
-    entries.
+    entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
+    torch's global stream for the loop. The stream key is ``fit/<label>``
+    when one node fits on its own, else ``fit/joint``.
     """
-    penalized = _penalized(nodes)
-    for nd in nodes:
-        nd.history.pop("best_epoch", None)
-    for cb in cbs:
-        cb.on_fit_begin(target, opt)
-    for epoch in range(1, epochs + 1):
-        target.train()
-        train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
-        target.eval()
-        val = validate()
-        _record(nodes, train, val)
-        stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+    from .nodes import seeded
+
+    generator = None if seed is None else torch.Generator().manual_seed(seed)
+    stream = f"fit/{label}" if target is nodes[0] else "fit/joint"
+    with seeded(seed, stream):
+        penalized = _penalized(nodes)
         for nd in nodes:
-            nd.history.setdefault("lr", []).append(_learning_rates(opt))
-        _log_epoch(
-            label,
-            sum(train.values()),
-            None if val is None else sum(val.values()),
-            epoch,
-            epochs,
-            verbose,
-            stopped=any(stops),
-        )
-        if any(stops):
-            break
-    for cb in cbs:
-        cb.on_fit_end(target, opt)
-    for nd in nodes:
-        nd._recenter(values)
-    target.eval()
+            nd.history.pop("best_epoch", None)
+        for cb in cbs:
+            cb.on_fit_begin(target, opt)
+        for epoch in range(1, epochs + 1):
+            target.train()
+            train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
+            target.eval()
+            val = validate()
+            _record(nodes, train, val)
+            stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+            for nd in nodes:
+                nd.history.setdefault("lr", []).append(_learning_rates(opt))
+            _log_epoch(
+                label,
+                sum(train.values()),
+                None if val is None else sum(val.values()),
+                epoch,
+                epochs,
+                verbose,
+                stopped=any(stops),
+            )
+            if any(stops):
+                break
+        for cb in cbs:
+            cb.on_fit_end(target, opt)
+        for nd in nodes:
+            nd._recenter(values)
+        target.eval()
 
 
 def _newton(node: Node, values: dict[str, Tensor]) -> tuple[float, float, Tensor]:
@@ -557,7 +564,6 @@ class NodeFitMixin:
             else None
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
-        generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
 
         def validate():
@@ -566,22 +572,19 @@ class NodeFitMixin:
             with torch.no_grad():
                 return {self.name: float(-self.row_log_prob(val_values).mean())}
 
-        from .nodes import seeded
-
-        with seeded(seed, f"fit/{self.name}"):
-            _train_loop(
-                self,
-                self.name,
-                [self],
-                values,
-                validate,
-                opt,
-                cbs,
-                epochs=epochs,
-                batch_size=batch_size,
-                verbose=verbose,
-                generator=generator,
-            )
+        _train_loop(
+            self,
+            self.name,
+            [self],
+            values,
+            validate,
+            opt,
+            cbs,
+            epochs=epochs,
+            batch_size=batch_size,
+            verbose=verbose,
+            seed=seed,
+        )
         return self
 
     def _recenter(self, values: dict[str, Tensor]) -> None:
@@ -1132,24 +1135,20 @@ class FitMixin:
         nodes = [self.nodes[name] for name in self.order]
         side = [c for nd in nodes for c in nd._side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
-        generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
-        from .nodes import seeded
-
-        with seeded(seed, "fit/joint"):
-            _train_loop(
-                self,
-                "flow",
-                nodes,
-                values,
-                lambda: None if validation_data is None else self.nll(validation_data),
-                opt,
-                cbs,
-                epochs=epochs,
-                batch_size=batch_size,
-                verbose=verbose,
-                generator=generator,
-            )
+        _train_loop(
+            self,
+            "flow",
+            nodes,
+            values,
+            lambda: None if validation_data is None else self.nll(validation_data),
+            opt,
+            cbs,
+            epochs=epochs,
+            batch_size=batch_size,
+            verbose=verbose,
+            seed=seed,
+        )
         return self
 
     def fit_classical(
