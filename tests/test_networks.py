@@ -16,12 +16,65 @@ import torch
 import yaml
 from torch import nn
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I
-from tramdag.networks import ACTIVATIONS, MLP
+from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I, ImageSourceNode
+from tramdag.networks import ACTIVATIONS, CNN, MLP
 from tramdag.spec import spec_from_dict, spec_to_dict
 
 
+# %% private functions -----------------------------------------------------------------
+def _image_data(n, seed, g):
+    r = np.random.default_rng(seed)
+    age = r.normal(60.0, 10.0, n)
+    img_id = r.integers(len(g), size=n)
+    y = r.logistic(size=n) - 0.05 * age - g[img_id]
+    return pd.DataFrame({"age": age, "img_id": img_id, "y": y})
+
+
 # %% public functions ------------------------------------------------------------------
+def test_cnn_recovers_a_known_image_shift(tmp_path):
+    """The image shift ``g = 1.5 * mean brightness`` of 30 images comes back
+    from a fit with an image source, as the swap difference against image 0.
+    """
+    rng = np.random.default_rng(0)
+    levels = rng.uniform(-1.0, 1.0, 30)
+    images = levels[:, None, None] + 0.5 * rng.normal(size=(30, 8, 8))
+    np.save(tmp_path / "images.npy", images.astype(np.float32))
+    g = 1.5 * images.mean(axis=(1, 2))
+    spec = {
+        "img_id": ImageSourceNode(tmp_path / "images.npy"),
+        "age": ContinuousNode(),
+        "y": ContinuousNode(LS("age") + CS("img_id", net=CNN)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit(
+        _image_data(3000, 1, g), epochs=150, batch_size=500, learning_rate=1e-2, seed=0
+    )
+    rows = pd.DataFrame({"age": 60.0, "y": 0.0, "img_id": np.arange(30)})
+    u = flow.abduct(rows)["y"].to_numpy()
+    g_hat, truth = u - u[0], g - g[0]
+    assert np.abs(g_hat - truth).max() < 0.5
+    assert np.corrcoef(g_hat, truth)[0, 1] > 0.95
+
+
+@pytest.mark.parametrize(
+    ("dims", "shape", "kwargs"),
+    [
+        (2, (5, 7, 9), {}),
+        (2, (5, 3, 6, 6), {"in_channels": 3}),
+        (3, (5, 4, 4, 4), {"channels": (2,), "kernel_size": 1}),
+        (1, (5, 11), {}),
+    ],
+)
+def test_cnn_takes_any_size_and_its_channel_axis(dims, shape, kwargs):
+    """Global average pooling takes any image size; one channel needs no axis."""
+    net = CNN(2, 3, dims=dims, **kwargs)
+    out = net(torch.zeros(5, 2), torch.randn(shape))
+    assert out.shape == (5, 3)
+    assert net.head.bias is None
+    net.zero_output()
+    assert torch.equal(net(torch.randn(5, 2), torch.randn(shape)), torch.zeros(5, 3))
+
+
 def test_mlp_builds_the_pinned_layer_order():
     """Hidden layers each get an optional batch norm and the activation; the
     output layer has no bias.

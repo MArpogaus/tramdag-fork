@@ -5,7 +5,7 @@ from importlib.metadata import version as _version
 
 from .callbacks import Callback, EarlyStopping
 from .flow import CausalFlowDAG
-from .networks import MLP
+from .networks import CNN, MLP
 from .nodes import Node
 from .plots import plot_dag, plot_marginals, plot_training, plot_varying_coefficients
 from .sources import ImageSourceNode, SourceNode
@@ -30,6 +30,7 @@ from .spec import (
 # %% global variables ------------------------------------------------------------------
 __all__ = [
     "CI",
+    "CNN",
     "CS",
     "LS",
     "MLP",
