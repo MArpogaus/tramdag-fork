@@ -89,6 +89,17 @@ def test_unknown_term_and_orphan_term_fail_by_name():
             name = "Orphan"
 
 
+def test_custom_term_with_a_net_string_option_round_trips(ls_chain, tmp_path):
+    """Only a class ``net`` becomes an import path; a string option stays."""
+    df = ls_chain["draw"](100, 0)[["x1", "x2"]]
+    flow = CausalFlowDAG(_two_node(NETOPT("x1")), seed=0)
+    flow.save(tmp_path / "m.pt")
+    loaded = CausalFlowDAG.load(tmp_path / "m.pt")
+    assert loaded.spec == flow.spec
+    assert loaded.spec["x2"].terms[1].net == "small"
+    assert np.array_equal(loaded.log_prob(df), flow.log_prob(df))
+
+
 def test_custom_regularizer_joins_the_loss(ls_chain):
     """Fit adds regularizer()/n — the hook, not VC's internals."""
     df = ls_chain["draw"](300, 0)[["x1", "x2"]]
@@ -140,6 +151,18 @@ class SLS(Term):
         self.scale = scale
         if len(self.parents) != 1:
             raise ValueError("SLS() takes exactly one parent.")
+
+
+class NETOPT(Term):
+    """A custom term whose own ``net`` option is a plain string."""
+
+    name = "NETOPT"
+    module = _ScaledLS
+    scale = 1.0
+
+    def __init__(self, *parents, net: str = "small"):
+        super().__init__(*parents)
+        self.net = net
 
 
 class _PenShift(ShiftModule):

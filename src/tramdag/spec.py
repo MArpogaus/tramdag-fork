@@ -163,8 +163,9 @@ def _serialized(term: Term) -> dict:
     parents = options.pop("parents")
     cls = type(term)
     is_builtin = getattr(sys.modules[__name__], term.name, None) is cls
-    if "net" in options:
-        options["net"] = f"{options['net'].__module__}.{options['net'].__name__}"
+    net = options.get("net")
+    if isinstance(net, type):
+        options["net"] = f"{net.__module__}.{net.__name__}"
     return {
         "term": term.name if is_builtin else f"{cls.__module__}.{cls.__name__}",
         "parents": list(parents),
