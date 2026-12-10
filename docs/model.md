@@ -108,9 +108,9 @@ names the parents its term depends on. The paper's symbols `I`, `LS`, `CS`,
 Three rules follow from the model.
 
 - **Exactly one intercept, first.** A formula written without one gets `I()`
-  prepended. `I()` without parents is the simple intercept, `I(...)` with
-  parents the complex one; `SI()` and `CI(...)` spell that out with the arity
-  checked.
+  prepended. `I()` without parents or context columns is the simple
+  intercept, `I(...)` with parents or context columns the complex one;
+  `SI()` and `CI(...)` spell that out with the arity checked.
 - **Joint versus additive is argument grouping.** Several parents in one term
   form one network over all of them, an interaction. The same parents in
   separate terms act additively. A node takes at most one intercept with

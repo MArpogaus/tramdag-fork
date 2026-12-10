@@ -580,8 +580,9 @@ class Term:
     Attributes
     ----------
     parents : tuple[str, ...]
-        Ordered parent names the term depends on. Empty only for the bare simple
-        intercept ``I()``. For a [`VaryingCoefficient`][] term,
+        Ordered parent names the term depends on. Empty for the bare simple
+        intercept ``I()`` and for a ``CI`` or ``CS`` that reads context columns
+        only. For a [`VaryingCoefficient`][] term,
         ``parents[0]`` is the treatment ``t`` and the rest are the effect modifiers;
         every other built-in term's parents all own their edges.
     """
@@ -1005,7 +1006,8 @@ class VaryingCoefficient(Term):
         frozen data; every query after the fit recomputes $\hat e$ from the
         flow's own treatment node. Requires a binary ordinal ``t``.
     net : type | str, optional
-        As for [`Intercept`][], the network of $b_\Theta$.
+        As for [`Intercept`][], the network of $b_\Theta$. It needs a
+        ``zero_output()`` method; ``MLP`` has one.
     net_kwargs : dict | None, optional
         The keyword arguments of ``net``. For ``MLP`` they merge over the
         preset ``{"units": (16,), "activation": "relu",

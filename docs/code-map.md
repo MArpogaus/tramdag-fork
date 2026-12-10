@@ -155,9 +155,9 @@ defaults. This list keeps the reasons.
   at construction, so the constructor seed makes the initial weights
   reproducible. `"torch"` is the `nn.Linear` default. `"glorot"` is the Keras
   `Dense` default, the paper's reference, and it is decisive under the paper's
-  full-batch protocol. `init=` re-draws only a linear layer whose direct
-  parent is an `MLP` or a term module; the `init` parameter of
-  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule.
+  full-batch protocol. The `init` parameter of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
+  layers `init=` re-draws.
   `zero_shift_networks=True` starts every `CS` shift at 0.
 - **The `units` and `activation` of the `MLP` presets** follow the default
   classes of the PyTorch reference, for parity. The `VC` head has no

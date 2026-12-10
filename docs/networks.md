@@ -36,14 +36,12 @@ network reads.
   the transform of the node makes them monotone, as in
   [`BernsteinUT`][tramdag.transforms.BernsteinUT].
 - **`zero_output()`.** The method is optional. The head of a `VC` needs it,
-  because the head starts at 0 at construction and after `init=`. The
-  `zero_shift_networks` parameter of
-  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] says when a `CS` network
-  needs it.
-- **Initialization.** `CausalFlowDAG(init=)` re-draws a linear layer whose
-  direct parent is an `MLP` or a term module. The other layers of a user
-  network keep their pretrained weights. The `init` parameter of
-  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule.
+  because the head starts at 0 at construction and after `init=`. A `CS`
+  network needs it under `zero_shift_networks=True`; the parameter of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] says so.
+- **Initialization.** The `init` parameter of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
+  layers of a user network `init=` re-draws.
 
 ## `net_kwargs`
 
@@ -82,8 +80,7 @@ network reads.
   `ValueError` that names the column.
 - **Every frame.** A fit frame and every query frame carry the context
   columns; a missing one raises a `KeyError` that names it. `sample` draws
-  one row per row of `sample(context=df)`. A counterfactual passes the
-  factual rows as `context=` too.
+  one row per row of `sample(context=df)`.
 - **Descendants.** A context column on a node that is not the outcome makes
   the queries of its descendants need that column as well.
 - **Names.** The key of a `CS` joins its parents and context columns with
@@ -109,8 +106,6 @@ network reads.
   context columns depend on each other. When they depend on each other in
   the data, the drawn marginals differ from the data, as the docstring of
   [`plot_marginals`][tramdag.plots.plot_marginals] says.
-- **Counterfactuals.** The counterfactual call passes `context=`, as
-  [model.md](model.md#ordinal-nodes) shows.
 
 ## Input transforms
 

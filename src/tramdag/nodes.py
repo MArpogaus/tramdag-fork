@@ -288,6 +288,8 @@ class Node(NodeFitMixin, nn.Module):
         state dict and a loaded node does not recalibrate on its next fit.
     meta : dict
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
+    context : tuple[str, ...]
+        The context columns that the node's terms read, in term order.
     """
 
     def __init__(

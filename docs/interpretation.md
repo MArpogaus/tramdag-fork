@@ -110,9 +110,9 @@ with the true function against committed ground truth.
 
 ## The price of a complex intercept
 
-`I(...)` with parents is the flexible end of the family. The parents control
-the transform parameters, so the node can bend in ways no additive shift can
-express. The cost is that there is no single coefficient to read.
+`I(...)` with parents or context columns is the flexible end of the family.
+The parents control the transform parameters, so the node can bend in ways no
+additive shift can express. The cost is that there is no single coefficient to read.
 
 [paper-replication.md](paper-replication.md) measures that trade-off on the
 paper's triangle process, fitted once with an `LS` edge and once with a `CS`

@@ -22,10 +22,10 @@ class MLP(nn.Sequential):
 
     Each hidden layer of ``units`` is followed by ``activation``. With
     ``batch_norm`` a ``BatchNorm1d`` sits between each hidden layer and its
-    activation. The output layer has no bias (deviation D3 in
-    docs/paper-replication.md). The layers are built in this fixed order, so
-    the state-dict paths (``net.0.weight``) and the seeded RNG stream stay
-    stable.
+    activation. The output layer has no bias; for the intercept network that
+    is deviation D3 in docs/paper-replication.md. The layers are built in this
+    fixed order, so the state-dict paths (``net.0.weight``) and the seeded RNG
+    stream stay stable.
 
     Parameters
     ----------
