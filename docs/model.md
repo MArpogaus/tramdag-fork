@@ -108,9 +108,9 @@ names the parents its term depends on. The paper's symbols `I`, `LS`, `CS`,
 Three rules follow from the model.
 
 - **Exactly one intercept, first.** A formula written without one gets `I()`
-  prepended. `I()` without parents is the simple intercept, `I(...)` with
-  parents the complex one; `SI()` and `CI(...)` spell that out with the arity
-  checked.
+  prepended. `I()` without parents or context columns is the simple
+  intercept, `I(...)` with parents or context columns the complex one;
+  `SI()` and `CI(...)` spell that out with the arity checked.
 - **Joint versus additive is argument grouping.** Several parents in one term
   form one network over all of them, an interaction. The same parents in
   separate terms act additively. A node takes at most one intercept with
@@ -142,7 +142,9 @@ have no transform to pick.
 **`input_transform=` on `I`, `CS`, `VC`** transforms that term's continuous
 network inputs, with statistics frozen at the first fit: `"minmax"`,
 `"standardize"`, or a callable `fn(x, train)`. `LS` and the `VC` treatment
-stay raw, so their coefficients keep their units.
+stay raw, so their coefficients keep their units. A mapping from input name
+to transform gives each input its own transform
+([networks.md](networks.md#input-transforms)).
 
 Use `input_transform="standardize"` when a continuous parent has values far
 from unit scale, because a network that reads raw inputs fits poorly
@@ -151,8 +153,9 @@ stays `None`. A node warns once, when it calibrates, if a network term reads a
 continuous parent raw. The warning applies when the training values of that
 parent exceed 10 in magnitude.
 
-**`units=`, `activation=`, `batch_norm=` on `I`, `CS`, `VC`** size the
-term's network. The defaults are in the API pages of the terms.
+**`net=` and `net_kwargs=` on `I`, `CS`, `VC`** choose the term's network
+class and its options. [networks.md](networks.md) holds the contract and the
+`MLP` presets.
 
 ## Ordinal nodes
 
@@ -179,7 +182,9 @@ for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for
 ordinal nodes. A counterfactual takes three steps: abduction, action and
 prediction [@pearl2009causality]. `abduct` gives the latents, `do=` sets the
-intervention, and `sample(u=..., do=...)` predicts.
+intervention, and `sample(u=..., do=...)` predicts. A flow with context
+columns also passes the factual rows as `sample(u=..., do=..., context=...)`
+([networks.md](networks.md#what-a-query-means)).
 
 ## What the model cannot do
 

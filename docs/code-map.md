@@ -38,9 +38,13 @@ the same stream, so a lone node starts from the weights it has in the flow.
 Without a seed, the weights come from torch's global RNG. `nodes.seeded` holds
 this seeding. It runs in `torch.random.fork_rng`, so construction does not
 change torch's global RNG state. Each random act takes its own seed: the
-constructor for the weights, `fit(seed=)` for the shuffle of every node,
-`sample(seed=)` and `abduct(seed=)` for the latent draws. The class composes
-`FitMixin` and `ReadoutsMixin`. The modules below list their methods.
+constructor for the weights and `fit(seed=)` for the shuffle of every node.
+`fit(seed=)` also seeds the random draws of the networks during the fit,
+such as dropout. `sample(seed=)` and `abduct(seed=)` seed the latent draws.
+The seeding sets the CPU generator only. On CUDA, dropout draws from the CUDA
+generator, so a seeded fit repeats its dropout masks on the CPU only. The
+class composes `FitMixin` and `ReadoutsMixin`. The modules below list their
+methods.
 
 - `CausalFlowDAG.outcome()` gives the one node without children.
 - `sample` covers observational, interventional (`do=`, graph mutilation) and
@@ -59,6 +63,15 @@ There is one module class per term, and the term class holds it as `module`
 (`ComplexShift.module is ComplexShiftModule`). The module holds the term's
 network and owns the runtime hooks ([architecture.md](architecture.md)).
 
+| Name | Role |
+|----------------------------------|------------------------------------------------------------------------------|
+| [`ShiftModule`][tramdag.modules.ShiftModule] / [`InterceptModule`][tramdag.modules.InterceptModule] | The behavior hooks a term module owns. |
+| [`LinearShiftModule`][tramdag.modules.LinearShiftModule] | A linear layer without bias, because the intercept slot owns the constant. `.weight` is the interpretable coefficient. |
+| [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
+| [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
+
+## `networks.py`: the shipped network
+
 The default architectures replicate the PyTorch reference
 [buehlpa/TramDag](https://github.com/buehlpa/TramDag), file `tram_models.py`,
 so a fitted model stays comparable to it. They are not the paper's nets, which
@@ -66,10 +79,8 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`ShiftModule`][tramdag.modules.ShiftModule] / [`InterceptModule`][tramdag.modules.InterceptModule] | The behavior hooks a term module owns. |
-| [`LinearShiftModule`][tramdag.modules.LinearShiftModule] | A linear layer without bias, because the intercept slot owns the constant. `.weight` is the interpretable coefficient. |
-| [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
-| [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
+| [`MLP`][tramdag.networks.MLP] | The default network of `CI`, `CS` and the `VC` head: hidden layers and a bias-free output layer. `zero_output()` zeroes the output layer. |
+| `ACTIVATIONS` | The activation names that `MLP` takes. |
 
 ## `nodes.py`: the node model
 
@@ -137,19 +148,24 @@ instead.
 
 ## Decisions behind the training defaults
 
-The signatures hold the defaults. This list keeps the reasons.
+The signatures and the `MLP` presets in the term docstrings hold the
+defaults. This list keeps the reasons.
 
 - **Weight initialization is `CausalFlowDAG(init=)`.** Initialization happens
   at construction, so the constructor seed makes the initial weights
   reproducible. `"torch"` is the `nn.Linear` default. `"glorot"` is the Keras
   `Dense` default, the paper's reference, and it is decisive under the paper's
-  full-batch protocol. `zero_shift_networks=True` starts every `CS` shift
-  at 0.
-- **Network widths and `activation=`** follow the default classes of the
-  PyTorch reference, for parity. The `VC` head has no counterpart there.
-  `"sigmoid"` and `"tanh"` are the paper's activations.
-- **`batch_norm=` is off**, because neither reference uses it. When on, it
-  needs more than one row per batch, and inference needs `eval()` mode. `fit`
-  and `load` leave the flow there.
+  full-batch protocol. The `init` parameter of
+  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
+  layers `init=` re-draws.
+  `zero_shift_networks=True` starts every `CS` shift at 0.
+- **The `units` and `activation` of the `MLP` presets** follow the default
+  classes of the PyTorch reference, for parity. The `VC` head has no
+  counterpart there. `"sigmoid"` and `"tanh"` are the paper's activations.
+- **`batch_norm` is off in every preset**, because neither reference uses
+  it. `net_kwargs={"batch_norm": True}` turns it on. It then needs more than
+  one row per batch, and inference needs `eval()` mode. `fit` and `load`
+  leave the flow there. Batch statistics update during a fit, so a user
+  network that must freeze them does so itself.
 - **The transform domain** is `transforms.BOUND`, a constant. The order of the
   Bernstein coefficients is in [zuko-upstream.md](zuko-upstream.md).

@@ -45,7 +45,8 @@ test = [
   "matplotlib",
   "pyyaml",
   "scipy",
-  "statsmodels"
+  "statsmodels",
+  "pytest-env>=1.7.1"
 ]
 
 [project]
@@ -129,6 +130,7 @@ plugins.selectively_enable_rules = true
 
 [tool.pytest.ini_options]
 addopts = ["-v", "--tb=short"]
+env = ["OMP_NUM_THREADS=1"]
 markers = [
   "slow: long fit/training tests — excluded from PR CI, run in the nightly full suite"
 ]

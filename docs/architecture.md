@@ -1,6 +1,6 @@
 # Architecture
 
-The package has ten modules and one rule. Term-specific behavior lives on the
+The package has eleven modules and one rule. Term-specific behavior lives on the
 term's two classes: its `Term` subclass (the spec) and its module in
 `modules.py`. Node-kind maths lives in five `Node` methods, `nodes.encode` and
 the score derivative in `scores.py` ([scores.md](scores.md)). Everything else is
@@ -14,6 +14,7 @@ graph TD
     end
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width, _InputTransform;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
+        networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>StandardLogistic"]
         nodes["nodes.py<br/>Node: intercept + shifts,<br/>encode, log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, calibrate (private),<br/>log_prob, sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
@@ -27,6 +28,8 @@ graph TD
     plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]
 
     spec --> modules
+    spec --> networks
+    flow --> networks
     nodes --> spec
     nodes --> transforms
     nodes --> fitting
@@ -50,7 +53,8 @@ options. That is what lets each term class hold its module class directly
 (`LinearShift.module is LinearShiftModule`). `fitting.py` and `readouts.py` are
 mixins: `Node` composes `NodeFitMixin`, and `CausalFlowDAG` composes `FitMixin`
 and `ReadoutsMixin`. `fitting` imports `flow` and `nodes` under `TYPE_CHECKING`
-only, so the import graph is acyclic at module load.
+only, and `nodes.seeded` and `nodes.check_columns` inside its functions at
+call time, so the import graph is acyclic at module load.
 
 ## The term contract
 ```mermaid
@@ -65,6 +69,8 @@ classDiagram
         __repr__(): the only one, every entry as name=value
         check(name, spec)
         edge_parents
+        network_parents
+        context
         cells()
         classical
         options() / from_serialized()
@@ -75,14 +81,17 @@ classDiagram
     Term <|-- VaryingCoefficient : VC
     class TermModule {
         <<modules.py, nn.Module>>
+        context
         input_transform / calibrate(train_df)
         parameter_groups()
+        side columns: _side_columns(), _extra_columns(flow), _live_side(...)
     }
     class ShiftModule {
         __init__(term, schema): builds the net, sets key and parents
         order
         shift_value(node, feats)
         post_init()
+        zero_shift()
         regularizer() -> Tensor | None
         finalize(node, feats)
         score_columns(node, feats, dlds)
@@ -108,7 +117,9 @@ Each module builds its layers in a fixed order under fixed attribute names.
 So the state-dict paths (`nodes.<n>.shifts.<key>.…`) and the seeded RNG stream
 are stable. `tests/test_statedict_stability.py` pins them.
 
-A custom term is two classes:
+A new network needs no new term: a term takes any `nn.Module` class as
+`net=` ([networks.md](networks.md)). A new term behavior is two classes, on
+one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which builds the
   network from the parent schema and sets `key`, `parents` and
@@ -117,7 +128,13 @@ A custom term is two classes:
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
-  `check` and `edge_parents`.
+  `check` and `edge_parents`. A term that reads parents through a network
+  names them in `network_parents`.
+
+An intercept is an `InterceptModule` subclass with
+`__init__(term, schema, n_params)` and `theta_value`, and a
+`tramdag.Intercept` subclass that names it as `module`. The normalization
+finds the intercept of a formula by `isinstance(term, Intercept)`.
 
 ## Node kinds
 

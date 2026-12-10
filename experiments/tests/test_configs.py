@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tramdag import spec_from_dict
+from tramdag import CausalFlowDAG, spec_from_dict
 
 # %% global variables ------------------------------------------------------------------
 EXPERIMENTS = Path(__file__).resolve().parents[1]
@@ -48,8 +48,8 @@ def _specs(node):
 
 
 @pytest.mark.parametrize("config", CONFIGS, ids=lambda p: p.stem)
-def test_every_spec_loads_strictly(config):
+def test_every_spec_loads_strictly_and_builds(config):
     specs = list(_specs(yaml.safe_load(config.read_text())["variants"]))
     assert specs
     for spec in specs:
-        spec_from_dict(spec, strict=True)
+        CausalFlowDAG(spec_from_dict(spec, strict=True))

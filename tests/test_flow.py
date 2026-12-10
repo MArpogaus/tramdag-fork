@@ -7,8 +7,20 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from torch import nn
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I, Node, OrdinalNode
+from tramdag import (
+    CI,
+    CS,
+    LS,
+    MLP,
+    VC,
+    CausalFlowDAG,
+    ContinuousNode,
+    I,
+    Node,
+    OrdinalNode,
+)
 from tramdag.spec import spec_from_dict, spec_to_dict, validate_and_sort
 from tramdag.transforms import (
     BOUND,
@@ -264,6 +276,20 @@ def test_shift_curve_matches_the_manual_composition(ls_chain):
         flow.shift_curve("x2", "nope", grid)
 
 
+def test_shift_curve_names_a_term_with_several_parents():
+    """A joint CS reads several parents, so a 1-D grid is not its input; the
+    call names the term and what it reads.
+    """
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(CS("x1", "x2")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    with pytest.raises(ValueError, match=r"term 'x1\+x2' reads \('x1', 'x2'\)"):
+        flow.shift_curve("x3", "x1+x2", np.linspace(-1, 1, 5))
+
+
 def test_shift_curve_names_an_ordinal_parent_instead_of_dying_in_torch(ls_chain):
     """An ordinal parent enters one-hot, so a 1-D grid is not its input.
 
@@ -350,6 +376,22 @@ def test_zero_shift_networks_zeroes_only_the_cs_output_layers(init):
     assert torch.equal(shift, torch.zeros(3))
 
 
+def test_init_keeps_the_layers_inside_a_user_network():
+    """``init=`` re-draws the layers tramdag builds (an ``MLP``, the LS weight)
+    and keeps a user network's own layers, so pretrained weights survive.
+    """
+    spec = {
+        "a": ContinuousNode(),
+        "b": ContinuousNode(),
+        "y": ContinuousNode(LS("b") + CS("a", net=_Pretrained)),
+    }
+    torch_init = CausalFlowDAG(spec, seed=0).state_dict()
+    normal = CausalFlowDAG(spec, seed=0, init="normal").state_dict()
+    kept = "nodes.y.shifts.a.net.body.0.weight"
+    for k in (kept, "nodes.y.shifts.a.net.head.0.weight", "nodes.y.shifts.b.fc.weight"):
+        assert torch.equal(torch_init[k], normal[k]) == (k == kept), k
+
+
 @pytest.mark.parametrize("init", ["torch", "glorot", "normal"])
 def test_node_start_ignores_other_nodes(init):
     base = {"a": ContinuousNode(), "y": ContinuousNode(LS("a"))}
@@ -394,3 +436,16 @@ def test_hasattr_outcome_does_not_raise_on_two_sinks():
     flow = CausalFlowDAG(spec)
     assert hasattr(flow, "outcome")
     assert "outcome" in dict(inspect.getmembers(flow))
+
+
+# %% private classes -------------------------------------------------------------------
+class _Pretrained(nn.Module):
+    """A user network: its own ``nn.Sequential`` body and a tramdag ``MLP`` head."""
+
+    def __init__(self, n_in, n_out):
+        super().__init__()
+        self.body = nn.Sequential(nn.Linear(n_in, 3))
+        self.head = MLP(3, n_out, (), "relu", False)
+
+    def forward(self, x):
+        return self.head(self.body(x))

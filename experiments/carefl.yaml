@@ -37,16 +37,16 @@ variants:
       x1:
         kind: continuous
         terms:
-        - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
+        - {term: I, parents: [], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x2:
         kind: continuous
         terms:
-        - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
+        - {term: I, parents: [], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x3:
         kind: continuous
         terms:
-        - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, units: [10, 100], activation: tanh, input_transform: minmax, batch_norm: false, allow_interaction: true}}
+        - {term: I, parents: [x1, x2], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}, input_transform: minmax, allow_interaction: true}}
       x4:
         kind: continuous
         terms:
-        - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, units: [10, 100], activation: tanh, input_transform: minmax, batch_norm: false, allow_interaction: true}}
+        - {term: I, parents: [x1, x2], options: {context: [], transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}, input_transform: minmax, allow_interaction: true}}

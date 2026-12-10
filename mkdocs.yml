@@ -25,6 +25,7 @@ nav:
   - Notation: notation.md
   - Interpretation: interpretation.md
   - Fitting: fitting.md
+  - Term networks: networks.md
   - Scores: scores.md
   - Varying coefficients: varying-coefficients.md
   - Paper replication: paper-replication.md
@@ -40,11 +41,13 @@ nav:
   - Additive vs joint intercepts: notebooks/additive_vs_joint_ci.py
   - Varying coefficients: notebooks/varying_coefficients.py
   - Classical fitting: notebooks/classical_fit_tram_dag.py
+  - An image shift: notebooks/image_shift.py
 - API:
   - tramdag: api/tramdag.md
   - spec: api/spec.md
   - flow: api/flow.md
   - modules: api/modules.md
+  - networks: api/networks.md
   - nodes: api/nodes.md
   - fitting: api/fitting.md
   - readouts: api/readouts.md

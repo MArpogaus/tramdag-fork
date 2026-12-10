@@ -43,9 +43,10 @@ holds the setup and the reasons behind the tooling.
   Its options are the keyword arguments of `__init__`, assigned to `self`.
   Guard: `Term.__init_subclass__` for the class attributes, review for the
   options.
-- No registries, no shared base classes between terms, no compatibility shims.
-  Prefer built-in Python mechanics and explicit repeated signatures. Guard:
-  review.
+- No registries, no shared base classes between the built-in `Term`
+  subclasses, no compatibility shims. Term modules share behavior through the
+  base classes of [architecture.md](architecture.md#the-term-contract). Prefer
+  built-in Python mechanics and explicit repeated signatures. Guard: review.
 - Node-kind maths lives in the `Node` methods `encode`, `log_prob`, `sample`,
   `abduct` and `marginal_theta`, in `nodes.encode` and in `scores._dl_ds`
   ([architecture.md](architecture.md)). Guard: review.

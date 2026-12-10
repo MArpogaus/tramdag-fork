@@ -210,45 +210,52 @@ def _train_loop(
     epochs: int,
     batch_size: int,
     verbose: int,
-    generator: torch.Generator | None,
+    seed: int | None,
 ) -> None:
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
     names it in the progress line. ``validate`` gives the validation NLL per
     node, or None without validation. Each node's history gets its own
-    entries.
+    entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
+    torch's global stream for the loop. The stream key is ``fit/<label>``
+    when one node fits on its own, else ``fit/joint``.
     """
-    penalized = _penalized(nodes)
-    for nd in nodes:
-        nd.history.pop("best_epoch", None)
-    for cb in cbs:
-        cb.on_fit_begin(target, opt)
-    for epoch in range(1, epochs + 1):
-        target.train()
-        train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
-        target.eval()
-        val = validate()
-        _record(nodes, train, val)
-        stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+    from .nodes import seeded
+
+    generator = None if seed is None else torch.Generator().manual_seed(seed)
+    stream = f"fit/{label}" if target is nodes[0] else "fit/joint"
+    with seeded(seed, stream):
+        penalized = _penalized(nodes)
         for nd in nodes:
-            nd.history.setdefault("lr", []).append(_learning_rates(opt))
-        _log_epoch(
-            label,
-            sum(train.values()),
-            None if val is None else sum(val.values()),
-            epoch,
-            epochs,
-            verbose,
-            stopped=any(stops),
-        )
-        if any(stops):
-            break
-    for cb in cbs:
-        cb.on_fit_end(target, opt)
-    for nd in nodes:
-        nd._recenter(values)
-    target.eval()
+            nd.history.pop("best_epoch", None)
+        for cb in cbs:
+            cb.on_fit_begin(target, opt)
+        for epoch in range(1, epochs + 1):
+            target.train()
+            train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
+            target.eval()
+            val = validate()
+            _record(nodes, train, val)
+            stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+            for nd in nodes:
+                nd.history.setdefault("lr", []).append(_learning_rates(opt))
+            _log_epoch(
+                label,
+                sum(train.values()),
+                None if val is None else sum(val.values()),
+                epoch,
+                epochs,
+                verbose,
+                stopped=any(stops),
+            )
+            if any(stops):
+                break
+        for cb in cbs:
+            cb.on_fit_end(target, opt)
+        for nd in nodes:
+            nd._recenter(values)
+        target.eval()
 
 
 def _newton(node: Node, values: dict[str, Tensor]) -> tuple[float, float, Tensor]:
@@ -381,7 +388,7 @@ class NodeFitMixin:
 
     def _side_columns(self) -> list[str]:
         """Name the frame columns the node's terms need beyond the parents."""
-        cols = [c for m in self.shifts.values() for c in m._side_columns()]
+        cols = [c for m in self._term_modules() for c in m._side_columns()]
         return list(dict.fromkeys(cols))
 
     def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
@@ -390,9 +397,13 @@ class NodeFitMixin:
         A centered ``VC`` needs its propensity column
         $P(t = 1 \mid \mathrm{pa}_t)$ per row, merged into the frame as an
         ordinary column. ``docs/varying-coefficients.md`` says how to compute
-        the column out of fold.
+        the column out of fold. A missing context column raises a ``KeyError``
+        first.
         """
-        for m in self.shifts.values():
+        from .nodes import check_columns
+
+        check_columns(train_df, self.context)
+        for m in self._term_modules():
             for col in m._side_columns():
                 if col not in train_df.columns:
                     raise ValueError(
@@ -462,7 +473,8 @@ class NodeFitMixin:
         ----------
         train_df : pd.DataFrame
             Training rows: the node's column, its parents' columns and its
-            side columns. Other columns are ignored.
+            side columns (its context columns and a centered VC's
+            propensity). Other columns are ignored.
         epochs : int
             Number of passes over the data. Required; there is no default.
         learning_rate : float, optional
@@ -487,12 +499,13 @@ class NodeFitMixin:
             epochs and on the final epoch: node, epoch counter, train NLL,
             validation NLL when validation is configured.
         seed : int | None, optional
-            Seeds the minibatch shuffling with a private generator, by
-            default None (torch's global RNG). ``CausalFlowDAG.fit`` and
-            ``fit_jointly`` shuffle from the same generator, so with the same
-            ``seed`` all three see the same row order in every epoch.
-            ``Node(seed=)`` and ``CausalFlowDAG(seed=)`` seed the weight
-            initialization.
+            Seeds the minibatch shuffling with a private generator and the
+            random draws of the networks (dropout) with a stream keyed on
+            ``(seed, node name)``, by default None (torch's global RNG).
+            ``CausalFlowDAG.fit`` and ``fit_jointly`` shuffle from the same
+            generator, so with the same ``seed`` all three see the same row
+            order in every epoch. ``Node(seed=)`` and
+            ``CausalFlowDAG(seed=)`` seed the weight initialization.
         marginal_init : bool, optional
             Start a simple intercept at its column's marginal, by default
             ``False``. Applied only by the fit that calibrates the node. A
@@ -551,7 +564,6 @@ class NodeFitMixin:
             else None
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
-        generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
 
         def validate():
@@ -571,7 +583,7 @@ class NodeFitMixin:
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,
-            generator=generator,
+            seed=seed,
         )
         return self
 
@@ -885,7 +897,8 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the side columns.
+            Training data, one column per node, plus the context and side
+            columns.
         epochs : int | dict
             Passes over the data, one value or one per node. Required; there
             is no default.
@@ -903,8 +916,9 @@ class FitMixin:
         verbose : int, optional
             0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
-            Seeds the minibatch shuffling, by default None. Every node fits
-            with this ``seed``, so a node shuffles as
+            Seeds the minibatch shuffling and the random draws of the
+            networks, by default None. Every node fits with this ``seed``,
+            so a node shuffles and draws as
             [`Node.fit`][tramdag.nodes.Node.fit] with the same ``seed``. The
             result does not depend on the other nodes or on ``n_jobs``.
             Unseeded with ``n_jobs > 1``, one seed is drawn from torch's
@@ -1065,7 +1079,8 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the side columns.
+            Training data, one column per node, plus the context and side
+            columns.
         epochs : int
             Passes over the data. Required; there is no default.
         learning_rate : float, optional
@@ -1073,7 +1088,8 @@ class FitMixin:
         batch_size : int, optional
             Rows per gradient step, by default 512.
         validation_data : pd.DataFrame | None, optional
-            Validation rows, one column per node, by default None. A centered
+            Validation rows, with the same columns as ``train_df``, by
+            default None. A centered
             ``VC`` validates against the live propensity of its treatment
             node.
         validation_split : float | None, optional
@@ -1082,8 +1098,10 @@ class FitMixin:
             0 (default) is silent; ``N >= 1`` prints the summed NLLs every
             ``N`` epochs and on the final epoch.
         seed : int | None, optional
-            Seeds the minibatch shuffling, by default None. The row order of
-            every epoch is that of ``fit`` with the same ``seed``.
+            Seeds the minibatch shuffling and the random draws of the
+            networks, by default None. The row order of every epoch is that
+            of ``fit`` with the same ``seed``; the network draws come from
+            one stream for the whole flow.
         marginal_init : bool, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit], for every node.
         optimizer : torch.optim.Optimizer | callable | None, optional
@@ -1117,7 +1135,6 @@ class FitMixin:
         nodes = [self.nodes[name] for name in self.order]
         side = [c for nd in nodes for c in nd._side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
-        generator = None if seed is None else torch.Generator().manual_seed(seed)
         opt = _make_optimizer(self, optimizer, learning_rate)
         _train_loop(
             self,
@@ -1130,7 +1147,7 @@ class FitMixin:
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,
-            generator=generator,
+            seed=seed,
         )
         return self
 

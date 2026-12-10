@@ -71,6 +71,14 @@ Exercised in the [classical-fitting notebook](../notebooks/classical_fit_tram_da
 and under `do=` in `experiments/triangle_mixed.py`. Every run checks that script
 against committed ground truth.
 
+The swap difference reads one shift term of an ordinal node at each row,
+also a term with context columns. Take the logit of `pmf[:, 0]` for the row
+and for the same row with the term's input set to a reference value. The
+negated difference is the shift of the row against the reference, because
+$P(Y \le 0) = \sigma(\vartheta_0 - s)$. The difference holds when no other
+term of the node reads that input. The
+[image notebook](../notebooks/image_shift.py) shows the continuous form.
+
 ## Continuous nodes: density and one fitted shift
 
 `flow.density(df, node, grid, do=...)` is the continuous counterpart of
@@ -87,6 +95,14 @@ A caution on both: the data fix a `CS` term only up to a constant, because
 that constant can move into the intercept. Compare a fitted curve to the truth
 after mean-centering both, not point by point.
 
+The swap difference reads a term that `shift_curve` cannot read, such as a
+`CS` with a context column. Take the `abduct` of a row minus the `abduct` of
+the same row with the term's input set to a reference value. The latent adds
+the shift, so the difference in the node's column is the shift of the row
+against the reference. The difference holds when no other term of the node
+reads that input. The [image notebook](../notebooks/image_shift.py) reads
+the shift of each image this way.
+
 `density` runs in the
 [classical-fitting notebook](../notebooks/classical_fit_tram_dag.py), section
 1b. `experiments/triangle.py` compares the `shift_curve` of each `CS` variant
@@ -94,9 +110,9 @@ with the true function against committed ground truth.
 
 ## The price of a complex intercept
 
-`I(...)` with parents is the flexible end of the family. The parents control
-the transform parameters, so the node can bend in ways no additive shift can
-express. The cost is that there is no single coefficient to read.
+`I(...)` with parents or context columns is the flexible end of the family.
+The parents control the transform parameters, so the node can bend in ways no
+additive shift can express. The cost is that there is no single coefficient to read.
 
 [paper-replication.md](paper-replication.md) measures that trade-off on the
 paper's triangle process, fitted once with an `LS` edge and once with a `CS`

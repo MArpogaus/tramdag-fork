@@ -19,7 +19,8 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ComplexShiftModule, ShiftModule
+from .modules import ShiftModule, TermModule
+from .networks import MLP
 from .nodes import (
     Node,
     check_columns,
@@ -78,16 +79,27 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         seed, the weights come from torch's global RNG. ``fit``,
         ``fit_jointly``, ``sample`` and ``abduct`` take their own ``seed=``.
     init : str, optional
-        Weight initialization of every linear layer (the LS weights and the
-        CI/CS/VC networks): ``"torch"`` (default, ``nn.Linear``'s
-        Kaiming-uniform), ``"glorot"`` (glorot-uniform weights, zero biases)
-        or ``"normal"`` (N(0, 0.05^2) weights and biases). A VC head's
-        output layer stays zero either way. Stored in the checkpoint.
+        Weight initialization of the linear layers that tramdag builds:
+        ``"torch"`` (default, ``nn.Linear``'s Kaiming-uniform),
+        ``"glorot"`` (glorot-uniform weights, zero biases) or ``"normal"``
+        (N(0, 0.05^2) weights and biases). The rule: a linear layer is
+        re-drawn when its direct parent is an [`MLP`][tramdag.networks.MLP]
+        or a term module. So the LS weight, every layer of an ``MLP`` (also
+        an ``MLP`` inside a user network), ``CS(net=nn.Linear)`` and a user
+        class that subclasses ``nn.Linear`` are re-drawn. Every other layer
+        of a user network keeps its weights, so its pretrained weights
+        survive. The ``nn.Linear`` of an additive CI sits in its
+        ``ModuleList`` and keeps its weights too. A custom term's layers
+        inside its own ``nn.Sequential`` or ``nn.ModuleList`` keep torch's
+        init. A VC head's output layer stays zero either way. Stored in the
+        checkpoint.
     zero_shift_networks : bool, optional
-        Zero the output layer of every ``CS`` network after ``init``, so
-        each shift starts at 0, by default ``False``. It draws no random
-        numbers, so the other weights stay those of the seed. A ``VC`` head
-        starts at zero anyway. Not stored: a checkpoint holds the weights.
+        Call ``zero_shift()`` of every shift term after ``init``, by default
+        ``False``. A ``CS`` then calls ``zero_output()`` of its network, so
+        each shift starts at 0; a user network without that method fails
+        with an ``AttributeError``. It draws no random numbers, so the other
+        weights stay those of the seed. A ``VC`` head starts at zero anyway.
+        Not stored: a checkpoint holds the weights.
 
     Attributes
     ----------
@@ -95,6 +107,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         One [`Node`][tramdag.nodes.Node] per variable, in topological order.
     order : list[str]
         The node names in topological order.
+    context : tuple[str, ...]
+        The context columns that the nodes read, see
+        [`context`][tramdag.flow.CausalFlowDAG.context].
     history : dict
         The nodes' fit histories, see
         [`history`][tramdag.flow.CausalFlowDAG.history].
@@ -123,8 +138,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         )
         if zero_shift_networks:
             for m in self.modules():
-                if isinstance(m, ComplexShiftModule):
-                    nn.init.zeros_(m.net[-1].weight)
+                if isinstance(m, ShiftModule):
+                    m.zero_shift()
         self.meta: dict = {}
         self.to(device)
 
@@ -159,13 +174,26 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         with seeded(seed, name):
             node = Node(name, self.spec[name], self._schema(name))
             if self.init != "torch":
-                for m in node.modules():
-                    if isinstance(m, nn.Linear):
+                mods = dict(node.named_modules())
+                for path, m in mods.items():
+                    owner = mods[path.rpartition(".")[0]]
+                    if isinstance(m, nn.Linear) and isinstance(
+                        owner, (MLP, TermModule)
+                    ):
                         _init_linear(m, self.init)
                 for m in node.modules():
                     if isinstance(m, ShiftModule):
                         m.post_init()
         return node
+
+    @property
+    def context(self) -> tuple[str, ...]:
+        """The context columns that the nodes read, in topological order.
+
+        Every query frame and ``sample(context=)`` carries them.
+        """
+        cols = [c for nd in self.nodes.values() for c in nd.context]
+        return tuple(dict.fromkeys(cols))
 
     @property
     def device(self) -> torch.device:
@@ -190,9 +218,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     ) -> dict[str, Tensor]:
         """DataFrame columns -> one ``(n,)`` tensor each, in the model dtype.
 
-        ``cols=None`` takes every node, in topological order. ``levels=False``
-        skips the ordinal level check, for a frame of *latents* whose columns
-        carry node names but real values.
+        ``cols=None`` takes every node, in topological order, and then the
+        context columns. ``levels=False`` skips the ordinal level check, for a
+        frame of *latents* whose columns carry node names but real values.
 
         Raises
         ------
@@ -204,9 +232,16 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             one-hot encoding would otherwise truncate 1.5 to level 1 in
             silence, or fail inside ``one_hot`` without naming the node.
         """
-        cols = self.order if cols is None else cols
+        cols = [*self.order, *self.context] if cols is None else cols
         ordinal = {n: nd.levels for n, nd in self.nodes.items() if nd.kind == "ordinal"}
-        return tensorize(df, cols, ordinal if levels else {}, self._dtype, self.device)
+        return tensorize(
+            df,
+            cols,
+            ordinal if levels else {},
+            self._dtype,
+            self.device,
+            self.context,
+        )
 
     def _to_frame(self, values: dict[str, Tensor], index=None) -> pd.DataFrame:
         """Tensors -> DataFrame; an ordinal column goes back as a level index."""
@@ -262,10 +297,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """Give the node's side columns: frozen from ``values``, else live.
 
         Training frames carry them as ordinary columns; queries recompute
-        them from the fitted flow (``ShiftModule._live_side``).
+        them from the fitted flow (``TermModule._live_side``).
         """
         out = {}
-        for m in nd.shifts.values():
+        for m in nd._term_modules():
             cols = m._side_columns()
             if all(c in values for c in cols):
                 out.update({c: values[c] for c in cols})
@@ -276,11 +311,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     def _query_side_columns(self, nd: Node) -> list[str]:
         """List the extra columns a query needs to recompute live side inputs.
 
-        These are the columns beyond ``nd.parents``: the parents of the
-        treatment nodes (which cannot be centered themselves, so one level
-        is all there is).
+        These are the columns beyond ``nd.parents``: the context columns, and
+        the parents and context columns of the treatment nodes (which cannot
+        be centered themselves, so one level is all there is).
         """
-        cols = [p for m in nd.shifts.values() for p in m._extra_columns(self)]
+        cols = [p for m in nd._term_modules() for p in m._extra_columns(self)]
         return [c for c in dict.fromkeys(cols) if c not in nd.parents]
 
     @torch.no_grad()
@@ -288,10 +323,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         r"""Give $P(\text{node} = 1 \mid \mathrm{pa})$ for a binary ordinal treatment.
 
         $P(x \le 0) = \sigma(\vartheta_0 - s)$, so the answer is
-        $\sigma(s - \vartheta_0)$. No side columns: chained centering is refused
-        by the spec, so a treatment node never carries a centered term itself.
+        $\sigma(s - \vartheta_0)$. Chained centering is refused by the spec, so
+        a treatment node's side columns are its context columns only.
         """
-        theta, shift = nd.theta_shift(nd.features(values), n)
+        theta, shift = self._theta_shift(nd, nd.features(values), values, n)
         return torch.sigmoid(shift - theta[:, 0])
 
     def _conditional(
@@ -306,12 +341,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd = self._node(node)
         do = do or {}
         self._check_do(do)
-        columns = list(nd.parents) + self._query_side_columns(nd)
+        side = self._query_side_columns(nd)
+        columns = list(nd.parents) + side
         for name in do:
             if name not in columns:
                 raise ValueError(
                     f"do key {name!r} is not a parent of node {node!r}; "
-                    f"its parents are {columns!r}"
+                    f"its parents are {list(nd.parents)!r}"
                 )
         df = df.assign(**do)
         n = len(df)
@@ -387,7 +423,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node.
+            Observations, one column per node, plus the context columns.
         nodes : list[str] | None, optional
             Sum only these nodes' contributions. A subset is exact, because
             the per-node losses are independent: ``nodes=["Y"]`` is the
@@ -421,7 +457,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node.
+            Observations, one column per node, plus the context columns.
 
         Returns
         -------
@@ -439,13 +475,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         do: dict[str, float] | None = None,
         u: pd.DataFrame | None = None,
         seed: int | None = None,
+        context: pd.DataFrame | None = None,
     ) -> pd.DataFrame:
         """Sample from the flow, with optional interventions.
 
         Parameters
         ----------
         n : int | None, optional
-            Number of samples. Ignored if ``u`` is given.
+            Number of samples. Ignored if ``u`` or ``context`` is given.
         do : dict[str, float] | None, optional
             Interventions, as ``{node: value}``. An intervened node is
             clamped and its parent dependence removed (graph mutilation).
@@ -455,6 +492,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             counterfactual.
         seed : int | None, optional
             If given, seeds the latent draw. Ignored if ``u`` is given.
+        context : pd.DataFrame | None, optional
+            Rows that hold the context columns, one draw per row. A flow
+            with context columns requires it. With ``u``, its index must
+            equal the index of ``u``.
 
         Returns
         -------
@@ -464,30 +505,25 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Raises
         ------
         ValueError
-            If both ``n`` and ``u`` are omitted, or a ``do`` value of an
-            ordinal node is not a level index.
+            If ``n``, ``u`` and ``context`` are all omitted, a flow with
+            context columns gets no ``context``, the indexes of ``u`` and
+            ``context`` differ, or a ``do`` value of an ordinal node is not a
+            level index.
+        KeyError
+            If ``context`` lacks a context column.
 
         Notes
         -----
         Under ``do``, a centered VC re-derives ``t_do - e_hat(x)``, so the
         features of a node are never cached. With ``u`` given, the result takes
-        the index of ``u``, so a counterfactual lines up with its factual row.
+        the index of ``u``, so a counterfactual lines up with its factual row;
+        with only ``context`` given, the index of ``context``. The draw holds
+        each row's context fixed; the network guide (docs/networks.md) says
+        what that means.
         """
         do = do or {}
         self._check_do(do)
-        if u is not None:
-            n = len(u)
-            u_vals = self._tensorize(u, levels=False)
-        elif n is not None:
-            gen = self._generator(seed)
-            u_vals = {
-                name: StandardLogistic.sample((n,), device=self.device, generator=gen)
-                for name in self.order
-            }
-        else:
-            raise ValueError("sample() needs n or u")
-
-        values: dict[str, Tensor] = {}
+        n, index, values, u_vals = self._sample_inputs(n, u, seed, context)
         for name in self.order:
             if name in do:
                 values[name] = torch.full(
@@ -498,7 +534,41 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             feats = nd.features(values)
             theta, shift = self._theta_shift(nd, feats, values, n)
             values[name] = nd.sample(theta, shift, u_vals[name])
-        return self._to_frame(values, index=None if u is None else u.index)
+        return self._to_frame({name: values[name] for name in self.order}, index)
+
+    def _sample_inputs(
+        self,
+        n: int | None,
+        u: pd.DataFrame | None,
+        seed: int | None,
+        context: pd.DataFrame | None,
+    ) -> tuple[int, pd.Index | None, dict[str, Tensor], dict[str, Tensor]]:
+        """Give the row count, the index, the context tensors and the latents.
+
+        The rows are those of ``u``, else of ``context``, else ``n`` fresh
+        draws without an index.
+        """
+        if self.context and context is None:
+            raise ValueError(
+                f"this flow reads the context columns {list(self.context)}; "
+                "pass sample(context=<frame>)"
+            )
+        if u is not None and context is not None and not u.index.equals(context.index):
+            raise ValueError("sample(): the index of context must equal the index of u")
+        rows = u if u is not None else context
+        if rows is not None:
+            n = len(rows)
+        elif n is None:
+            raise ValueError("sample() needs n, u or context")
+        values = {} if context is None else self._tensorize(context, list(self.context))
+        if u is not None:
+            return n, rows.index, values, self._tensorize(u, self.order, levels=False)
+        gen = self._generator(seed)
+        u_vals = {
+            name: StandardLogistic.sample((n,), device=self.device, generator=gen)
+            for name in self.order
+        }
+        return n, None if rows is None else rows.index, values, u_vals
 
     @torch.no_grad()
     def abduct(self, df: pd.DataFrame, *, seed: int | None = None) -> pd.DataFrame:
@@ -514,7 +584,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Observations, one column per node.
+            Observations, one column per node, plus the context columns.
         seed : int | None, optional
             If given, seeds the truncated draw for the ordinal nodes.
 
@@ -544,7 +614,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Rows that supply the parent values of the node.
+            Rows that supply the parent and context values of the node.
         node : str
             Name of the ordinal node.
         do : dict[str, float] | None, optional
@@ -590,7 +660,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Parameters
         ----------
         df : pd.DataFrame
-            Rows that supply the parent values of the node.
+            Rows that supply the parent and context values of the node.
         node : str
             Name of the continuous node.
         grid : array-like
