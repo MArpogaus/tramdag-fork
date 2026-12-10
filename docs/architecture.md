@@ -154,8 +154,8 @@ the context path only. `flow.spec` keeps the written form for `save`, the
 plot and equality. The topological order and `to_matrix` leave out the
 sources.
 
-The two node kinds are continuous and ordinal. The maths that differs by
-kind is an if/else in three places.
+The two modelled node kinds are continuous and ordinal. The maths that
+differs by kind is an if/else in three places.
 
 - The five `Node` methods `log_prob`, `sample`, `abduct`, `marginal_theta` and
   `encode`, plus the transform choice in `Node.__init__`.

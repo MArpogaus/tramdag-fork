@@ -71,9 +71,9 @@ such as images, that a network reads.
 - **`CNN`.** [`CNN`][tramdag.networks.CNN] reads the parents and one image
   source: `CS("img_id", net=CNN)`. Convolution blocks and global average
   pooling take an image of any size, and `dims=3` takes a volume. A bias-free
-  head reads the pooled features joined with `x`. The `init` rule of
-  [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] keeps the weights of its
-  head, because the parent of the head is the `CNN`.
+  head reads the pooled features joined with `x`. The image has the shape
+  `(n, channels, *axes)`, or `(n, *axes)` with one channel. An image with
+  more channels, such as RGB, needs `net_kwargs={"in_channels": 3}`.
 
 ## Sources
 
@@ -99,9 +99,8 @@ such as images, that a network reads.
   source column, of shape `(n, 1)`, in the dtype and on the device of the
   model. `load` returns a tensor of shape `(n, ...)` in the dtype of `x` and
   on its device, for example an image per row. It is the input transform of
-  that column, so an `input_transform` entry for a source raises. `load`
-  also runs at query time, so a random augmentation belongs in the network,
-  under `self.training`.
+  that column, so an `input_transform` entry for a source raises, and the
+  rules of [input transforms](#input-transforms) apply.
 - **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
   reads the images of the IDs from one `.npy` array, opened memory-mapped
   at each call. New images go into that file under new IDs.
@@ -109,14 +108,13 @@ such as images, that a network reads.
   importable module and define `load`. The options are the keyword
   arguments of `__init__`, assigned to `self`. A source holds options only,
   such as a path, and reads its data at each `load` call, so it pickles
-  small. A path or text column needs such a source, whose `load` maps the
-  IDs into a corpus. The class attribute `style` names a face key of
+  small. Plain values keep the spec safe for YAML, as for `net_kwargs`. A
+  path or text column needs such a source, whose `load` maps the IDs into a
+  corpus. The class attribute `style` names a face key of
   [`plot_dag`][tramdag.plots.plot_dag]; the class name gives the plot label.
 - **Every frame.** A fit frame and every query frame carry the source
   columns; a missing one raises a `KeyError` that names it. `sample` draws
-  one row per row of `sample(sources=df)`. A source of a node that is not
-  the outcome makes the queries of its descendants need that column as
-  well.
+  one row per row of `sample(sources=df)`.
 - **Names.** The key of a `CS` joins its node parents and then its sources
   with `+`, and two shift terms with the same key raise. A name holds no
   `.`, because a module name cannot.
@@ -124,7 +122,8 @@ such as images, that a network reads.
   `{"kind": "source", "source": <class>, "options": {...}}`, with the name of
   a built-in class or the import path of any other. So a spec with sources
   has a YAML form. `ImageSourceNode` holds the absolute `data_path`, so a
-  loaded checkpoint reads the images from that path.
+  loaded checkpoint reads the images from that path. The flow holds the
+  sources, so `Node.save` refuses a node that reads one; save the flow.
 - **Plots.** `plot_dag` draws a source as a dashed box.
   [`to_matrix`][tramdag.flow.CausalFlowDAG.to_matrix] shows the nodes only.
 - **An example.** The [image notebook](../notebooks/image_shift.py) fits an
@@ -138,7 +137,8 @@ such as images, that a network reads.
   one transform per parent, as a mapping from parent name to transform. A
   parent that the mapping does not name stays raw. A key that is not a
   network input of the term raises a `ValueError` at construction. A source
-  takes no transform: its `load` is its transform.
+  takes no transform: its `load` is its transform. So a term that reads
+  sources only refuses the plain form.
 - **Ordinal inputs.** An ordinal parent enters one-hot and takes no
   transform. The mapping ignores its key, as the plain form ignores it.
 - **The statistics.** The first fit freezes the statistics of each input

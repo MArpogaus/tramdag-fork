@@ -70,8 +70,8 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
     flow : CausalFlowDAG
         The fitted flow.
     df : pd.DataFrame
-        Observations. Must contain the node, its parents, its context
-        columns, and the propensity inputs of centered VC terms.
+        Observations. Must contain the node, its parents, its sources, and
+        the propensity inputs of centered VC terms.
     node : str
         Name of the node whose coefficients are scored.
 

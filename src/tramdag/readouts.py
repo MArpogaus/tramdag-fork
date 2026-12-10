@@ -70,7 +70,7 @@ class ReadoutsMixin:
         if term.parents != (parent,):
             raise ValueError(
                 f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
-                "of a term that reads exactly one parent"
+                "of a term that reads exactly one node parent and no source"
             )
         if self.spec[parent].kind == "ordinal":
             raise ValueError(
@@ -206,7 +206,7 @@ class ReadoutsMixin:
             contributions. Must contain every parent and source of
             the intercept.
         node : str
-            Name of a node whose intercept term has parents or context
+            Name of a node whose intercept term has parents or sources
             columns.
 
         Returns
@@ -228,8 +228,7 @@ class ReadoutsMixin:
             If ``node`` is unknown, or if a parent or source of the
             intercept is missing from ``df``.
         ValueError
-            If the node's intercept term has no parents and no context
-            columns.
+            If the node's intercept term has no parents and no sources.
 
         Notes
         -----
