@@ -125,7 +125,7 @@ def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
     try:
         return np.ascontiguousarray(df[c].to_numpy(dtype=float))
     except (TypeError, ValueError) as err:
-        hint = "; give each image one fixed integer ID" if c in context else ""
+        hint = "; give each row one fixed integer ID" if c in context else ""
         raise ValueError(f"column {c!r} is not numeric: {err}{hint}") from err
 
 
@@ -146,8 +146,8 @@ def tensorize(
     """DataFrame columns -> one ``(n,)`` tensor each, in ``dtype`` on ``device``.
 
     A column named in ``levels`` is checked to hold level indices first,
-    any other column to hold finite values. A column named in ``context``
-    must hold integers that ``dtype`` holds exactly, such as image IDs.
+    any other column to hold finite values. A column named in ``context``,
+    a source, must hold integers that ``dtype`` holds exactly, such as image IDs.
 
     Raises
     ------
@@ -618,7 +618,17 @@ class Node(NodeFitMixin, nn.Module):
         ----------
         path : str | Path
             Target file. Parent directories are created when missing.
+
+        Raises
+        ------
+        ValueError
+            If the node reads sources: its flow holds them, so save the flow.
         """
+        if self.context:
+            raise ValueError(
+                f"node {self.name!r} reads the sources {list(self.context)}, which "
+                "its flow holds; save the flow with CausalFlowDAG.save"
+            )
         write_checkpoint(
             path,
             {

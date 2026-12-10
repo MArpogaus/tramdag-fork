@@ -46,11 +46,9 @@ INPUT_TRANSFORMS = ("minmax", "standardize")
 def _wire_class(name: str, base: type, noun: str) -> type:
     """Give the class that a serialized ``term:`` or ``source:`` entry names.
 
-    A bare name is an attribute of the module that defines ``base``: the
-    paper's symbols and the class names of the terms, or the built-in
-    sources. A dotted path ``my.pkg.module.ClassName`` is imported, which is
-    how a custom term or source travels through a checkpoint. ``noun`` names
-    the entry in the errors.
+    A bare name is an attribute of the module that defines ``base``. A dotted
+    path ``my.pkg.module.ClassName`` is imported, which is how a custom term or
+    source travels through a checkpoint. ``noun`` names the entry in errors.
 
     Raises
     ------
@@ -121,7 +119,8 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
     ------
     ValueError
         If the term reads a source through the default ``MLP``, which reads
-        the node parents only, or its ``input_transform`` names a source.
+        the node parents only, its ``input_transform`` names a source, or
+        it reads sources only and carries the plain ``input_transform``.
     """
     read = [p for p in term.parents if spec[p].kind == "source"]
     if read and term.net is MLP:
@@ -129,13 +128,17 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
             f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
             "needs its own net=; the default MLP reads the node parents only"
         )
-    mapping = term.input_transform if isinstance(term.input_transform, dict) else {}
+    value = term.input_transform
     for p in read:
-        if p in mapping:
+        if isinstance(value, dict) and p in value:
             raise ValueError(
                 f"node {name!r}: input_transform names the source {p!r}; the "
                 "load() of the source is its transform"
             )
+    if read and len(read) == len(term.parents) and not isinstance(value, dict | None):
+        raise ValueError(
+            f"node {name!r}: a term of sources only takes no input_transform"
+        )
 
 
 def _nested(value, seq: type):
@@ -158,15 +161,18 @@ def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
     return cls, (preset | kwargs if cls is MLP else kwargs)
 
 
+def _wire_name(cls: type, name: str, home: str) -> str:
+    """Give ``name`` when the module ``home`` holds ``cls`` under it, else its path."""
+    if getattr(sys.modules[home], name, None) is cls:
+        return name
+    return f"{cls.__module__}.{cls.__name__}"
+
+
 def _serialized_source(node: SourceNode) -> dict:
     """Give one source's wire entry: its class name or import path, its options."""
     cls = type(node)
-    is_builtin = getattr(sys.modules[SourceNode.__module__], cls.__name__, None) is cls
-    return {
-        "kind": node.kind,
-        "source": cls.__name__ if is_builtin else f"{cls.__module__}.{cls.__name__}",
-        "options": _nested(dict(vars(node)), list),
-    }
+    name = _wire_name(cls, cls.__name__, SourceNode.__module__)
+    return {"kind": node.kind, "source": name, "options": _nested(vars(node), list)}
 
 
 def _serialized(term: Term) -> dict:
@@ -179,13 +185,11 @@ def _serialized(term: Term) -> dict:
     """
     options = term.options()
     parents = options.pop("parents")
-    cls = type(term)
-    is_builtin = getattr(sys.modules[__name__], term.name, None) is cls
     net = options.get("net")
     if isinstance(net, type):
         options["net"] = f"{net.__module__}.{net.__name__}"
     return {
-        "term": term.name if is_builtin else f"{cls.__module__}.{cls.__name__}",
+        "term": _wire_name(type(term), term.name, __name__),
         "parents": list(parents),
         "options": _nested(options, list),
     }
@@ -312,7 +316,7 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
             if spec[p].kind == "source" and not term.reads_sources:
                 raise ValueError(
                     f"node {name!r}: {term.name} cannot read the source {p!r}; "
-                    "only CI and CS read sources"
+                    "only a joint CI and a CS read sources"
                 )
         term.check(name, spec)
         for p in term.edge_parents:
@@ -449,13 +453,16 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
         edge-owning term, a VC treatment is unsupported, a source breaks a
         rule of the sources, or the graph has a cycle.
     """
-    read = {p for node in spec.values() for p in node_parents(node)}
+    sources = [name for name, node in spec.items() if node.kind == "source"]
+    for name in sources:
+        if spec[name].terms:
+            raise ValueError(f"the source {name!r} takes no terms and no parents")
     for name, node in spec.items():
         if node.kind != "source":
             _check_node(name, node, spec)
-        elif node.terms:
-            raise ValueError(f"the source {name!r} takes no terms and no parents")
-        elif name not in read:
+    read = {p for node in spec.values() for p in node_parents(node)}
+    for name in sources:
+        if name not in read:
             raise ValueError(f"no term reads the source {name!r}; drop it or read it")
     return _topological_order(spec)
 
@@ -600,8 +607,9 @@ class Term:
         ``parents[0]`` is the treatment ``t`` and the rest are the effect modifiers;
         every other built-in term's parents all own their edges.
     reads_sources : bool
-        Whether a parent of the term may be a source. ``I`` and ``CS`` say
-        yes; ``LS``, ``VC`` and a custom term by default say no.
+        Whether a parent of the term may be a source. A joint ``I`` and a
+        ``CS`` say yes; ``LS``, ``VC``, an additive ``I`` and a custom term
+        by default say no.
     context : tuple[str, ...]
         The source parents, which the flow moves out of ``parents`` on its
         copy of the term; empty in a written spec.
@@ -788,7 +796,6 @@ class Intercept(Term):
 
     name = "I"
     module = staticmethod(intercept_module)
-    reads_sources = True
 
     def __init__(
         self,
@@ -844,16 +851,15 @@ class Intercept(Term):
         Raises
         ------
         ValueError
-            If a source meets the default ``MLP``, an ``input_transform``
-            entry or ``allow_interaction=False``.
+            If a source meets the default ``MLP`` or an ``input_transform``
+            that it cannot take.
         """
         _check_source_reader(name, self, spec)
-        for p in self.parents:
-            if not self.allow_interaction and spec[p].kind == "source":
-                raise ValueError(
-                    f"node {name!r}: CI(..., allow_interaction=False) cannot "
-                    f"read the source {p!r}; read it in a joint CI or in a CS"
-                )
+
+    @property
+    def reads_sources(self) -> bool:
+        """Say yes for a joint intercept; an additive one has one net per parent."""
+        return self.allow_interaction
 
     @property
     def classical(self) -> bool:
@@ -971,7 +977,7 @@ class ComplexShift(Term):
         ------
         ValueError
             If a source meets the default ``MLP`` or an ``input_transform``
-            entry.
+            that it cannot take.
         """
         _check_source_reader(name, self, spec)
 

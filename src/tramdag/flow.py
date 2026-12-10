@@ -85,9 +85,10 @@ def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
     out.parents = tuple(p for p in term.parents if p not in sources)
     out.context = read
     value = term.input_transform
-    mapping = value if isinstance(value, dict) else {}
-    if value is not None and not mapping:
-        mapping = dict.fromkeys(out.parents, value)
+    if isinstance(value, dict):
+        mapping = value
+    else:
+        mapping = {} if value is None else dict.fromkeys(out.parents, value)
     out.input_transform = mapping | {s: partial(_load, sources[s]) for s in read}
     return out
 

@@ -201,7 +201,10 @@ def test_do_on_a_source_raises_with_the_sources_hint():
 @pytest.mark.parametrize(
     ("terms", "match"),
     [
-        (lambda: LS("c"), r"LS cannot read the source 'c'; only CI and CS read"),
+        (
+            lambda: LS("c"),
+            r"LS cannot read the source 'c'; only a joint CI and a CS read",
+        ),
         (lambda: LS("x") + VC("c", t="x"), r"VC cannot read the source 'c'"),
         (lambda: CS("c"), r"reads the source\(s\) \['c'\] and needs its own net="),
         (lambda: CI("c"), r"reads the source\(s\) \['c'\] and needs its own net="),
@@ -211,12 +214,17 @@ def test_do_on_a_source_raises_with_the_sources_hint():
         ),
         (
             lambda: CI("x", "c", allow_interaction=False, net=_CatMLP),
-            r"allow_interaction=False\) cannot read the source 'c'",
+            r"I cannot read the source 'c'; only a joint CI and a CS",
         ),
         (
             lambda: CI("c", net=_CatMLP) + CS("x", "c", net=_CatMLP),
             r"parent 'c' appears in more than one term",
         ),
+        (
+            lambda: CS("c", net=_CtxLinear, input_transform="minmax"),
+            r"a term of sources only takes no input_transform",
+        ),
+        (lambda: CS("cc", net=_CtxLinear), r"unknown parent 'cc'"),
     ],
 )
 def test_a_term_refuses_a_source_it_cannot_read(terms, match):
@@ -227,6 +235,27 @@ def test_a_term_refuses_a_source_it_cannot_read(terms, match):
     }
     with pytest.raises(ValueError, match=match):
         CausalFlowDAG(spec)
+
+
+def test_a_plain_or_empty_transform_reaches_the_parents_only():
+    """The plain form transforms the node parent; an empty mapping none."""
+    df = _frame(40)
+    for value, want in [("minmax", ("x", "c")), ({}, ("c",))]:
+        spec = {
+            "c": ColumnSourceNode(),
+            "x": ContinuousNode(),
+            "y": ContinuousNode(CS("x", "c", net=_CatMLP, input_transform=value)),
+        }
+        flow = CausalFlowDAG(spec, seed=0)
+        flow.fit(df, epochs=1, batch_size=40, seed=0)
+        assert flow.nodes["y"].shifts["x+c"].input_transform.cols == want
+
+
+def test_node_save_refuses_a_node_that_reads_a_source(tmp_path):
+    flow, _ = _twins()
+    with pytest.raises(ValueError, match=r"node 'y' reads the sources \['c'\]"):
+        flow.nodes["y"].save(tmp_path / "y.pt")
+    flow.nodes["x"].save(tmp_path / "x.pt")
 
 
 def test_an_unread_source_and_a_source_with_terms_are_refused():
