@@ -418,7 +418,7 @@ def _fit_legend(fig, ax) -> None:
     leg = ax.get_legend()
     if leg is None:
         return
-    width = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.2
+    width = leg.get_window_extent().width / fig.dpi + 0.2
     fig.set_figwidth(max(fig.get_figwidth(), width))
 
 

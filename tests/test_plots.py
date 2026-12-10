@@ -42,6 +42,12 @@ def _every_term_spec():
     }
 
 
+def _layout_names(spec):
+    from tramdag.plots import _layout
+
+    return _layout(spec)[0]
+
+
 # %% public functions ------------------------------------------------------------------
 def test_plot_dag_draws_every_node_and_edge():
     """One patch per node, one arrow per edge, a label per edge, a legend."""
@@ -389,12 +395,21 @@ def test_a_source_class_names_its_face(key, face):
     plt.close("all")
 
 
-def _layout_names(spec):
-    from tramdag.plots import _layout
+@pytest.mark.parametrize("backend", ["svg", "pdf"])
+def test_plot_dag_draws_on_a_vector_backend(backend):
+    """A new figure measures its legend on a backend without an Agg canvas."""
+    import matplotlib.pyplot as plt
 
-    return _layout(spec)[0]
+    plt.switch_backend(backend)
+    try:
+        ax = plot_dag({"x": ContinuousNode(), "y": ContinuousNode(LS("x"))})
+        assert ax.get_legend() is not None
+    finally:
+        plt.close("all")
+        plt.switch_backend("Agg")
 
 
+# %% public classes --------------------------------------------------------------------
 class ScanSourceNode(SourceNode):
     """A source type that no plot code names."""
 
@@ -403,6 +418,7 @@ class ScanSourceNode(SourceNode):
         return x
 
 
+# %% private classes -------------------------------------------------------------------
 class _Net(torch.nn.Module):
     def __init__(self, n_in, n_out):
         super().__init__()
