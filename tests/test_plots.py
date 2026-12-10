@@ -8,12 +8,28 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 
 mpl.use("Agg")
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode, plot_dag
+from tramdag import (
+    CI,
+    CS,
+    LS,
+    VC,
+    CausalFlowDAG,
+    ContinuousNode,
+    OrdinalNode,
+    SourceNode,
+    plot_dag,
+)
 from tramdag.callbacks import EarlyStopping
-from tramdag.plots import plot_marginals, plot_training, plot_varying_coefficients
+from tramdag.plots import (
+    STYLES,
+    plot_marginals,
+    plot_training,
+    plot_varying_coefficients,
+)
 
 
 # %% private functions -----------------------------------------------------------------
@@ -305,3 +321,72 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
             if other is not edge:
                 gap = np.hypot(*(_arc(pos, other, other_bulge, along) - at).T).min()
                 assert gap > 0.2, (edge[:2], other[:2])
+
+
+@pytest.mark.parametrize("style", ["light", "dark"])
+def test_plot_dag_draws_a_source_of_any_type_by_its_family(style):
+    """A source type that the plot does not know draws dashed, in the source
+    face, with its label and a legend entry; its edges keep the term styles.
+    """
+    import matplotlib.pyplot as plt
+
+    spec = {
+        "scan": ScanSourceNode(),
+        "x": ContinuousNode(),
+        "z": ContinuousNode(),
+        "y": ContinuousNode(CS("x", "scan", net=_Net) + LS("z")),
+    }
+    ax = plot_dag(spec, style=style)
+    texts = {t.get_text() for t in ax.texts}
+    assert {"scan", "scan · given", "CS joint", "LS"} <= texts
+    source = ax.patches[list(_layout_names(spec)).index("scan")]
+    assert source.get_linestyle() == "--"
+    face = mpl.colors.to_rgba(STYLES[style]["node_face"]["source"])
+    assert source.get_facecolor() == face
+    others = [p for p in ax.patches[: len(spec)] if p is not source]
+    assert all(p.get_linestyle() != "--" for p in others)
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend[-1] == (
+        "given: held fixed in every query; causes and links to other nodes not modelled"
+    )
+    plt.close("all")
+
+
+@pytest.mark.parametrize(
+    ("key", "face"), [("ordinal", "ordinal"), ("nope", "source"), (None, "source")]
+)
+def test_a_source_class_names_its_face(key, face):
+    import matplotlib.pyplot as plt
+
+    cls = type("KeySourceNode", (ScanSourceNode,), {"style": key})
+    spec = {"k": cls(), "y": ContinuousNode(CS("k", net=_Net))}
+    ax = plot_dag(spec)
+    patch = ax.patches[list(_layout_names(spec)).index("k")]
+    assert patch.get_facecolor() == mpl.colors.to_rgba(
+        STYLES["light"]["node_face"][face]
+    )
+    assert "key · given" in {t.get_text() for t in ax.texts}
+    plt.close("all")
+
+
+def _layout_names(spec):
+    from tramdag.plots import _layout
+
+    return _layout(spec)[0]
+
+
+class ScanSourceNode(SourceNode):
+    """A source type that no plot code names."""
+
+    def load(self, x):
+        """Give ``x``."""
+        return x
+
+
+class _Net(torch.nn.Module):
+    def __init__(self, n_in, n_out):
+        super().__init__()
+        self.fc = torch.nn.Linear(n_in + 1, n_out, bias=False)
+
+    def forward(self, x, scan):
+        return self.fc(torch.cat([x, scan], dim=1))

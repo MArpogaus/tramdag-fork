@@ -39,10 +39,15 @@ class SourceNode:
         ``"source"``, the family of the spec entry.
     terms : tuple
         Empty: a source has no parents and no terms.
+    style : str | None
+        The key of the face in the ``node_face`` mapping of a
+        [`plot_dag`][tramdag.plots.plot_dag] style. ``None``, or a key that
+        the style does not hold, draws the face of all sources.
     """
 
     kind = "source"
     terms = ()
+    style: str | None = None
 
     def __init_subclass__(cls, **kwargs):
         """Refuse a source class that does not define ``load``."""
@@ -66,6 +71,11 @@ class SourceNode:
             on its device.
         """
         raise NotImplementedError
+
+    @property
+    def label(self) -> str:
+        """The plot label: the class name without ``SourceNode``, then ``· given``."""
+        return f"{type(self).__name__.removesuffix('SourceNode').lower()} · given"
 
     def __eq__(self, other):
         """Compare the class and the options."""

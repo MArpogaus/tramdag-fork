@@ -29,7 +29,7 @@ STYLES = {
         text="black",
         muted="0.4",
         node_edge="0.3",
-        node_face={"continuous": "#e3f2fd", "ordinal": "#fff3e0"},
+        node_face={"continuous": "#e3f2fd", "ordinal": "#fff3e0", "source": "#eeeeee"},
         edge={"LS": "0.25", "CS": "C0", "CI": "C1", "VC": "C3", "VC modifier": "C3"},
         label_box="white",
         font_scale=1.0,
@@ -38,7 +38,7 @@ STYLES = {
         text="white",
         muted="0.75",
         node_edge="0.8",
-        node_face={"continuous": "#1e3a5f", "ordinal": "#5c3d14"},
+        node_face={"continuous": "#1e3a5f", "ordinal": "#5c3d14", "source": "#3c4043"},
         edge={
             "LS": "0.85",
             "CS": "#4fc3f7",
@@ -50,6 +50,10 @@ STYLES = {
         font_scale=1.0,
     ),
 }
+NODE_BOX = {"ordinal": "round,pad=0.0,rounding_size=0.12", "source": "square,pad=0.0"}
+SOURCE_LEGEND = (
+    "given: held fixed in every query; causes and links to other nodes not modelled"
+)
 NODE_H, ROW_DY = 0.56, 1.1
 INCH_PER_UNIT = 0.9
 BULGE = 0.5
@@ -96,10 +100,20 @@ def _node_width(name: str, node: NodeSpec | None, scale: float) -> float:
 
 
 def _kind_label(node: NodeSpec) -> str:
-    """Give the node's kind sub-label."""
+    """Give the node's kind sub-label; a source gives its own ``label``."""
+    if node.kind == "source":
+        return node.label
     return (
         "continuous" if node.kind == "continuous" else f"ordinal · {node.levels} levels"
     )
+
+
+def _node_face(node, st: dict) -> str:
+    """Give the face of a node's kind; a source may name its own key in ``style``."""
+    faces = st["node_face"]
+    if node.kind == "source":
+        return faces.get(node.style, faces["source"])
+    return faces[node.kind]
 
 
 def _layout(
@@ -115,7 +129,8 @@ def _layout(
     """
     layer_dx = max(_node_width(n, spec[n], scale) for n in spec) + 1.0
     row_dy = ROW_DY + NODE_H * (scale - 1)
-    order = validate_and_sort(spec)
+    sources = [n for n, node in spec.items() if node.kind == "source"]
+    order = sources + validate_and_sort(spec)
     depth: dict[str, int] = {}
     for name in order:
         depth[name] = 1 + max((depth[p] for p in node_parents(spec[name])), default=-1)
@@ -155,20 +170,21 @@ def _draw_node(
     x, y = xy
     w = _node_width(name, node if node_kind else None, scale)
     h = NODE_H * scale
-    face, edge = st["node_face"][node.kind], st["node_edge"]
-    if node.kind == "ordinal":
+    face, edge = _node_face(node, st), st["node_edge"]
+    if node.kind == "continuous":
+        patch = Ellipse((x, y), w, h, fc=face, ec=edge, zorder=3)
+    else:
         patch = FancyBboxPatch(
             (x - w / 2, y - h / 2),
             w,
             h,
-            boxstyle="round,pad=0.0,rounding_size=0.12",
+            boxstyle=NODE_BOX[node.kind],
             fc=face,
             ec=edge,
             lw=1.2,
+            ls="--" if node.kind == "source" else "-",
             zorder=3,
         )
-    else:
-        patch = Ellipse((x, y), w, h, fc=face, ec=edge, zorder=3)
     ax.add_patch(patch)
     fs = st["font_scale"]
     name_y = y + 0.06 * scale if node_kind else y
@@ -371,12 +387,17 @@ def _limits(spec, pos, bulges, scale: float) -> tuple[float, float, float, float
     )
 
 
-def _legend(ax, names: set[str], st: dict) -> None:
+def _legend(ax, names: set[str], st: dict, sources: bool) -> None:
+    """Add a legend of the edge kinds in ``names``, and with ``sources`` of a source."""
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
     handles = [
         Line2D([], [], label=e, **_edge_style(e, st)) for e in EDGE_STYLE if e in names
     ]
+    if sources:
+        face = st["node_face"]["source"]
+        handles.append(Patch(fc=face, ec=st["node_edge"], ls="--", label=SOURCE_LEGEND))
     if handles:
         leg = ax.legend(
             handles=handles,
@@ -484,6 +505,10 @@ def plot_dag(
 
     Layers run left to right, a node one layer past its parents. Continuous
     nodes are ellipses, ordinal nodes rounded boxes with their level count.
+    A source is a dashed box in the face ``node_face["source"]``, or in the
+    face that its class names in ``style``, with its ``label``. A legend
+    entry says that the spec does not model its causes and its links to the
+    other nodes.
     Each edge is drawn by the term that owns it: ``LS`` thin gray, ``CS`` thick
     blue, a complex intercept (``CI``) dashed orange, a ``VC`` treatment edge
     red; a multi-parent CS/CI is labelled ``joint``. A VC modifier is a dotted
@@ -501,7 +526,7 @@ def plot_dag(
 
     Parameters
     ----------
-    spec_or_flow : dict[str, NodeSpec] | CausalFlowDAG
+    spec_or_flow : dict[str, NodeSpec | SourceNode] | CausalFlowDAG
         The DAG to draw. A flow draws its ``spec``.
     labels : bool, optional
         Write the term name on each edge, by default True.
@@ -515,7 +540,8 @@ def plot_dag(
     style : str | dict | None, optional
         ``"light"`` (default) or ``"dark"``, or a dict over the light preset
         with any of the keys of ``tramdag.plots.STYLES["light"]``: ``text``,
-        ``muted``, ``node_edge``, ``node_face`` (per kind), ``edge`` (per
+        ``muted``, ``node_edge``, ``node_face`` (per kind, and ``"source"``
+        for the sources), ``edge`` (per
         term), ``label_box`` (``None`` for no box) and ``font_scale``.
     ax : matplotlib.axes.Axes | None, optional
         Draw into this axes; by default a new figure sized to the layout.
@@ -576,7 +602,7 @@ def plot_dag(
         _draw_modifier(ax, patches, pos_all, edge, bulge, st)
     if legend:
         names = {e for _, _, e, _ in bulges} | ({"VC modifier"} if mods else set())
-        _legend(ax, names, st)
+        _legend(ax, names, st, any(n.kind == "source" for n in spec.values()))
     ax.set_xlim(x_lo, x_hi)
     ax.set_ylim(y_lo, y_hi)
     ax.set_aspect("equal")
