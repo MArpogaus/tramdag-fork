@@ -286,6 +286,64 @@ def test_vc_reads_the_context_of_its_treatment_node():
     assert np.isfinite(flow.log_prob(df.drop(columns="e"))).all()
 
 
+def _tensors(df, cols):
+    return {c: torch.tensor(df[c].to_numpy(), dtype=torch.float32) for c in cols}
+
+
+def test_context_columns_reach_the_net_in_the_order_written():
+    """A net that reads two context columns asymmetrically sees them in the
+    order of ``context=``, whatever the order in the frame.
+    """
+    df = pd.DataFrame(
+        {"x": np.arange(6.0), "c1": np.arange(6.0), "c2": np.arange(6.0)[::-1] * 7}
+    )
+    spec = {
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CS(context=["c2", "c1"], net=_Weighted)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    shift = flow.nodes["y"].shifts["c2+c1"]
+    feats = _tensors(df[["c1", "c2"]], ["c1", "c2"])
+    got = shift.shift_value(flow.nodes["y"], feats)
+    np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
+
+
+def test_a_mapping_transforms_a_parent_and_a_context_column_each():
+    """A mapping over a parent and a context column applies each kind to its
+    own column, in the term's column order (parents, then context), whatever
+    the order of the mapping.
+    """
+    df = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 4.0, 9.0],
+            "c": [10.0, 20.0, 30.0, 70.0],
+            "y": [0.0, 1.0, 2.0, 3.0],
+        }
+    )
+    spec = {
+        "x": ContinuousNode(),
+        "y": ContinuousNode(
+            CS(
+                "x",
+                context=["c"],
+                net=_Echo,
+                input_transform={"c": "standardize", "x": "minmax"},
+            )
+        ),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(df)
+    node = flow.nodes["y"]
+    shift = node.shifts["x+c"]
+    feats = _tensors(df, ["x", "c"])
+    shift.shift_value(node, node.features(feats) | {"c": feats["c"]})
+    assert tuple(shift.input_transform.cols) == ("x", "c")
+    x, c = shift.net.seen
+    xv, cv = feats["x"], feats["c"]
+    np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))
+    np.testing.assert_allclose(c[:, 0], (cv - cv.mean()) / cv.std())
+
+
 # %% private classes -------------------------------------------------------------------
 class _CtxLinear(nn.Module):
     """Read the one context column through a bias-free linear layer."""
@@ -320,3 +378,26 @@ class _Shapes(nn.Module):
     def forward(self, x, *context):
         self.seen.append((tuple(x.shape), [tuple(c.shape) for c in context]))
         return self.fc(context[0].reshape(len(x), -1)[:, :1])
+
+
+class _Weighted(nn.Module):
+    """Give ``c_first + 10 * c_second``: swapping the columns changes it."""
+
+    def __init__(self, n_in, n_out):
+        super().__init__()
+
+    def forward(self, x, first, second):
+        return first + 10 * second
+
+
+class _Echo(nn.Module):
+    """Keep the inputs it gets; give zeros."""
+
+    def __init__(self, n_in, n_out):
+        super().__init__()
+        self.fc = nn.Linear(1, n_out, bias=False)
+        self.seen = ()
+
+    def forward(self, x, c):
+        self.seen = (x, c)
+        return self.fc(c) * 0
