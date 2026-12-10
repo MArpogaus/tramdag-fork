@@ -67,7 +67,7 @@ class ReadoutsMixin:
             )
         term = nd.shifts[parent]
         inputs = (*term.parents, *term.context)
-        if term.context or term.parents != (parent,):
+        if term.parents != (parent,):
             raise ValueError(
                 f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
                 "of a term that reads exactly one parent"
