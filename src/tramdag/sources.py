@@ -1,11 +1,11 @@
 """Sources: given inputs outside the DAG, such as images, that a term reads.
 
 A source is a spec entry next to the modelled nodes. It is not in the
-likelihood, and the flow never samples or abducts it: every query reads it
+likelihood, and the flow never samples or abducts it. Every query reads it
 from the data frame and holds it fixed. A ``CI`` or a ``CS`` names it as a
 parent, and its network gets ``load(x)`` of the source column. The network
 guide (docs/networks.md) holds the contract of ``load`` and how to add a
-source type; the model guide (docs/model.md) says what a query then means.
+source type. The model guide (docs/model.md) says what a query then means.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -25,8 +25,8 @@ __all__ = ["ImageSourceNode", "SourceNode"]
 class SourceNode:
     """A given input outside the DAG; each source type is a subclass.
 
-    A source is plain data, as a term is: its options are the keyword
-    arguments of ``__init__``, assigned to ``self``, so equality, copies,
+    A source is plain data, as a term is. Its options are the keyword
+    arguments of ``__init__``, assigned to ``self``. So equality, copies,
     pickling and [`spec_to_dict`][tramdag.spec.spec_to_dict] read
     ``vars()``. A source holds options only, such as a file path, and reads
     its data at each ``load`` call. A subclass defines

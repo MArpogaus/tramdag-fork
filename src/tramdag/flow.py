@@ -73,8 +73,8 @@ def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
     """Give the term with its source parents moved into its context path.
 
     A term without source parents comes back as it is. Otherwise a copy
-    keeps the other parents and reads the sources as ``context``, each
-    through the ``load`` of its source as the input transform of its column.
+    keeps the other parents. The copy reads each source as ``context``, and
+    the ``load`` of that source is the input transform of its column.
     The plain form of ``input_transform`` becomes one mapping entry per
     remaining parent.
     """

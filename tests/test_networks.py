@@ -21,15 +21,6 @@ from tramdag.networks import ACTIVATIONS, CNN, MLP
 from tramdag.spec import spec_from_dict, spec_to_dict
 
 
-# %% private functions -----------------------------------------------------------------
-def _image_data(n, seed, g):
-    r = np.random.default_rng(seed)
-    age = r.normal(60.0, 10.0, n)
-    img_id = r.integers(len(g), size=n)
-    y = r.logistic(size=n) - 0.05 * age - g[img_id]
-    return pd.DataFrame({"age": age, "img_id": img_id, "y": y})
-
-
 # %% public functions ------------------------------------------------------------------
 def test_cnn_recovers_a_known_image_shift(tmp_path):
     """The image shift ``g = 1.5 * mean brightness`` of 30 images comes back
@@ -234,6 +225,14 @@ def test_a_vc_with_a_user_net_starts_at_beta0(init):
 
 
 # %% private functions -----------------------------------------------------------------
+def _image_data(n, seed, g):
+    r = np.random.default_rng(seed)
+    age = r.normal(60.0, 10.0, n)
+    img_id = r.integers(len(g), size=n)
+    y = r.logistic(size=n) - 0.05 * age - g[img_id]
+    return pd.DataFrame({"age": age, "img_id": img_id, "y": y})
+
+
 def _user_spec():
     return {
         "a": ContinuousNode(),
