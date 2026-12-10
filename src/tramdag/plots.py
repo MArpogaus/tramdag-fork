@@ -52,7 +52,7 @@ STYLES = {
 }
 NODE_BOX = {"ordinal": "round,pad=0.0,rounding_size=0.12", "source": "square,pad=0.0"}
 SOURCE_LEGEND = (
-    "given: held fixed in every query; causes and links to other nodes not modelled"
+    "given: held fixed in every query;\ncauses and links to other nodes not modelled"
 )
 NODE_H, ROW_DY = 0.56, 1.1
 INCH_PER_UNIT = 0.9
@@ -120,6 +120,8 @@ def _layout(
     spec: dict[str, NodeSpec], scale: float = 1.0
 ) -> tuple[dict[str, tuple[float, float]], float]:
     """Layered left-to-right positions: a node sits one layer past its parents.
+
+    The sources come first, in the first layer.
 
     Within a layer the nodes follow their parents' mean row (one barycenter
     sweep), which keeps most edges short and uncrossed on the DAGs this
@@ -411,6 +413,15 @@ def _legend(ax, names: set[str], st: dict, sources: bool) -> None:
             text.set_color(st["text"])
 
 
+def _fit_legend(fig, ax) -> None:
+    """Widen a new figure to its legend, so the legend does not squeeze the axes."""
+    leg = ax.get_legend()
+    if leg is None:
+        return
+    width = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.2
+    fig.set_figwidth(max(fig.get_figwidth(), width))
+
+
 def _marginal_panel(panel, name: str, node, df, sample, colors) -> None:
     """Draw one node's observed against sampled marginal into ``panel``.
 
@@ -603,6 +614,8 @@ def plot_dag(
     if legend:
         names = {e for _, _, e, _ in bulges} | ({"VC modifier"} if mods else set())
         _legend(ax, names, st, any(n.kind == "source" for n in spec.values()))
+        if created:
+            _fit_legend(ax.figure, ax)
     ax.set_xlim(x_lo, x_hi)
     ax.set_ylim(y_lo, y_hi)
     ax.set_aspect("equal")

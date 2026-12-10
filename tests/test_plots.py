@@ -347,8 +347,28 @@ def test_plot_dag_draws_a_source_of_any_type_by_its_family(style):
     assert all(p.get_linestyle() != "--" for p in others)
     legend = [t.get_text() for t in ax.get_legend().get_texts()]
     assert legend[-1] == (
-        "given: held fixed in every query; causes and links to other nodes not modelled"
+        "given: held fixed in every query;\n"
+        "causes and links to other nodes not modelled"
     )
+    plt.close("all")
+
+
+def test_a_wide_source_legend_does_not_squeeze_a_small_dag():
+    """A new figure grows to its legend, so the legend lies inside it."""
+    import matplotlib.pyplot as plt
+
+    spec = {
+        "scan": ScanSourceNode(),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CI("x") + CS("scan", net=_Net)),
+    }
+    ax = plot_dag(spec)
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    legend = ax.get_legend().get_window_extent(renderer)
+    assert legend.x0 >= 0
+    assert legend.x1 <= fig.bbox.width
     plt.close("all")
 
 
