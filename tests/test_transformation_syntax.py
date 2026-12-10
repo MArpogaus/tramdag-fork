@@ -23,6 +23,11 @@ def _state_dicts_equal(a, b):
 # %% public functions ------------------------------------------------------------------
 
 
+def test_si_refuses_context_columns():
+    with pytest.raises(ValueError, match=r"SI\(\) takes no inputs.*CI\(context="):
+        SI(context=["c"])
+
+
 def test_sum_list_and_mixed_forms_are_identical():
     reference = ContinuousNode([I("x1"), LS("x2")])
     assert ContinuousNode(I("x1") + LS("x2")) == reference

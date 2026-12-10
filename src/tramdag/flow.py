@@ -341,12 +341,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd = self._node(node)
         do = do or {}
         self._check_do(do)
-        columns = list(nd.parents) + self._query_side_columns(nd)
+        side = self._query_side_columns(nd)
+        columns = list(nd.parents) + side
         for name in do:
             if name not in columns:
                 raise ValueError(
                     f"do key {name!r} is not a parent of node {node!r}; "
-                    f"its parents are {columns!r}"
+                    f"its parents are {list(nd.parents)!r}"
                 )
         df = df.assign(**do)
         n = len(df)

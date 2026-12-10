@@ -147,6 +147,19 @@ def test_a_network_of_the_wrong_output_shape_raises(make, key):
         flow.log_prob(df)
 
 
+def test_the_output_shape_error_names_the_network_class():
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", net=_Wide))}
+    flow = CausalFlowDAG(spec, seed=0)
+    df = pd.DataFrame({"a": [0.1, 0.2], "y": [0.5, 0.6]})
+    with pytest.raises(ValueError, match="_Wide must return"):
+        flow.log_prob(df)
+
+
+def test_an_unimportable_net_path_says_where_a_class_loads():
+    with pytest.raises(ValueError, match="loads only where it is defined"):
+        CS("a", net="__main__.NoSuchNet")
+
+
 def test_zero_shift_networks_needs_zero_output_on_a_cs_net():
     spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", net=_Wide))}
     with pytest.raises(AttributeError, match="zero_output"):

@@ -110,7 +110,7 @@ def net_output(
     if tuple(out.shape) != (x.shape[0], n_out):
         raise ValueError(
             f"term {label!r}: the network returned shape {tuple(out.shape)}; "
-            f"it must return (n, {n_out})"
+            f"{type(net).__name__} must return (n, {n_out})"
         )
     return out
 

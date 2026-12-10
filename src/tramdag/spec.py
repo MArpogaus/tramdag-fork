@@ -92,10 +92,14 @@ def _net_class(net) -> type[nn.Module]:
         try:
             cls = getattr(importlib.import_module(module_name), attr)
         except (ImportError, AttributeError, ValueError) as err:
-            raise ValueError(
-                f"net {net!r} does not import: {err!r}; write the full import "
-                "path of a class, for example 'tramdag.networks.MLP'"
-            ) from err
+            hint = (
+                "a class defined in a script or notebook loads only where it "
+                "is defined; define it in an importable module"
+                if module_name == "__main__"
+                else "write the full import path of a class, for example "
+                "'tramdag.networks.MLP'"
+            )
+            raise ValueError(f"net {net!r} does not import: {err!r}; {hint}") from err
         if not (isinstance(cls, type) and issubclass(cls, nn.Module)):
             raise TypeError(f"net {net!r} is not an nn.Module class")
         return cls
@@ -356,7 +360,16 @@ def SI(**options) -> Intercept:
     -------
     Intercept
         The parentless intercept term.
+
+    Raises
+    ------
+    ValueError
+        If ``context`` names a column; write [`CI`][] then.
     """
+    if options.get("context"):
+        raise ValueError(
+            "SI() takes no inputs; to read context columns, write CI(context=...)"
+        )
     return Intercept(**options)
 
 
