@@ -24,6 +24,7 @@ the notation of the docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
+import inspect
 import sys
 from graphlib import CycleError, TopologicalSorter
 
@@ -525,6 +526,19 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     return out
 
 
+def _source_from_wire(name: str, entry: dict, strict: bool) -> SourceNode:
+    """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
+    cls = _wire_class(entry["source"], SourceNode, "source")
+    options = _nested(entry["options"], tuple)
+    if strict:
+        for k in inspect.signature(cls).parameters:
+            if k not in options:
+                raise ValueError(
+                    f"node {name!r}: source {entry['source']!r} omits option {k!r}"
+                )
+    return cls(**options)
+
+
 def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     """Rebuild a spec from its serialized form.
 
@@ -539,7 +553,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         The serialized spec, as produced by [`spec_to_dict`][].
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
-        [`acting_options`][tramdag.spec.Term.acting_options]. Default False.
+        [`acting_options`][tramdag.spec.Term.acting_options], or an option of
+        a source's ``__init__``. Default False.
 
     Returns
     -------
@@ -561,8 +576,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     spec: dict[str, NodeSpec] = {}
     for name, entry in d.items():
         if entry["kind"] == "source":
-            cls = _wire_class(entry["source"], SourceNode, "source")
-            spec[name] = cls(**_nested(entry["options"], tuple))
+            spec[name] = _source_from_wire(name, entry, strict)
             continue
         terms = []
         for t in entry["terms"]:

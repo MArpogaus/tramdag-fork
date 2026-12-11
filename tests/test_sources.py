@@ -362,6 +362,16 @@ def test_a_tuple_option_of_a_source_survives_the_round_trip(tmp_path):
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == flow.spec
 
 
+def test_strict_loading_refuses_a_source_that_omits_an_option():
+    wire = spec_to_dict(
+        {"c": TupleSourceNode(), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    )
+    wire["c"]["options"] = {}
+    assert spec_from_dict(wire)["c"] == TupleSourceNode()
+    with pytest.raises(ValueError, match=r"node 'c': source .* omits option 'size'"):
+        spec_from_dict(wire, strict=True)
+
+
 def test_a_source_flow_fits_samples_and_round_trips_a_checkpoint(tmp_path):
     df = _frame()
     flow, _ = _twins()
