@@ -72,7 +72,7 @@ classDiagram
         __repr__(): the only one, every entry as name=value
         check(name, spec)
         edge_parents
-        network_parents: every parent with a net_preset
+        network_parents: all parents if the term has a net_preset
         acting_options(ordinal, schema)
         reads_sources
         context: the resolved source parents
@@ -133,8 +133,8 @@ A new network needs no new term: a term takes any `nn.Module` class as
 one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which builds the
-  network from the parent schema and sets `key`, `parents` and
-  `shift_value`;
+  network from the parent schema and sets `key` and `parents`. The subclass
+  defines `shift_value`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after

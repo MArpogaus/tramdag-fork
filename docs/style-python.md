@@ -37,7 +37,7 @@ holds the setup and the reasons behind the tooling.
 - A private name starts with an underscore. Everything else in a module's
   `__all__` or the API pages is public and keeps its name. Guard: review.
 - A function name says what it does: a verb and its object, for example
-  `_import_class` or `_merge_preset`, not `_wire_class` or `_network`. No
+  `_import_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
   abbreviations, no names that only say "helper". Guard: review.
 
 ## Design
