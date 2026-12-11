@@ -15,6 +15,7 @@ import copy
 import pickle
 import warnings
 import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -225,6 +226,23 @@ def load_weights(module: nn.Module, state_dict: dict) -> None:
                 buf_name, torch.empty_like(t)
             )
     module.load_state_dict(state_dict)
+
+
+def read_checkpoint(
+    path: str | Path, device, build: Callable[[dict], nn.Module]
+) -> tuple[nn.Module, dict]:
+    """Rebuild a model from a checkpoint that [`write_checkpoint`][] wrote.
+
+    ``build(ckpt)`` constructs the model; the global RNG state stays as it
+    is. The weights load and ``meta`` is set. The checkpoint comes back for
+    the steps that differ by model.
+    """
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    with torch.random.fork_rng(devices=[]):
+        model = build(ckpt)
+    load_weights(model, ckpt["state_dict"])
+    model.meta = ckpt["meta"]
+    return model, ckpt
 
 
 @contextlib.contextmanager
@@ -664,12 +682,12 @@ class Node(NodeFitMixin, nn.Module):
         Node
             The restored node, in eval mode.
         """
-        ckpt = torch.load(path, map_location=device, weights_only=False)
-        name = ckpt["name"]
-        spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        with torch.random.fork_rng(devices=[]):
-            node = cls(name, spec, ckpt["schema"]).to(device)
-        load_weights(node, ckpt["state_dict"])
+
+        def build(ckpt: dict) -> Node:
+            name = ckpt["name"]
+            spec = spec_from_dict({name: ckpt["node_spec"]})[name]
+            return cls(name, spec, ckpt["schema"]).to(device)
+
+        node, ckpt = read_checkpoint(path, device, build)
         node.history = ckpt["history"]
-        node.meta = ckpt["meta"]
         return node.eval()

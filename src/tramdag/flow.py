@@ -26,7 +26,7 @@ from .nodes import (
     Node,
     check_columns,
     check_level_values,
-    load_weights,
+    read_checkpoint,
     schema_entry,
     seeded,
     tensorize,
@@ -823,16 +823,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         CausalFlowDAG
             The restored model, in eval mode.
         """
-        ckpt = torch.load(path, map_location=device, weights_only=False)
-        with torch.random.fork_rng(devices=[]):
-            flow = cls(
-                spec_from_dict(ckpt["spec"]),
-                device=device,
-                init=ckpt["init"],
-            )
-        load_weights(flow, ckpt["state_dict"])
+        flow, ckpt = read_checkpoint(
+            path,
+            device,
+            lambda ckpt: cls(
+                spec_from_dict(ckpt["spec"]), device=device, init=ckpt["init"]
+            ),
+        )
         for name, history in ckpt["history"].items():
             flow.nodes[name].history = history
-        flow.meta = ckpt["meta"]
         flow.eval()
         return flow
