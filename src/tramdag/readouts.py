@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .modules import VaryingCoefficientModule, run_network
+from .modules import VaryingCoefficientModule
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -232,9 +232,9 @@ class ReadoutsMixin:
 
         Notes
         -----
-        An additive intercept holds one network per parent group in its
-        ``nets``; a joint intercept is one network, read through its
-        ``theta_value``. The contributions live in the transform's
+        The intercept module gives one part per network, through its
+        ``split_theta``: one per parent for an additive intercept, one for a
+        joint intercept. The contributions live in the transform's
         unconstrained parameter space, before the monotonicity constraint.
         """
         nd = self._node(node)
@@ -248,20 +248,8 @@ class ReadoutsMixin:
         context = nd.intercept.context
         values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
         feats = self._features(values) | {c: values[c] for c in context}
-        nets = getattr(nd.intercept, "nets", None)
-        if nets is None:
-            raws = [nd.intercept.theta_value(nd, feats, len(df))]
-            groups = [(*groups[0], *context)]
-        else:
-            raws = [
-                run_network(
-                    net,
-                    "intercept",
-                    nd.intercept.n_params,
-                    nd.net_input(feats, grp, "@I"),
-                )
-                for net, grp in zip(nets, groups, strict=True)
-            ]
+        raws = nd.intercept.split_theta(nd, feats, len(df))
+        groups = [(*grp, *context) for grp in groups]
 
         contributions: dict[str, np.ndarray] = {}
         parents: dict[str, tuple] = {}

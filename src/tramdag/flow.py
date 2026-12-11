@@ -20,7 +20,7 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ShiftModule, TermModule
+from .modules import ShiftModule, TermModule, column_transforms
 from .networks import MLP
 from .nodes import (
     Node,
@@ -106,12 +106,7 @@ def _resolve_source_parents(term: Term, sources: dict[str, SourceNode]) -> Term:
     out = copy.copy(term)
     out.parents = tuple(p for p in term.parents if p not in sources)
     out.context = read
-    value = term.input_transform
-    if isinstance(value, dict):
-        mapping = value
-    else:
-        mapping = {} if value is None else dict.fromkeys(out.parents, value)
-    out.input_transform = mapping | {
+    out.input_transform = column_transforms(term.input_transform, out.parents, {}) | {
         s: partial(_load_source, s, sources[s]) for s in read
     }
     return out

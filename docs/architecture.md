@@ -91,6 +91,8 @@ classDiagram
         <<modules.py, nn.Module>>
         context: the source columns
         input_transform / calibrate(train_df)
+        _attach_inputs(term, schema, parents)
+        _gather_inputs(node, feats, parents, key)
         parameter_groups()
         side columns: _side_columns(), _extra_columns(flow), _live_side(...)
     }
@@ -109,6 +111,7 @@ classDiagram
         groups / ci_parents
         calibrate_intercept(train_df, own, ut)
         theta_value(node, feats, n)
+        split_theta(node, feats, n): one part per network
         marginal_start(theta)
     }
     TermModule <|-- ShiftModule
