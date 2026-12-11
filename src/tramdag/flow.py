@@ -823,13 +823,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         CausalFlowDAG
             The restored model, in eval mode.
         """
-        flow, ckpt = read_checkpoint(
-            path,
-            device,
-            lambda ckpt: cls(
-                spec_from_dict(ckpt["spec"]), device=device, init=ckpt["init"]
-            ),
-        )
+
+        def build(ckpt: dict) -> CausalFlowDAG:
+            spec = spec_from_dict(ckpt["spec"])
+            return cls(spec, device=device, init=ckpt["init"])
+
+        flow, ckpt = read_checkpoint(path, device, build)
         for name, history in ckpt["history"].items():
             flow.nodes[name].history = history
         flow.eval()
