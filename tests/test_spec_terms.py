@@ -91,6 +91,15 @@ def test_serialization_roundtrip_terms():
         assert torch.allclose(a[k], b[k]), k
 
 
+def test_node_equality_compares_the_class_and_everything_the_node_carries():
+    class Subclass(OrdinalNode):
+        pass
+
+    assert OrdinalNode(3, LS("x")) == OrdinalNode(3, LS("x"))
+    assert OrdinalNode(3, LS("x")) != OrdinalNode(4, LS("x"))
+    assert OrdinalNode(3, LS("x")) != Subclass(3, LS("x"))
+
+
 def test_to_matrix_labels_every_term_and_leaves_non_edges_empty():
     """The paper's meta-adjacency view: rows are parents, columns children."""
     spec = {
