@@ -77,7 +77,7 @@ classDiagram
         reads_sources
         context: the resolved source parents
         net_preset / net / input_transform: None by default
-        _assign_network(net, net_kwargs, input_transform)
+        assign_network(net, net_kwargs, input_transform)
         cells()
         classical
         options()
@@ -140,9 +140,10 @@ one of two paths. A shift is
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
   `check` and `edge_parents`. A term with a network sets `net_preset`, the
-  `MLP` keyword arguments. It takes the network keywords as `**net_kwargs`
-  and assigns its network options with `_assign_network`. It then reads
-  every parent through the network (`network_parents`), unless it
+  `MLP` keyword arguments of its default net, or `{}` for none. It takes the
+  network keywords as `**net_kwargs` and calls
+  `assign_network(net, net_kwargs, input_transform)` in its `__init__`. It
+  then reads every parent through the network (`network_parents`), unless it
   overrides that. A term with `reads_sources = True` can name a source as a
   parent.
 

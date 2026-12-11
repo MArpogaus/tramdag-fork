@@ -585,15 +585,8 @@ class Term:
     ``module(term, schema)``; the intercept slot adds ``n_params``.
 
     A new network needs no subclass: ``CI``, ``CS`` and ``VC`` take any
-    ``nn.Module`` class as ``net=``. Subclass to add a term behavior, on one
-    of two paths. A shift subclasses ``Term`` with a
-    [`ShiftModule`][tramdag.modules.ShiftModule] subclass as ``module``; an
-    intercept subclasses [`Intercept`][] with an
-    [`InterceptModule`][tramdag.modules.InterceptModule] subclass as
-    ``module``. Either way, set ``name`` (what the ``term`` key serializes)
-    and ``module`` as class attributes, assign the options (the keyword
-    arguments of ``__init__``, with their defaults) to ``self``, and raise
-    ``ValueError`` in ``__init__`` on a bad option or parent count.
+    ``nn.Module`` class as ``net=``. The term contract in
+    docs/architecture.md tells how to subclass a term for a new behavior.
 
     A term is exactly its ``__dict__``: the parents the base assigns and the
     options each subclass assigns from its own signature. That is what makes
@@ -703,16 +696,31 @@ class Term:
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
 
-    def _assign_network(
+    def assign_network(
         self, net: type | str, net_kwargs: dict, input_transform: object
     ) -> None:
         """Assign ``net``, ``net_kwargs`` and ``input_transform``, in this order.
 
-        ``net`` is a class or its import path. For ``MLP`` the keyword
-        arguments merge over ``net_preset``; any other class keeps them as
-        written. Lists become tuples at any depth. A ``TypeError`` says when
-        the signature of ``net`` does not take ``net(n_in, n_out, **net_kwargs)``.
+        A term with a network calls this in its ``__init__``, after
+        ``super().__init__(*parents)``. ``net`` is a class or its import path,
+        built as ``net(n_in, n_out, **net_kwargs)``. For ``MLP`` the keywords
+        merge over ``net_preset``; any other class keeps them as written.
+        Lists become tuples at any depth.
+
+        Raises
+        ------
+        TypeError
+            If the class sets no ``net_preset``, ``net`` is no ``nn.Module``
+            class, or ``net`` does not take the keywords.
+        ValueError
+            If a ``net`` path or ``input_transform`` is not valid.
         """
+        if self.net_preset is None:
+            raise TypeError(
+                f"{self.name}(...): a term with a network sets the class "
+                "attribute net_preset, the MLP keywords of its default net, "
+                "or {} for none"
+            )
         self.net = _import_class(net, nn.Module, "net")
         kwargs = _convert_sequences(net_kwargs, tuple)
         self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
@@ -858,7 +866,7 @@ class Intercept(Term):
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        self._assign_network(net, net_kwargs, input_transform)
+        self.assign_network(net, net_kwargs, input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
@@ -981,7 +989,7 @@ class ComplexShift(Term):
         super().__init__(*parents)
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
-        self._assign_network(net, net_kwargs, input_transform)
+        self.assign_network(net, net_kwargs, input_transform)
 
 
 class VaryingCoefficient(Term):
@@ -1068,7 +1076,7 @@ class VaryingCoefficient(Term):
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
-        self._assign_network(net, net_kwargs, input_transform)
+        self.assign_network(net, net_kwargs, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
