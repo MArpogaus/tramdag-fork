@@ -154,8 +154,8 @@ continuous parent raw. The warning applies when the training values of that
 parent exceed 10 in magnitude.
 
 **`net=` and the network keywords on `I`, `CS`, `VC`** choose the term's
-network class and its options. [networks.md](networks.md) holds the
-contract and the `MLP` presets.
+network class and its options. [networks.md](networks.md#network-keywords)
+holds the contract and the `MLP` presets.
 
 ## Ordinal nodes
 

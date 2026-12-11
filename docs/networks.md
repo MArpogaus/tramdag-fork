@@ -45,7 +45,7 @@ the DAG, such as an image, that a network reads.
   [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
   layers of a user network `init=` re-draws.
 
-## `net_kwargs`
+## Network keywords
 
 - **The keywords.** `I`, `CI`, `CS` and `VC` pass each keyword that is not
   an option of the term to the network, as in `CS("a", units=(16,))`. The
@@ -68,13 +68,13 @@ the DAG, such as an image, that a network reads.
   through pickle only.
 - **A wrong keyword.** The term checks the keywords against the signature
   of `net` when tramdag builds the term, and raises a `TypeError`. A
-  misspelt term option, such as `I(n_coeffs=31)`, fails there too. A class
-  that takes `**kwargs` accepts every keyword, so for it the check finds
-  nothing.
-- **A name clash.** A keyword with the name of a term option, such as
-  `transform`, `t`, `penalty` or `input_transform`, sets the term option.
-  It cannot reach the network, so give the network class another name for
-  that argument.
+  misspelt term option, such as `CS("a", input_transfrom="standardize")`,
+  fails there too. A class that takes `**kwargs` accepts every keyword, so
+  for it the check finds nothing.
+- **A name clash.** A keyword that names an option of the same term, such
+  as `transform` on `I` or `penalty` on `VC`, sets that option without a
+  warning. It cannot reach the network, so give the network class another
+  name for that argument.
 
 ## The shipped networks
 
