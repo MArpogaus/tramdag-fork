@@ -97,6 +97,8 @@ def test_i_dispatches_to_si_and_ci():
     )
     with pytest.raises(ValueError, match="at least one parent"):
         CI()
+    with pytest.raises(ValueError, match=r"CS\(\) needs at least one parent"):
+        CS()
 
 
 def test_bare_i_can_carry_the_source_transform():

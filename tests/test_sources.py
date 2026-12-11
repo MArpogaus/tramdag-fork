@@ -320,6 +320,18 @@ def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
         flow.log_prob(df.assign(c=["a.png", "b.png", "c.png"]))
 
 
+def test_to_matrix_lists_no_source_cell():
+    spec = {
+        "c": ColumnSourceNode(),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CS("x", "c", net=_CatMLP)),
+    }
+    m = CausalFlowDAG(spec, seed=0).to_matrix()
+    assert list(m.index) == list(m.columns) == ["x", "y"]
+    assert m.loc["x", "y"] == "CS"
+    assert (m.loc[:, "x"] == "").all()
+
+
 def test_a_source_spec_round_trips(tmp_path):
     spec = {
         "s": ColumnSourceNode(),
