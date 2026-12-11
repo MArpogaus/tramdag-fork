@@ -58,8 +58,7 @@ def _inputs(
     """Give a network's inputs: the joined parents ``x`` and the sources.
 
     ``x`` comes from ``node.net_input``; without parents it is ``(n, 0)``. Each
-    source enters as ``(n, 1)``, or as the output of its input
-    transform.
+    source enters as the output of its input transform, which is its ``load``.
     """
     if parents:
         x = node.net_input(feats, parents, key)
@@ -67,11 +66,7 @@ def _inputs(
         first = feats[module.context[0]]
         x = first.new_zeros((len(first), 0))
     tr = module.input_transform
-    context = []
-    for c in module.context:
-        v = feats[c].view(-1, 1)
-        context.append(tr(v, c) if tr is not None and c in tr.cols else v)
-    return x, context
+    return x, [tr(feats[c].view(-1, 1), c) for c in module.context]
 
 
 # %% public functions ------------------------------------------------------------------
