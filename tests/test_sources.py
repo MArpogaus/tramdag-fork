@@ -439,7 +439,7 @@ def test_a_source_spec_round_trips(tmp_path):
     with pytest.raises(ValueError, match="unknown source 'NOPE'"):
         spec_from_dict(wire)
     wire["c"]["source"] = "tramdag.CausalFlowDAG"
-    with pytest.raises(ValueError, match=r"not a tramdag\.SourceNode subclass"):
+    with pytest.raises(TypeError, match=r"tramdag\.sources\.SourceNode subclass"):
         spec_from_dict(wire)
 
 

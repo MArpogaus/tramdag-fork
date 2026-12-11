@@ -152,10 +152,10 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
 @pytest.mark.parametrize(
     ("net", "error", "match"),
     [
-        (MLP(1, 1, (), "relu", False), TypeError, "net takes an nn.Module class"),
-        (lambda n_in, n_out: None, TypeError, "net takes an nn.Module class"),
-        (dict, TypeError, "net takes an nn.Module class"),
-        ("builtins.range", TypeError, "net 'builtins.range' is not an nn.Module"),
+        (MLP(1, 1, (), "relu", False), TypeError, "net takes a .*Module subclass"),
+        (lambda n_in, n_out: None, TypeError, "net takes a .*Module subclass"),
+        (dict, TypeError, "net takes a .*Module subclass"),
+        ("builtins.range", TypeError, "Module subclass .*got 'builtins.range'"),
         ("MLP", ValueError, "net 'MLP' does not import.*tramdag.networks.MLP"),
         ("tramdag.networks.Nope", ValueError, "does not import.*Nope"),
     ],

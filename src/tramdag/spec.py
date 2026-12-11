@@ -44,73 +44,49 @@ INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
-def _wire_class(name: str, base: type, noun: str) -> type:
-    """Give the class that a serialized ``term:`` or ``source:`` entry names.
+def _format_import_path(cls: type) -> str:
+    """Give the import path of ``cls``, ``module.ClassName``."""
+    return f"{cls.__module__}.{cls.__name__}"
 
-    A bare name is an attribute of the module that defines ``base``. A dotted
-    path ``my.pkg.module.ClassName`` is imported, which is how a custom term or
-    source travels through a checkpoint. ``noun`` names the entry in errors.
+
+def _import_class(value: type | str, base: type, what: str) -> type:
+    """Give the ``base`` subclass that ``value`` names: the class or its import path.
+
+    A dotted path ``module.ClassName`` is imported with ``importlib``, so the
+    error of a failing import names its real cause. A bare name is an
+    attribute of the module that defines ``base``. ``what`` names the value
+    in errors.
 
     Raises
     ------
     ValueError
-        If the name resolves to nothing, or to something that is not a
-        ``base`` subclass.
-    """
-    try:
-        if "." in name:
-            module_name, _, attr = name.rpartition(".")
-            cls = getattr(importlib.import_module(module_name), attr)
-        else:
-            cls = getattr(sys.modules[base.__module__], name)
-    except (ImportError, AttributeError) as err:
-        raise ValueError(
-            f"unknown {noun} {name!r}. A custom {noun} serializes as its import "
-            "path, module.ClassName, and that module must be importable here."
-        ) from err
-    if not (isinstance(cls, type) and issubclass(cls, base)):
-        raise ValueError(  # noqa: TRY004
-            f"unknown {noun} {name!r}: it is not a tramdag.{base.__name__} subclass"
-        )
-    return cls
-
-
-def _net_class(net) -> type[nn.Module]:
-    """Give the network class that ``net=`` names: a class or its import path.
-
-    A string resolves as ``module.ClassName`` with ``importlib``, so the error
-    of a failing import names its real cause.
-
-    Raises
-    ------
+        If the name does not import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, such as an instance or a
+        If ``value`` is not a ``base`` subclass, such as an instance or a
         function.
-    ValueError
-        If the path does not import, or is a bare name without a module.
     """
-    if isinstance(net, str):
-        module_name, _, attr = net.rpartition(".")
+    cls = value
+    if isinstance(value, str):
+        module_name, _, attr = value.rpartition(".")
         try:
-            cls = getattr(importlib.import_module(module_name), attr)
+            cls = getattr(importlib.import_module(module_name or base.__module__), attr)
         except (ImportError, AttributeError, ValueError) as err:
             hint = (
                 "a class defined in a script or notebook loads only where it "
                 "is defined; define it in an importable module"
                 if module_name == "__main__"
-                else "write the full import path of a class, for example "
+                else "write the full import path module.ClassName, for example "
                 "'tramdag.networks.MLP'"
             )
-            raise ValueError(f"net {net!r} does not import: {err!r}; {hint}") from err
-        if not (isinstance(cls, type) and issubclass(cls, nn.Module)):
-            raise TypeError(f"net {net!r} is not an nn.Module class")
-        return cls
-    if not (isinstance(net, type) and issubclass(net, nn.Module)):
+            raise ValueError(
+                f"unknown {what} {value!r} does not import: {err!r}; {hint}"
+            ) from err
+    if not (isinstance(cls, type) and issubclass(cls, base)):
         raise TypeError(
-            "net takes an nn.Module class that tramdag builds as "
-            f"net(n_in, n_out, **net_kwargs), got {net!r}"
+            f"{what} takes a {_format_import_path(base)} subclass or its import "
+            f"path, got {value!r}"
         )
-    return net
+    return cls
 
 
 def _check_source_reader(name: str, term: Term, spec: dict) -> None:
@@ -158,7 +134,7 @@ def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
     For ``MLP`` the keyword arguments merge over the term's ``preset``; any
     other class keeps them as written. Lists become tuples at any depth.
     """
-    cls = _net_class(net)
+    cls = _import_class(net, nn.Module, "net")
     kwargs = _nested(dict(net_kwargs or {}), tuple)
     return cls, (preset | kwargs if cls is MLP else kwargs)
 
@@ -167,7 +143,7 @@ def _wire_name(cls: type, name: str, home: str) -> str:
     """Give ``name`` when the module ``home`` holds ``cls`` under it, else its path."""
     if getattr(sys.modules[home], name, None) is cls:
         return name
-    return f"{cls.__module__}.{cls.__name__}"
+    return _format_import_path(cls)
 
 
 def _serialized_source(node: SourceNode) -> dict:
@@ -189,7 +165,7 @@ def _serialized(term: Term) -> dict:
     parents = options.pop("parents")
     net = options.get("net")
     if isinstance(net, type):
-        options["net"] = f"{net.__module__}.{net.__name__}"
+        options["net"] = _format_import_path(net)
     return {
         "term": _wire_name(type(term), term.name, __name__),
         "parents": list(parents),
@@ -533,7 +509,7 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
 
 def _source_from_wire(name: str, entry: dict, strict: bool) -> SourceNode:
     """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
-    cls = _wire_class(who := entry["source"], SourceNode, "source")
+    cls = _import_class(who := entry["source"], SourceNode, "source")
     options = _nested(entry["options"], tuple)
     try:
         source = cls(**options)
@@ -569,10 +545,12 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     Raises
     ------
     ValueError
-        If the entry names an unknown term or source, a term's checks or a
-        source's ``__init__`` refuse it, or ``strict`` finds an omitted option.
+        If the entry names a term or source that does not import, a term's
+        checks or a source's ``__init__`` refuse it, or ``strict`` finds an
+        omitted option.
     TypeError
-        If a term does not take an option the entry names.
+        If the entry names a class that is no term or source, or a term does
+        not take an option the entry names.
     """
     schema = {
         n: "continuous" if e["kind"] == "continuous" else e.get("levels")
@@ -585,7 +563,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
             continue
         terms = []
         for t in entry["terms"]:
-            cls = _wire_class(t["term"], Term, "term")
+            cls = _import_class(t["term"], Term, "term")
             term = cls.from_serialized(tuple(t["parents"]), t["options"])
             if strict:
                 _check_written(name, entry["kind"] == "ordinal", schema, t, term)
