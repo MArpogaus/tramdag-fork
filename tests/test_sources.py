@@ -320,6 +320,26 @@ def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
         flow.log_prob(df.assign(c=["a.png", "b.png", "c.png"]))
 
 
+@pytest.mark.parametrize(
+    ("load", "got"),
+    [
+        (lambda x: x.numpy(), r"ndarray\(300, 1\)"),
+        (lambda x: x[:3], r"Tensor\(3, 1\)"),
+        (lambda x: x.sum(), r"Tensor\(\)"),
+    ],
+)
+def test_a_load_must_return_a_tensor_with_one_row_per_id(load, got):
+    class Bad(ColumnSourceNode):
+        def load(self, x):
+            return load(x)
+
+    spec = {"c": Bad(), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    flow = CausalFlowDAG(spec, seed=0)
+    match = rf"source 'c': Bad.load must return a torch.Tensor with 300 rows, got {got}"
+    with pytest.raises(ValueError, match=match):
+        flow.log_prob(_frame())
+
+
 def test_to_matrix_lists_no_source_cell():
     spec = {
         "c": ColumnSourceNode(),

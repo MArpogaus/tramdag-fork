@@ -64,9 +64,27 @@ def _init_linear(m: nn.Linear, init: str) -> None:
             nn.init.normal_(m.bias, std=0.05)
 
 
-def _load(source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
-    """Give ``source.load(x)``; the frozen training column ``train`` is unused."""
-    return source.load(x)
+def _load(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
+    """Give ``source.load(x)`` for the source ``name``; ``train`` is unused.
+
+    Raises
+    ------
+    ValueError
+        If ``load`` does not return a tensor with one row for each row of ``x``.
+    """
+    out = source.load(x)
+    if not (isinstance(out, Tensor) and out.ndim > 0 and out.shape[0] == len(x)):
+        raise ValueError(
+            f"source {name!r}: {type(source).__name__}.load must return a "
+            f"torch.Tensor with {len(x)} rows, got {_describe(out)}"
+        )
+    return out
+
+
+def _describe(out) -> str:
+    """Name the type of ``out`` and its shape when it has one."""
+    shape = getattr(out, "shape", None)
+    return f"{type(out).__name__}{tuple(shape) if shape is not None else ''}"
 
 
 def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
@@ -89,7 +107,7 @@ def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
         mapping = value
     else:
         mapping = {} if value is None else dict.fromkeys(out.parents, value)
-    out.input_transform = mapping | {s: partial(_load, sources[s]) for s in read}
+    out.input_transform = mapping | {s: partial(_load, s, sources[s]) for s in read}
     return out
 
 
