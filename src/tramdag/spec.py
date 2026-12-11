@@ -352,6 +352,19 @@ def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
     return order
 
 
+def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
+    """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
+    cls = _import_class(who := entry["source"], SourceNode, "source")
+    options = _convert_sequences(entry["options"], tuple)
+    try:
+        source = cls(**options)
+    except TypeError as err:
+        raise ValueError(f"node {name!r}: source {who!r}: {err}") from err
+    if strict and (gap := vars(source).keys() - options.keys()):
+        raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
+    return source
+
+
 # %% public functions ------------------------------------------------------------------
 def SI(**options) -> Intercept:
     """Build the simple-intercept baseline, the paper's SI: ``I()`` without parents.
@@ -506,19 +519,6 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
             d["levels"] = node.levels
         out[name] = d
     return out
-
-
-def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
-    """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
-    cls = _import_class(who := entry["source"], SourceNode, "source")
-    options = _convert_sequences(entry["options"], tuple)
-    try:
-        source = cls(**options)
-    except TypeError as err:
-        raise ValueError(f"node {name!r}: source {who!r}: {err}") from err
-    if strict and (gap := vars(source).keys() - options.keys()):
-        raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
-    return source
 
 
 def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
