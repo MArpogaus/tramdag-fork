@@ -15,9 +15,8 @@ exactly one edge-owning term (VC modifiers may repeat) and gives the
 topological order. [`spec_to_dict`][] and [`spec_from_dict`][] are the
 checkpoint form. What the terms mean is ``docs/model.md``.
 
-The ``NodeSpec`` union follows the classes, because Python evaluates the union
-at definition time. The alias block at the end holds the paper's symbols,
-the notation of the docs and the spelling nearly every caller uses.
+The alias block at the end holds the paper's symbols, the notation of the
+docs and the spelling nearly every caller uses.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -1133,7 +1132,23 @@ class VaryingCoefficient(Term):
         return [(t, "VC", False)] + [(p, "VCm", False) for p in mods]
 
 
-class ContinuousNode:
+class NodeSpec:
+    """The base of the modelled node kinds, [`ContinuousNode`][] and [`OrdinalNode`][].
+
+    A node is plain data: two nodes are equal when they share the class and
+    everything they carry.
+    """
+
+    def __eq__(self, other):
+        """Compare the class and everything the node carries."""
+        return type(self) is type(other) and vars(self) == vars(other)
+
+    def __hash__(self):
+        """Hash the class and the terms, so nodes work in sets and as keys."""
+        return hash((type(self), tuple(self.terms)))
+
+
+class ContinuousNode(NodeSpec):
     """Continuous variable, modelled by a monotone 1-D transform + shifts.
 
     Parameters
@@ -1168,16 +1183,8 @@ class ContinuousNode:
         """Show the terms and the transform."""
         return f"ContinuousNode({self.terms!r}, transform={self.transform!r})"
 
-    def __eq__(self, other):
-        """Compare the terms; the transform is derived from them."""
-        return isinstance(other, ContinuousNode) and self.terms == other.terms
 
-    def __hash__(self):
-        """Hash what ``__eq__`` compares, so nodes work in sets and as keys."""
-        return hash((self.kind, tuple(self.terms)))
-
-
-class OrdinalNode:
+class OrdinalNode(NodeSpec):
     """Ordinal variable with ``levels`` ordered classes, stored 0 to levels-1.
 
     An ordered logit models it: increasing cutpoints plus the shift terms.
@@ -1217,22 +1224,8 @@ class OrdinalNode:
         """Show the levels and the terms."""
         return f"OrdinalNode({self.levels}, {self.terms!r})"
 
-    def __eq__(self, other):
-        """Compare levels and terms."""
-        return (
-            isinstance(other, OrdinalNode)
-            and self.levels == other.levels
-            and self.terms == other.terms
-        )
-
-    def __hash__(self):
-        """Hash what ``__eq__`` compares, so nodes work in sets and as keys."""
-        return hash((self.kind, self.levels, tuple(self.terms)))
-
 
 # %% alias -----------------------------------------------------------------------------
-NodeSpec = ContinuousNode | OrdinalNode
-
 I = Intercept  # noqa: E741 - ambiguous only out of context
 LS = LinearShift
 CS = ComplexShift
