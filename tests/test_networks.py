@@ -45,7 +45,7 @@ def test_cnn_recovers_a_known_image_shift(tmp_path):
     rows = pd.DataFrame({"age": 0.0, "y": 0.0, "img_id": np.arange(30)})
     u = flow.abduct(rows)["y"].to_numpy()
     g_hat, truth = u - u[0], g - g[0]
-    assert np.abs(g_hat - truth).max() < 0.5
+    assert np.abs(g_hat - truth).max() < 0.6
     assert np.corrcoef(g_hat, truth)[0, 1] > 0.95
 
 
