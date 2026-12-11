@@ -142,11 +142,9 @@ class ReadoutsMixin:
             node has several VC terms.
         """
         nd, t, mods = self._vc_term(node, t)
-        mod_feat = None
-        if mods:
-            feats = self._features(self._tensorize(df, mods))
-            mod_feat = nd.net_input(feats, mods, t)
-        return nd.shifts[t].beta(mod_feat, len(df)).cpu().numpy()
+        vc = nd.shifts[t]
+        feats = self._features(self._tensorize(df, mods)) if mods else {}
+        return vc.beta(vc.gather_modifiers(nd, feats), len(df)).cpu().numpy()
 
     @torch.no_grad()
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:

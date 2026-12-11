@@ -682,11 +682,13 @@ class VaryingCoefficientModule(ShiftModule):
             t = t - feats[self.propensity_col].view(-1, 1)
         return t
 
+    def gather_modifiers(self, node: Node, feats: dict) -> Tensor | None:
+        """Give the network input of the modifiers, or ``None`` without modifiers."""
+        return node.net_input(feats, self.mods, self.key) if self.mods else None
+
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         r"""$\beta(\text{modifiers})$ times the regressor, guarding a centered term."""
-        t = self.regressor(feats)
-        mod_feat = node.net_input(feats, self.mods, self.key) if self.mods else None
-        return self(t, mod_feat)
+        return self(self.regressor(feats), self.gather_modifiers(node, feats))
 
     def post_init(self) -> None:
         r"""Re-zero the head's output layer: $\beta(x) = \beta_0$ at start."""
@@ -709,8 +711,7 @@ class VaryingCoefficientModule(ShiftModule):
 
     def finalize(self, node: Node, feats: dict) -> None:
         """Re-split ``beta0``/``b_theta``: the head sums to zero over train."""
-        if self.mods:
-            self.recenter(node.net_input(feats, self.mods, self.key))
+        self.recenter(self.gather_modifiers(node, feats))
 
     def score_columns(self, node: Node, feats: dict, dlds) -> dict:
         r"""One column, keyed by the treatment: the ``beta0`` score.
