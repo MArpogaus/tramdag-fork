@@ -608,7 +608,6 @@ class _ReadsSource(Term):
     module = nn.Module
     reads_sources = True
     net = MLP
-    input_transform = None
 
 
 class _BareShift(ShiftModule):
