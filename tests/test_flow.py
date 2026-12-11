@@ -257,7 +257,7 @@ def test_range_q_option_sets_the_domain():
 
 
 def test_shift_curve_matches_the_manual_composition(ls_chain):
-    """``shift_curve`` equals the nd.shifts reach-in it replaces,
+    """``shift_curve`` equals the manual composition of the shifts,
     and refuses an unknown shift key with the available ones named.
     """
     from tramdag import CS, ContinuousNode

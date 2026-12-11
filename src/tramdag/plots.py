@@ -500,7 +500,7 @@ def _mark_stops(ax, flow) -> None:
         )
 
 
-def _finish(fig, path, created: bool) -> None:
+def _finish_figure(fig, path, created: bool) -> None:
     if created:
         fig.tight_layout()
     if path is not None:
@@ -632,7 +632,7 @@ def plot_dag(
     ax.set_axis_off()
     if title:
         ax.set_title(title, color=st["text"])
-    _finish(ax.figure, path, created)
+    _finish_figure(ax.figure, path, created)
     return ax
 
 
@@ -717,7 +717,7 @@ def plot_marginals(
         )
     if title and created:
         fig.suptitle(title)
-    _finish(fig, path, created)
+    _finish_figure(fig, path, created)
     return axes
 
 
@@ -797,7 +797,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
     ax.set_ylabel("NLL")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False)
     ax.set_title(title or "training", loc="left")
-    _finish(ax.figure, path, created)
+    _finish_figure(ax.figure, path, created)
     return ax
 
 
@@ -864,5 +864,5 @@ def plot_varying_coefficients(
     ax.axhline(0.0, ls=":", lw=1, color="gray")
     ax.set_xlabel(by)
     ax.set_ylabel(r"$\beta$" + f"({by})")
-    _finish(ax.figure, path, created)
+    _finish_figure(ax.figure, path, created)
     return ax

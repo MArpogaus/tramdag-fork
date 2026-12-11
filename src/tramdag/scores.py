@@ -110,7 +110,7 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
             "at least one interpretable shift coefficient."
         )
 
-    needed = [*nd.parents, node, *flow._query_side_columns(nd)]
+    needed = [*nd.parents, node, *flow._list_query_side_columns(nd)]
     values = flow._tensorize(df, needed)
     feats = nd.features(values)
     feats |= flow._gather_side_columns(nd, values, len(df))

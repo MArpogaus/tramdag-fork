@@ -367,7 +367,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 out.update(m._compute_live_side(self, values, n))
         return out
 
-    def _query_side_columns(self, nd: Node) -> list[str]:
+    def _list_query_side_columns(self, nd: Node) -> list[str]:
         """List the extra columns a query needs to recompute live side inputs.
 
         These are the columns beyond ``nd.parents``: the sources, and the
@@ -402,7 +402,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd = self._find_node(node)
         do = do or {}
         self._check_do(do)
-        side = self._query_side_columns(nd)
+        side = self._list_query_side_columns(nd)
         columns = list(nd.parents) + side
         for name in do:
             if name not in columns:

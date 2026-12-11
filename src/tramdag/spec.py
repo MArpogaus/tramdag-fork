@@ -90,7 +90,7 @@ def _import_class(
     return cls
 
 
-def _list_keywords(fn, skip: int) -> str:
+def _format_keywords(fn, skip: int) -> str:
     """Name the keyword arguments of ``fn`` after its first ``skip`` parameters."""
     params = list(inspect.signature(fn).parameters.values())[skip:]
     kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
@@ -737,8 +737,8 @@ class Term:
             raise TypeError(
                 f"{self.name}(...): the keywords do not fit net "
                 f"{_format_import_path(self.net)}: {err}; {self.name} takes "
-                f"{_list_keywords(type(self), 0)}; net takes "
-                f"{_list_keywords(self.net, 2)}; tramdag builds "
+                f"{_format_keywords(type(self), 0)}; net takes "
+                f"{_format_keywords(self.net, 2)}; tramdag builds "
                 "net(n_in, n_out, **net_kwargs)"
             ) from err
         self.input_transform = _validate_input_transform(self, input_transform)

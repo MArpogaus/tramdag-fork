@@ -284,7 +284,7 @@ def _compute_newton_step(
     return float(loss.detach()), float(grad @ step) / 2, step
 
 
-def _newton_polish(
+def _polish_with_newton(
     node: Node, values: dict[str, Tensor], max_steps: int
 ) -> tuple[float, int, bool]:
     """Take Newton steps until the decrement is at most ``DECREMENT_TOL``.
@@ -720,7 +720,7 @@ class NodeFitMixin:
             else:
                 stop_reason = "tolerance"
             if stop_reason == "tolerance":
-                decrement, steps, settled = _newton_polish(
+                decrement, steps, settled = _polish_with_newton(
                     self, values, max_iter - n_iter
                 )
                 n_iter += steps
@@ -1012,7 +1012,9 @@ class FitMixin:
             later = []
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
-            jobs[name]["validation_data"] = self._set_live_side(name, validation_data)
+            jobs[name]["validation_data"] = self._assign_live_side(
+                name, validation_data
+            )
         self._fit_nodes(train_df, {n: jobs[n] for n in later}, n_jobs)
         return self.eval()
 
@@ -1048,10 +1050,10 @@ class FitMixin:
             self.nodes[name].history = history
             self.nodes[name].eval()
 
-    def _set_live_side(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
-        """Set the node's side columns in ``df`` to their live values."""
+    def _assign_live_side(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
+        """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
-        cols = dict.fromkeys([*nd.parents, *self._query_side_columns(nd)])
+        cols = dict.fromkeys([*nd.parents, *self._list_query_side_columns(nd)])
         live = self._gather_side_columns(nd, self._tensorize(df, list(cols)), len(df))
         return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
 
