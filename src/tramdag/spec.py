@@ -26,6 +26,7 @@ from __future__ import annotations
 import importlib
 import sys
 from graphlib import CycleError, TopologicalSorter
+from typing import ClassVar
 
 from torch import nn
 
@@ -100,12 +101,12 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
         only carries the plain ``input_transform``.
     """
     read = [p for p in term.parents if spec[p].kind == "source"]
-    if read and getattr(term, "net", None) is MLP:
+    if read and term.net is MLP:
         raise ValueError(
             f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
             "needs its own net=; the default MLP reads the node parents only"
         )
-    value = getattr(term, "input_transform", None)
+    value = term.input_transform
     if isinstance(value, dict) and (named := [p for p in read if p in value]):
         raise ValueError(
             f"node {name!r}: input_transform names the source {named[0]!r}; the "
@@ -126,17 +127,6 @@ def _convert_sequences(value, seq: type):
     if isinstance(value, dict):
         return {k: _convert_sequences(v, seq) for k, v in value.items()}
     return value
-
-
-def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
-    """Give a term's network class and its keyword arguments.
-
-    For ``MLP`` the keyword arguments merge over the term's ``preset``; any
-    other class keeps them as written. Lists become tuples at any depth.
-    """
-    cls = _import_class(net, nn.Module, "net")
-    kwargs = _convert_sequences(dict(net_kwargs or {}), tuple)
-    return cls, (preset | kwargs if cls is MLP else kwargs)
 
 
 def _format_class_name(cls: type, name: str, home: str) -> str:
@@ -623,10 +613,21 @@ class Term:
     context : tuple[str, ...]
         The source parents, which the flow moves out of ``parents`` on its
         copy of the term; empty in a written spec.
+    net_preset : dict | None
+        The ``MLP`` keyword arguments of a term with a network, which
+        ``net_kwargs`` update; ``None`` for a term without a network.
+    net : type | None
+        The network class; ``None`` for a term without a network.
+    input_transform : str | callable | dict | None
+        The transform of the network inputs; ``None`` for a term without a
+        network.
     """
 
     reads_sources = False
     context: tuple[str, ...] = ()
+    net_preset: ClassVar[dict | None] = None
+    net: type | None = None
+    input_transform: object = None
 
     def __init_subclass__(cls, **kwargs):
         """Refuse a term class without ``name`` (the wire key) or ``module``."""
@@ -649,10 +650,14 @@ class Term:
 
         An option acts when setting it changes the model. ``ordinal`` says
         whether the node is ordinal. ``schema`` maps each node name to
-        "continuous" or its level count. A subclass overrides this to drop
-        the options that cannot act on it.
+        "continuous" or its level count. ``input_transform`` acts only when a
+        network parent is continuous. A subclass overrides this to drop the
+        other options that cannot act on it.
         """
-        return tuple(k for k in self.options() if k != "parents")
+        drop = {"parents", "input_transform"}
+        if any(schema.get(p) == "continuous" for p in self.network_parents):
+            drop.remove("input_transform")
+        return tuple(k for k in self.options() if k not in drop)
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
@@ -678,13 +683,13 @@ class Term:
 
     @property
     def network_parents(self) -> tuple[str, ...]:
-        """The parents the term reads through a network; none for a plain term.
+        """The parents the term reads through a network.
 
+        Every parent for a term with a ``net_preset``, none for a plain term.
         The acting options, the scaling warning of the calibration and the
-        ``input_transform`` checks read this. A term that overrides it
-        carries ``input_transform``.
+        ``input_transform`` checks read this.
         """
-        return ()
+        return self.parents if self.net_preset is not None else ()
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
@@ -696,6 +701,20 @@ class Term:
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
+
+    def _assign_network(
+        self, net: type | str, net_kwargs: dict | None, input_transform: object
+    ) -> None:
+        """Assign ``net``, ``net_kwargs`` and ``input_transform``, in this order.
+
+        ``net`` is a class or its import path. For ``MLP`` the keyword
+        arguments merge over ``net_preset``; any other class keeps them as
+        written. Lists become tuples at any depth.
+        """
+        self.net = _import_class(net, nn.Module, "net")
+        kwargs = _convert_sequences(dict(net_kwargs or {}), tuple)
+        self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
+        self.input_transform = _validate_input_transform(self, input_transform)
 
     def __eq__(self, other):
         """Compare the class and everything the term carries."""
@@ -804,6 +823,11 @@ class Intercept(Term):
 
     name = "I"
     module = staticmethod(intercept_module)
+    net_preset: ClassVar[dict] = {
+        "units": (8, 8),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
@@ -819,12 +843,7 @@ class Intercept(Term):
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        self.net, self.net_kwargs = _network(
-            net,
-            net_kwargs,
-            {"units": (8, 8), "activation": "relu", "batch_norm": False},
-        )
-        self.input_transform = _validate_input_transform(self, input_transform)
+        self._assign_network(net, net_kwargs, input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
@@ -862,11 +881,6 @@ class Intercept(Term):
     def classical(self) -> bool:
         """Say yes only for ``I()`` without inputs, the simple baseline."""
         return not self.parents and not self.context
-
-    @property
-    def network_parents(self) -> tuple[str, ...]:
-        """Every parent: a complex intercept reads them through its networks."""
-        return self.parents
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Tag an intercept edge ``CI``: a cell exists only when it has parents.
@@ -940,6 +954,11 @@ class ComplexShift(Term):
     name = "CS"
     module = ComplexShiftModule
     reads_sources = True
+    net_preset: ClassVar[dict] = {
+        "units": (64, 128, 64),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
@@ -951,26 +970,7 @@ class ComplexShift(Term):
         super().__init__(*parents)
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
-        self.net, self.net_kwargs = _network(
-            net,
-            net_kwargs,
-            {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
-        )
-        self.input_transform = _validate_input_transform(self, input_transform)
-
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
-        """Give the options that act; ``input_transform`` needs a continuous parent."""
-        names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.network_parents):
-            return names
-        return tuple(k for k in names if k != "input_transform")
-
-    @property
-    def network_parents(self) -> tuple[str, ...]:
-        """Every parent: the network reads them all."""
-        return self.parents
+        self._assign_network(net, net_kwargs, input_transform)
 
 
 class VaryingCoefficient(Term):
@@ -1029,6 +1029,11 @@ class VaryingCoefficient(Term):
 
     name = "VC"
     module = VaryingCoefficientModule
+    net_preset: ClassVar[dict] = {
+        "units": (16,),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
@@ -1052,23 +1057,11 @@ class VaryingCoefficient(Term):
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
-        self.net, self.net_kwargs = _network(
-            net, net_kwargs, {"units": (16,), "activation": "relu", "batch_norm": False}
-        )
-        self.input_transform = _validate_input_transform(self, input_transform)
+        self._assign_network(net, net_kwargs, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
             )
-
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
-        """Give the options that act, ``input_transform`` over a continuous modifier."""
-        names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.network_parents):
-            return names
-        return tuple(k for k in names if k != "input_transform")
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:

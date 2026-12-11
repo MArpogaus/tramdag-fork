@@ -106,7 +106,7 @@ def _resolve_source_parents(term: Term, sources: dict[str, SourceNode]) -> Term:
     out = copy.copy(term)
     out.parents = tuple(p for p in term.parents if p not in sources)
     out.context = read
-    value = getattr(term, "input_transform", None)
+    value = term.input_transform
     if isinstance(value, dict):
         mapping = value
     else:

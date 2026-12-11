@@ -72,9 +72,12 @@ classDiagram
         __repr__(): the only one, every entry as name=value
         check(name, spec)
         edge_parents
-        network_parents
+        network_parents: every parent with a net_preset
+        acting_options(ordinal, schema)
         reads_sources
         context: the resolved source parents
+        net_preset / net / input_transform: None by default
+        _assign_network(net, net_kwargs, input_transform)
         cells()
         classical
         options() / from_serialized()
@@ -132,10 +135,11 @@ one of two paths. A shift is
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
-  `check` and `edge_parents`. A term that reads parents through a network
-  names them in `network_parents`. A term with `reads_sources = True` can
-  name a source as a parent. The reader rules read its `net` and
-  `input_transform` when it has them.
+  `check` and `edge_parents`. A term with a network sets `net_preset`, the
+  `MLP` keyword arguments, and assigns its network options with
+  `_assign_network`. It then reads every parent through the network
+  (`network_parents`), unless it overrides that. A term with
+  `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
 `__init__(term, schema, n_params)` and `theta_value`, and a
