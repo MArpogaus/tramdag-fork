@@ -138,7 +138,7 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
         )
     if read and len(read) == len(term.parents) and not isinstance(value, dict | None):
         raise ValueError(
-            f"node {name!r}: a term of sources only takes no input_transform"
+            f"node {name!r}: a term of sources only takes input_transform as a mapping"
         )
 
 

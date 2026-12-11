@@ -81,7 +81,7 @@ def _tensors(df, cols):
 
 # %% public functions ------------------------------------------------------------------
 @pytest.mark.parametrize("fit", list(FITS))
-def test_a_source_is_a_root_node_read_by_ls(fit):
+def test_a_source_twin_matches_the_root_node_with_ls(fit):
     """Every query of ``y`` agrees between the twins, after each fit path."""
     df = _frame()
     src, node = _twins()
@@ -105,7 +105,7 @@ def test_a_source_is_a_root_node_read_by_ls(fit):
     )
 
 
-def test_a_source_intercept_is_a_ci_on_a_root_node():
+def test_a_source_ci_twin_matches_the_root_node_with_ci():
     """``CI("c")`` on a source with a network that joins ``x`` and the source
     gives the theta, the likelihood and the contributions of ``CI("c")`` on a
     root node.
@@ -223,7 +223,7 @@ def test_do_on_a_source_raises_with_the_sources_hint():
         ),
         (
             lambda: CS("c", net=_CtxLinear, input_transform="minmax"),
-            r"a term of sources only takes no input_transform",
+            r"a term of sources only takes input_transform as a mapping",
         ),
         (lambda: CS("cc", net=_CtxLinear), r"unknown parent 'cc'"),
     ],
