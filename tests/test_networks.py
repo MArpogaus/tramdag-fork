@@ -175,6 +175,11 @@ def test_a_keyword_the_net_does_not_take_raises_at_once(make):
         make()
 
 
+def test_a_bare_net_name_names_a_tramdag_network():
+    assert CS("a", net="MLP").net is MLP
+    assert CS("a", net="CNN").net is CNN
+
+
 def test_a_tabular_user_network_fits():
     """A user network with its own keyword arguments fits as any term."""
     rng = np.random.default_rng(0)
@@ -206,9 +211,9 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
         (lambda n_in, n_out: None, TypeError, "net takes a .*Module subclass"),
         (dict, TypeError, "net takes a .*Module subclass"),
         ("builtins.range", TypeError, "Module subclass .*got 'builtins.range'"),
-        ("Module", TypeError, "Module subclass .*got 'Module'"),
-        ("MLP", ValueError, "net 'MLP' does not import.*tramdag.networks.MLP"),
-        ("tramdag.networks.Nope", ValueError, "does not import.*Nope"),
+        ("torch.nn.Module", TypeError, "Module subclass .*got 'torch.nn.Module'"),
+        ("Nope", ValueError, "unknown net 'Nope'.*net class, module.ClassName"),
+        ("tramdag.networks.Nope", ValueError, "unknown net .*Nope"),
     ],
 )
 def test_net_takes_an_nn_module_class_or_its_path(net, error, match):

@@ -10,7 +10,8 @@ the DAG, such as an image, that a network reads.
 ## The network contract
 
 - **The class.** `net=` takes an `nn.Module` class or its import path, by
-  default [`MLP`][tramdag.networks.MLP]. The spec holds the class, a
+  default [`MLP`][tramdag.networks.MLP]. A bare name, such as `"CNN"`, names
+  a class in [`networks`][tramdag.networks]. The spec holds the class, a
   checkpoint and a YAML file its path. An instance, a function or a class
   that is not an `nn.Module` raises a `TypeError`. A path that does not
   import raises a `ValueError` that names the import error. The class must

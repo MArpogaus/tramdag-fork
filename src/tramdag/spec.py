@@ -50,13 +50,15 @@ def _format_import_path(cls: type) -> str:
     return f"{cls.__module__}.{cls.__name__}"
 
 
-def _import_class(value: type | str, base: type, what: str) -> type:
+def _import_class(
+    value: type | str, base: type, what: str, home: str | None = None
+) -> type:
     """Give the ``base`` subclass that ``value`` names: the class or its import path.
 
     A dotted path ``module.ClassName`` is imported with ``importlib``, so the
     error of a failing import names its real cause. A bare name is an
-    attribute of the module that defines ``base``. ``what`` names the value
-    in errors.
+    attribute of the module ``home``, by default the module that defines
+    ``base``. ``what`` names the value in errors.
 
     Raises
     ------
@@ -70,18 +72,16 @@ def _import_class(value: type | str, base: type, what: str) -> type:
     if isinstance(value, str):
         module_name, _, attr = value.rpartition(".")
         try:
-            cls = getattr(importlib.import_module(module_name or base.__module__), attr)
+            module = importlib.import_module(module_name or home or base.__module__)
+            cls = getattr(module, attr)
         except (ImportError, AttributeError, ValueError) as err:
             hint = (
                 "a class defined in a script or notebook loads only where it "
                 "is defined; define it in an importable module"
                 if module_name == "__main__"
-                else "write the full import path module.ClassName, for example "
-                "'tramdag.networks.MLP'"
+                else f"write the full import path of the {what} class, module.ClassName"
             )
-            raise ValueError(
-                f"unknown {what} {value!r} does not import: {err!r}; {hint}"
-            ) from err
+            raise ValueError(f"unknown {what} {value!r}: {err!r}; {hint}") from err
     if not (isinstance(cls, type) and issubclass(cls, base)) or cls is base:
         raise TypeError(
             f"{what} takes a {_format_import_path(base)} subclass or its import "
@@ -721,7 +721,7 @@ class Term:
                 "attribute net_preset, the MLP keywords of its default net, "
                 "or {} for none"
             )
-        self.net = _import_class(net, nn.Module, "net")
+        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
         kwargs = _convert_sequences(net_kwargs, tuple)
         self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
         try:
@@ -805,7 +805,8 @@ class Intercept(Term):
     ----------------
     net : type | str, optional
         The network class, or its import path, by default
-        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
+        [`MLP`][tramdag.networks.MLP]. A bare name, such as ``"CNN"``, names
+        a class in [`networks`][tramdag.networks]. tramdag builds it as
         ``net(n_in, n_out, **net_kwargs)``; the network guide
         (docs/networks.md) holds the contract.
     input_transform : str | callable | dict | None, optional
