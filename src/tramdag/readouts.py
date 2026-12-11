@@ -144,7 +144,7 @@ class ReadoutsMixin:
         nd, t, mods = self._vc_term(node, t)
         vc = nd.shifts[t]
         feats = self._features(self._tensorize(df, mods)) if mods else {}
-        return vc.beta(vc.gather_modifiers(nd, feats), len(df)).cpu().numpy()
+        return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
 
     @torch.no_grad()
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:

@@ -4,7 +4,7 @@
 transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
 node and the DAG lives in which parents each node reads. ``scores.py``, the
 read-outs and the tests read ``kind``, ``parents``, ``context``, ``shifts``,
-``intercept``, ``ut``, ``net_input`` and ``theta_shift`` by name.
+``intercept``, ``ut`` and ``theta_shift`` by name.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -499,29 +499,6 @@ class Node(NodeFitMixin, nn.Module):
             counts = np.bincount(column.astype(np.int64), minlength=self.levels)
             return ordinal_marginal_init_theta(counts)
         return self.ut.marginal_init_theta(column)
-
-    def net_input(self, feats: dict[str, Tensor], parents, key: str) -> Tensor:
-        """Concatenate parent features for one term's network.
-
-        ``key`` names the term ("@I" for the intercept, the shift key
-        otherwise); a term with an ``input_transform`` gets each of its
-        transformed continuous parent columns mapped with the statistics
-        frozen at calibration. Every parent input of a network goes through here,
-        training and the read-outs (``varying_coefficients``,
-        ``intercept_contributions``) alike, so the model seen at inference is
-        the model that was fitted. The sources reach the network next to
-        this tensor. Linear shifts and the VC treatment column are not
-        network inputs and never pass through.
-        """
-        term = self.intercept if key == "@I" else self.shifts[key]
-        tr = term.input_transform
-        cols = []
-        for p in parents:
-            x = feats[p]
-            if tr is not None and p in tr.cols:
-                x = tr(x, p)
-            cols.append(x)
-        return torch.cat(cols, dim=1)
 
     def theta_shift(self, feats: dict[str, Tensor], n: int) -> tuple[Tensor, Tensor]:
         """Compute the transform parameters and the total shift of the node.

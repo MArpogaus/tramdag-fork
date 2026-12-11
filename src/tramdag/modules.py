@@ -209,20 +209,28 @@ class TermModule(nn.Module):
             self.add_module("_input_transform", _InputTransform(transforms))
 
     def _gather_inputs(
-        self, node: Node, feats: dict, parents: tuple[str, ...], key: str
+        self, feats: dict, parents: tuple[str, ...]
     ) -> tuple[Tensor, list[Tensor]]:
         """Give a network's inputs: the joined parents ``x`` and the sources.
 
-        ``x`` comes from ``node.net_input``; without parents it is ``(n, 0)``.
+        A parent column with an input transform goes through it, with the
+        statistics frozen at calibration. Without parents ``x`` is ``(n, 0)``.
         Each source enters as the output of its input transform, which is its
-        ``load``.
+        ``load``. Training and the read-outs read the network inputs here, so
+        a query sees the model that was fitted.
         """
+        tr = self.input_transform
         if parents:
-            x = node.net_input(feats, parents, key)
+            x = torch.cat(
+                [
+                    tr(feats[p], p) if tr is not None and p in tr.cols else feats[p]
+                    for p in parents
+                ],
+                dim=1,
+            )
         else:
             first = feats[self.context[0]]
             x = first.new_zeros((len(first), 0))
-        tr = self.input_transform
         return x, [tr(feats[c].view(-1, 1), c) for c in self.context]
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
@@ -446,7 +454,7 @@ class ComplexInterceptModule(InterceptModule):
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Run the one net over the joint parent features and the sources."""
-        x, context = self._gather_inputs(node, feats, self.ci_parents, "@I")
+        x, context = self._gather_inputs(feats, self.ci_parents)
         return self(x, *context)
 
 
@@ -487,7 +495,7 @@ class AdditiveInterceptModule(InterceptModule):
         """Give the output of each per-parent net, one part per parent."""
         return [
             run_network(
-                net, "intercept", self.n_params, node.net_input(feats, grp, "@I")
+                net, "intercept", self.n_params, self._gather_inputs(feats, grp)[0]
             )
             for net, grp in zip(self.nets, self.groups, strict=True)
         ]
@@ -577,7 +585,7 @@ class ComplexShiftModule(ShiftModule):
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         """Give the net over this term's (possibly input-transformed) inputs."""
-        x, context = self._gather_inputs(node, feats, self.parents, self.key)
+        x, context = self._gather_inputs(feats, self.parents)
         return self(x, *context)
 
 
@@ -682,13 +690,13 @@ class VaryingCoefficientModule(ShiftModule):
             t = t - feats[self.propensity_col].view(-1, 1)
         return t
 
-    def gather_modifiers(self, node: Node, feats: dict) -> Tensor | None:
+    def gather_modifiers(self, feats: dict) -> Tensor | None:
         """Give the network input of the modifiers, or ``None`` without modifiers."""
-        return node.net_input(feats, self.mods, self.key) if self.mods else None
+        return self._gather_inputs(feats, self.mods)[0] if self.mods else None
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         r"""$\beta(\text{modifiers})$ times the regressor, guarding a centered term."""
-        return self(self.regressor(feats), self.gather_modifiers(node, feats))
+        return self(self.regressor(feats), self.gather_modifiers(feats))
 
     def post_init(self) -> None:
         r"""Re-zero the head's output layer: $\beta(x) = \beta_0$ at start."""
@@ -711,7 +719,7 @@ class VaryingCoefficientModule(ShiftModule):
 
     def finalize(self, node: Node, feats: dict) -> None:
         """Re-split ``beta0``/``b_theta``: the head sums to zero over train."""
-        self.recenter(self.gather_modifiers(node, feats))
+        self.recenter(self.gather_modifiers(feats))
 
     def score_columns(self, node: Node, feats: dict, dlds) -> dict:
         r"""One column, keyed by the treatment: the ``beta0`` score.

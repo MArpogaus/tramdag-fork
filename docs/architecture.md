@@ -92,7 +92,7 @@ classDiagram
         context: the source columns
         input_transform / calibrate(train_df)
         _attach_inputs(term, schema, parents)
-        _gather_inputs(node, feats, parents, key)
+        _gather_inputs(feats, parents)
         parameter_groups()
         side columns: _side_columns(), _extra_columns(flow), _live_side(...)
     }

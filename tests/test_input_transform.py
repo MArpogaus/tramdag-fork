@@ -62,9 +62,8 @@ def test_net_inputs_span_unit_interval_after_first_fit():
     flow = CausalFlowDAG(SPEC, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     feats = flow._features(_tensors(df))
-    for name, key in (("x2", "@I"), ("x3", "x1")):
-        node = flow.nodes[name]
-        scaled = node.net_input(feats, ("x1",), key)
+    for module in (flow.nodes["x2"].intercept, flow.nodes["x3"].shifts["x1"]):
+        scaled, _ = module._gather_inputs(feats, ("x1",))
         assert torch.allclose(scaled.min(0).values, torch.zeros(scaled.shape[1]))
         assert torch.allclose(scaled.max(0).values, torch.ones(scaled.shape[1]))
     flow.fit(df + 10.0, epochs=1, batch_size=100, seed=0)
@@ -81,7 +80,7 @@ def test_standardize_freezes_train_mean_and_std():
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
     feats = flow._features(_tensors(df[["x1", "x2"]]))
-    z = flow.nodes["x2"].net_input(feats, ("x1",), "@I")
+    z, _ = flow.nodes["x2"].intercept._gather_inputs(feats, ("x1",))
     x = torch.tensor(df["x1"].to_numpy(), dtype=torch.float32)
     expected = (x - x.mean()) / x.std(correction=1)
     assert torch.allclose(z.ravel(), expected, atol=1e-5)
@@ -103,7 +102,7 @@ def test_callable_gets_the_frozen_train_column():
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
     nd = flow.nodes["x2"]
     batch = {"x1": torch.tensor([[1.0], [2.0], [3.0]])}
-    got = nd.net_input(batch, ("x1",), "@I")
+    got, _ = nd.intercept._gather_inputs(batch, ("x1",))
     train_std = float(torch.tensor(df["x1"].to_numpy(), dtype=torch.float32).std())
     assert torch.allclose(got, batch["x1"] / train_std, atol=1e-6)
 
@@ -193,9 +192,9 @@ def test_read_outs_use_the_transformed_inputs():
     feats = flow._features(_tensors(df))
     with torch.no_grad():
         vc = nd.shifts["t"]
-        beta = vc.beta(nd.net_input(feats, ("x1",), "t"), len(df))
+        beta = vc.beta(vc._gather_inputs(feats, ("x1",))[0], len(df))
         parts = flow.intercept_contributions(df, "y")
-        raw = nd.intercept.nets[0](nd.net_input(feats, ("x1",), "@I"))
+        raw = nd.intercept.nets[0](nd.intercept._gather_inputs(feats, ("x1",))[0])
     np.testing.assert_allclose(flow.varying_coefficients(df, "y"), beta.numpy().ravel())
     np.testing.assert_allclose(
         parts["contributions"]["x1"], (raw - raw.mean(0)).numpy(), atol=1e-6
@@ -211,7 +210,8 @@ def test_ordinal_parent_passes_through_one_hot():
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=1, batch_size=4, seed=0)
     feats = flow._features(_tensors(df))
-    assert torch.equal(flow.nodes["y"].net_input(feats, ("k",), "k"), feats["k"])
+    x, _ = flow.nodes["y"].shifts["k"]._gather_inputs(feats, ("k",))
+    assert torch.equal(x, feats["k"])
 
 
 def test_degenerate_column_is_rejected():
@@ -327,7 +327,7 @@ def test_a_mapping_gives_each_input_its_own_transform():
     flow._calibrate(df.assign(y=0.0 + df["x1"]))
     nd = flow.nodes["y"]
     feats = nd.features(_tensors(df))
-    x = nd.net_input(feats, ("x1", "x2"), "x1+x2")
+    x, _ = nd.shifts["x1+x2"]._gather_inputs(feats, ("x1", "x2"))
     assert torch.equal(x[:, 0], feats["x1"][:, 0])
     assert not torch.equal(x[:, 1], feats["x2"][:, 0])
 
