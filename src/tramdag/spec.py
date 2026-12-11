@@ -130,12 +130,11 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
             "needs its own net=; the default MLP reads the node parents only"
         )
     value = term.input_transform
-    for p in read:
-        if isinstance(value, dict) and p in value:
-            raise ValueError(
-                f"node {name!r}: input_transform names the source {p!r}; the "
-                "load() of the source is its transform"
-            )
+    if isinstance(value, dict) and (named := [p for p in read if p in value]):
+        raise ValueError(
+            f"node {name!r}: input_transform names the source {named[0]!r}; the "
+            "load() of the source is its transform"
+        )
     if read and len(read) == len(term.parents) and not isinstance(value, dict | None):
         raise ValueError(
             f"node {name!r}: a term of sources only takes no input_transform"
@@ -295,6 +294,20 @@ def _normalize_terms(value):
     return items
 
 
+def _check_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> None:
+    """Refuse an unknown parent or a source the term cannot read, then read rules."""
+    for p in term.parents:
+        if p not in spec:
+            raise ValueError(f"node {name!r}: unknown parent {p!r}")
+        if spec[p].kind == "source" and not term.reads_sources:
+            raise ValueError(
+                f"node {name!r}: {term.name} cannot read the source {p!r}; "
+                "only a joint CI and a CS read sources"
+            )
+    if term.reads_sources:
+        _check_source_reader(name, term, spec)
+
+
 def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
     """Validate one node against the spec: parents exist, each owns one edge.
 
@@ -311,14 +324,7 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
     """
     seen: set[str] = set()
     for term in node.terms:
-        for p in term.parents:
-            if p not in spec:
-                raise ValueError(f"node {name!r}: unknown parent {p!r}")
-            if spec[p].kind == "source" and not term.reads_sources:
-                raise ValueError(
-                    f"node {name!r}: {term.name} cannot read the source {p!r}; "
-                    "only a joint CI and a CS read sources"
-                )
+        _check_parents(name, term, spec)
         term.check(name, spec)
         for p in term.edge_parents:
             if p in seen:
@@ -846,17 +852,6 @@ class Intercept(Term):
             names.append("allow_interaction")
         return tuple(names)
 
-    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check how the intercept reads its sources.
-
-        Raises
-        ------
-        ValueError
-            If a source meets the default ``MLP`` or an ``input_transform``
-            that it cannot take.
-        """
-        _check_source_reader(name, self, spec)
-
     @property
     def reads_sources(self) -> bool:
         """Say yes for a joint intercept; an additive one has one net per parent."""
@@ -970,17 +965,6 @@ class ComplexShift(Term):
         if any(schema.get(p) == "continuous" for p in self.network_parents):
             return names
         return tuple(k for k in names if k != "input_transform")
-
-    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check how the shift reads its sources.
-
-        Raises
-        ------
-        ValueError
-            If a source meets the default ``MLP`` or an ``input_transform``
-            that it cannot take.
-        """
-        _check_source_reader(name, self, spec)
 
     @property
     def network_parents(self) -> tuple[str, ...]:

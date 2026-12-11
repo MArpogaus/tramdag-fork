@@ -34,7 +34,7 @@ from tramdag import (
     SourceNode,
     plot_marginals,
 )
-from tramdag.spec import spec_from_dict, spec_to_dict
+from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
 FITS = {
@@ -236,6 +236,15 @@ def test_a_term_refuses_a_source_it_cannot_read(terms, match):
     }
     with pytest.raises(ValueError, match=match):
         CausalFlowDAG(spec)
+
+
+def test_a_custom_term_that_reads_sources_gets_the_reader_rules():
+    spec = {
+        "c": ColumnSourceNode(),
+        "y": ContinuousNode([_ReadsSource("c")]),
+    }
+    with pytest.raises(ValueError, match=r"reads the source\(s\) \['c'\] and needs"):
+        validate_and_sort(spec)
 
 
 def test_a_plain_or_empty_transform_reaches_the_parents_only():
@@ -469,6 +478,16 @@ class TermsSourceNode(ColumnSourceNode):
 
 
 # %% private classes -------------------------------------------------------------------
+class _ReadsSource(Term):
+    """A custom term that reads a source and writes no ``check``."""
+
+    name = "ReadsSource"
+    module = nn.Module
+    reads_sources = True
+    net = MLP
+    input_transform = None
+
+
 class _CtxLinear(nn.Module):
     """Read the one source through a bias-free linear layer."""
 
