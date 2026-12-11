@@ -16,19 +16,19 @@ __all__ = ["Callback", "EarlyStopping"]
 
 
 # %% private functions -----------------------------------------------------------------
-def _nodes(target) -> list:
+def _list_nodes(target) -> list:
     """Give the nodes that a callback hooks: the node, or a flow's nodes."""
     return list(getattr(target, "nodes", {"": target}).values())
 
 
-def _last_val(target, cb: Callback) -> float:
+def _sum_validation_nll(target, cb: Callback) -> float:
     """Give the current epoch's validation NLL, summed over the hooked nodes.
 
     A stale entry from an earlier validated fit does not count: each node's
     last entry must belong to its last train epoch.
     """
     total = 0.0
-    for nd in _nodes(target):
+    for nd in _list_nodes(target):
         val_epoch = nd.history.get("val_epoch", [])
         if not val_epoch or val_epoch[-1] != len(nd.history["train"]):
             raise RuntimeError(
@@ -157,7 +157,7 @@ class EarlyStopping(Callback):
 
     def on_epoch_end(self, model, epoch: int, optimizer) -> bool:
         """Snapshot on improvement; ``True`` once the best is ``patience`` old."""
-        nll = _last_val(model, self)
+        nll = _sum_validation_nll(model, self)
         if self.smoothing and self._average is not None:
             nll = self.smoothing * self._average + (1 - self.smoothing) * nll
         self._average = nll
@@ -165,7 +165,7 @@ class EarlyStopping(Callback):
             return False
         if nll < self.best_nll - self.min_delta:
             self.best_nll, self.best_epoch = nll, epoch
-            for nd in _nodes(model):
+            for nd in _list_nodes(model):
                 nd.history["best_epoch"] = len(nd.history["train"])
             if self.restore_best:
                 self._state = copy.deepcopy(model.state_dict())

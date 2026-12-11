@@ -4,7 +4,7 @@
 transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
 node and the DAG lives in which parents each node reads. ``scores.py``, the
 read-outs and the tests read ``kind``, ``parents``, ``context``, ``shifts``,
-``intercept``, ``ut``, ``net_input`` and ``theta_shift`` by name.
+``intercept``, ``ut`` and ``theta_shift`` by name.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -15,6 +15,7 @@ import copy
 import pickle
 import warnings
 import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -49,7 +50,7 @@ UNSCALED_LIMIT = 10.0
 
 
 # %% private functions -----------------------------------------------------------------
-def _unscaled_parents(
+def _find_unscaled_parents(
     node_spec: NodeSpec, schema: dict[str, str | int], train_df: pd.DataFrame
 ) -> list[str]:
     """List the continuous parents a network reads raw while far from unit scale.
@@ -120,19 +121,23 @@ def check_level_values(name: str, values, levels: int) -> None:
         )
 
 
-def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
+def _read_numeric_column(df: pd.DataFrame, c: str, context) -> np.ndarray:
     """Give the column ``c`` as a float64 array, or name it when it is not numeric."""
     try:
         return np.ascontiguousarray(df[c].to_numpy(dtype=float))
     except (TypeError, ValueError) as err:
-        hint = "; give each image one fixed integer ID" if c in context else ""
+        hint = "; give each row one fixed integer ID" if c in context else ""
         raise ValueError(f"column {c!r} is not numeric: {err}{hint}") from err
 
 
 def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
-    """Refuse a context column whose integers change in the model dtype."""
-    whole = values == np.round(values)
-    if (whole & (column.double().cpu().numpy() != values)).any():
+    """Refuse a source that is not a non-negative integer the model dtype holds."""
+    bad = (values != np.round(values)) | (values < 0)
+    if bad.any():
+        raise ValueError(
+            f"column {c!r} must hold non-negative integer IDs, got {values[bad][0]}"
+        )
+    if (column.double().cpu().numpy() != values).any():
         limit = int(2 / torch.finfo(column.dtype).eps)
         raise ValueError(
             f"column {c!r} holds integers that {column.dtype} cannot hold "
@@ -146,8 +151,9 @@ def tensorize(
     """DataFrame columns -> one ``(n,)`` tensor each, in ``dtype`` on ``device``.
 
     A column named in ``levels`` is checked to hold level indices first,
-    any other column to hold finite values. A column named in ``context``
-    must hold integers that ``dtype`` holds exactly, such as image IDs.
+    any other column to hold finite values. A column named in ``context``,
+    a source, must hold non-negative integers that ``dtype`` holds exactly, such as
+    image IDs.
 
     Raises
     ------
@@ -155,13 +161,13 @@ def tensorize(
         If the frame lacks one of the columns.
     ValueError
         If a column is not numeric, an ordinal column is not a level index,
-        a column holds nan or inf, or a context column holds an integer that
-        ``dtype`` cannot hold.
+        a column holds nan or inf, or a source holds a negative or
+        non-integer value, or an integer that ``dtype`` cannot hold.
     """
     check_columns(df, cols)
     out = {}
     for c in cols:
-        values = _numeric(df, c, context)
+        values = _read_numeric_column(df, c, context)
         if c in levels:
             check_level_values(c, values, levels[c])
         elif not np.isfinite(values).all():
@@ -222,6 +228,23 @@ def load_weights(module: nn.Module, state_dict: dict) -> None:
     module.load_state_dict(state_dict)
 
 
+def read_checkpoint(
+    path: str | Path, device, build: Callable[[dict], nn.Module]
+) -> tuple[nn.Module, dict]:
+    """Rebuild a model from a checkpoint that [`write_checkpoint`][] wrote.
+
+    ``build(ckpt)`` constructs the model; the global RNG state stays as it
+    is. The weights load and ``meta`` is set. The checkpoint comes back for
+    the steps that differ by model.
+    """
+    ckpt = torch.load(path, map_location=device, weights_only=False)
+    with torch.random.fork_rng(devices=[]):
+        model = build(ckpt)
+    load_weights(model, ckpt["state_dict"])
+    model.meta = ckpt["meta"]
+    return model, ckpt
+
+
 @contextlib.contextmanager
 def seeded(seed: int | None, name: str):
     """Draw the block's random numbers from a stream keyed on ``(seed, name)``.
@@ -254,7 +277,7 @@ class Node(NodeFitMixin, nn.Module):
 
     The node builds one module per shift term in formula order, because the
     draws of one seeded stream are pinned to it. Each shift names its own key: the
-    parent, ``"a+b"`` for a joint CS (its context columns follow the parents),
+    parent, ``"a+b"`` for a joint CS (its sources follow the parents),
     the treatment for a VC. Two shifts with the same key raise. The
     ``intercept_module`` of the first term picks the intercept slot: the free
     theta_0, one joint net, or one net per parent summed in coefficient space.
@@ -289,7 +312,7 @@ class Node(NodeFitMixin, nn.Module):
     meta : dict
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
     context : tuple[str, ...]
-        The context columns that the node's terms read, in term order.
+        The sources that the node's terms read, in term order.
     """
 
     def __init__(
@@ -331,14 +354,14 @@ class Node(NodeFitMixin, nn.Module):
         self.history: dict = {"train": []}
         self.meta: dict = {}
 
-    def _term_modules(self) -> tuple[nn.Module, ...]:
+    def _list_term_modules(self) -> tuple[nn.Module, ...]:
         """Give the intercept module, then the shift modules in formula order."""
         return (self.intercept, *self.shifts.values())
 
     @property
     def context(self) -> tuple[str, ...]:
-        """The context columns that the node's terms read, in term order."""
-        cols = [c for m in self._term_modules() for c in m.context]
+        """The sources that the node's terms read, in term order."""
+        cols = [c for m in self._list_term_modules() for c in m.context]
         return tuple(dict.fromkeys(cols))
 
     def encode(self, values: Tensor) -> Tensor:
@@ -358,7 +381,7 @@ class Node(NodeFitMixin, nn.Module):
 
         ``cols=None`` takes the node's own column and its parents. Ordinal
         columns, own or parent, are checked to hold level indices, and the
-        node's context columns to hold integers that the dtype holds exactly.
+        node's sources to hold integers that the dtype holds exactly.
 
         Raises
         ------
@@ -366,7 +389,7 @@ class Node(NodeFitMixin, nn.Module):
             If the frame lacks one of the columns.
         ValueError
             If a column is not numeric, an ordinal column is not a level
-            index, or a context column holds an integer the dtype cannot hold.
+            index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
         entries = self.schema | {self.name: self.encoding}
@@ -392,7 +415,7 @@ class Node(NodeFitMixin, nn.Module):
         column's marginal: a Bernstein intercept at the Bernstein
         approximation of $\operatorname{logit} \hat F(y)$, an ordinal one at
         the marginal class log-odds; spline/affine intercepts and intercepts
-        with parents or context columns are untouched. The start rides on
+        with parents or sources are untouched. The start rides on
         this method's guard, so a second ``fit`` (the next phase of a
         schedule) continues training instead of discarding the intercept it
         just trained.
@@ -419,7 +442,7 @@ class Node(NodeFitMixin, nn.Module):
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
-        unscaled = _unscaled_parents(self.node_spec, self.schema, train_df)
+        unscaled = _find_unscaled_parents(self.node_spec, self.schema, train_df)
         if unscaled:
             warnings.warn(
                 f"node {self.name!r}: a network term reads the continuous "
@@ -477,29 +500,6 @@ class Node(NodeFitMixin, nn.Module):
             return ordinal_marginal_init_theta(counts)
         return self.ut.marginal_init_theta(column)
 
-    def net_input(self, feats: dict[str, Tensor], parents, key: str) -> Tensor:
-        """Concatenate parent features for one term's network.
-
-        ``key`` names the term ("@I" for the intercept, the shift key
-        otherwise); a term with an ``input_transform`` gets each of its
-        transformed continuous parent columns mapped with the statistics
-        frozen at calibration. Every parent input of a network goes through here,
-        training and the read-outs (``varying_coefficients``,
-        ``intercept_contributions``) alike, so the model seen at inference is
-        the model that was fitted. Context columns reach the network next to
-        this tensor. Linear shifts and the VC treatment column are not
-        network inputs and never pass through.
-        """
-        term = self.intercept if key == "@I" else self.shifts[key]
-        tr = term.input_transform
-        cols = []
-        for p in parents:
-            x = feats[p]
-            if tr is not None and p in tr.cols:
-                x = tr(x, p)
-            cols.append(x)
-        return torch.cat(cols, dim=1)
-
     def theta_shift(self, feats: dict[str, Tensor], n: int) -> tuple[Tensor, Tensor]:
         """Compute the transform parameters and the total shift of the node.
 
@@ -510,7 +510,7 @@ class Node(NodeFitMixin, nn.Module):
         ----------
         feats : dict[str, Tensor]
             Encoded parent features keyed by parent name, plus the terms'
-            side columns: the raw context columns, and a centered VC's
+            side columns: the raw sources, and a centered VC's
             propensities (frozen from the training frame, injected live by
             the flow at query time).
         n : int
@@ -558,7 +558,7 @@ class Node(NodeFitMixin, nn.Module):
             ``parameter_groups``.
         """
         groups = {"intercept": [], "linear": [], "networks": []}
-        for m in self._term_modules():
+        for m in self._list_term_modules():
             for role, params in m.parameter_groups().items():
                 groups[role] += params
         return groups
@@ -618,7 +618,17 @@ class Node(NodeFitMixin, nn.Module):
         ----------
         path : str | Path
             Target file. Parent directories are created when missing.
+
+        Raises
+        ------
+        ValueError
+            If the node reads sources: its flow holds them, so save the flow.
         """
+        if self.context:
+            raise ValueError(
+                f"node {self.name!r} reads the sources {list(self.context)}, which "
+                "its flow holds; save the flow with CausalFlowDAG.save"
+            )
         write_checkpoint(
             path,
             {
@@ -649,12 +659,12 @@ class Node(NodeFitMixin, nn.Module):
         Node
             The restored node, in eval mode.
         """
-        ckpt = torch.load(path, map_location=device, weights_only=False)
-        name = ckpt["name"]
-        spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        with torch.random.fork_rng(devices=[]):
-            node = cls(name, spec, ckpt["schema"]).to(device)
-        load_weights(node, ckpt["state_dict"])
+
+        def build(ckpt: dict) -> Node:
+            name = ckpt["name"]
+            spec = spec_from_dict({name: ckpt["node_spec"]})[name]
+            return cls(name, spec, ckpt["schema"]).to(device)
+
+        node, ckpt = read_checkpoint(path, device, build)
         node.history = ckpt["history"]
-        node.meta = ckpt["meta"]
         return node.eval()

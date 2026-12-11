@@ -18,7 +18,7 @@ so ``spec`` can import it. The architecture guide holds the term contract
 
 A term builds each network as ``term.net(n_in, n_out, **term.net_kwargs)``,
 by default a [`MLP`][tramdag.networks.MLP], and runs it through
-[`net_output`][], which checks the output shape.
+[`run_network`][], which checks the output shape.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -39,39 +39,11 @@ if TYPE_CHECKING:
 
 
 # %% private functions -----------------------------------------------------------------
-def _attach_input_transform(
-    m: nn.Module, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
-) -> None:
-    """Register the term's input transform over its continuous network inputs.
-
-    Ordinal one-hots pass through untransformed, so a term whose transformed
-    inputs are all ordinal carries none.
-    """
-    transforms = column_transforms(term.input_transform, parents, schema)
-    if transforms:
-        m.add_module("_input_transform", _InputTransform(transforms))
-
-
-def _inputs(
-    module: TermModule, node: Node, feats: dict, parents, key: str
-) -> tuple[Tensor, list[Tensor]]:
-    """Give a network's inputs: the joined parents ``x`` and the context columns.
-
-    ``x`` comes from ``node.net_input``; without parents it is ``(n, 0)``. Each
-    context column enters as ``(n, 1)``, or as the output of its input
-    transform.
-    """
-    if parents:
-        x = node.net_input(feats, parents, key)
-    else:
-        first = feats[module.context[0]]
-        x = first.new_zeros((len(first), 0))
-    tr = module.input_transform
-    context = []
-    for c in module.context:
-        v = feats[c].view(-1, 1)
-        context.append(tr(v, c) if tr is not None and c in tr.cols else v)
-    return x, context
+def _build_network(
+    term: Term, schema: dict[str, str | int], parents: tuple[str, ...], n_out: int
+) -> nn.Module:
+    """Build the term's network over ``parents``, ``term.net(n_in, n_out, ...)``."""
+    return term.net(feat_width(schema, parents), n_out, **term.net_kwargs)
 
 
 # %% public functions ------------------------------------------------------------------
@@ -82,7 +54,7 @@ def column_transforms(
 
     ``value`` is a term's ``input_transform``: ``None``, one transform for
     every continuous input, or a mapping ``{input: transform}``. An ordinal
-    input enters one-hot and gets none. A context column is not in the
+    input enters one-hot and gets none. A source is not in the
     schema and counts as continuous.
     """
     if value is None:
@@ -93,7 +65,7 @@ def column_transforms(
     return dict.fromkeys(continuous, value)
 
 
-def net_output(
+def run_network(
     net: nn.Module, label: str, n_out: int, x: Tensor, *context: Tensor
 ) -> Tensor:
     """Run a term's network on ``x`` and the context, and check the output shape.
@@ -126,7 +98,7 @@ def intercept_module(
     """Construct the node's intercept module from its ``I`` term.
 
     One ``I`` term becomes one of three modules: the free theta without
-    parents and context columns, one joint net over all inputs, or one net
+    parents and sources, one joint net over all inputs, or one net
     per parent with the coefficient vectors summed
     (``allow_interaction=False``).
     """
@@ -204,7 +176,7 @@ class _InputTransform(nn.Module):
 class TermModule(nn.Module):
     """What every term module shares: input transform, calibration, side columns.
 
-    ``context`` names the context columns the term's network reads; none by
+    ``context`` names the sources the term's network reads; none by
     default. The side-column hooks give them: a term reads its side columns
     from the frame in training and in queries.
     """
@@ -215,11 +187,51 @@ class TermModule(nn.Module):
     def input_transform(self):
         """The term's frozen network-input transform, or ``None``.
 
-        A module's ``__init__`` registers one (``_attach_input_transform``)
+        A module's ``__init__`` registers one (``_attach_inputs``)
         when the term declares ``input_transform=`` over continuous network
         inputs; a plain class attribute would shadow the registered submodule.
         """
         return self._modules.get("_input_transform")
+
+    def _attach_inputs(
+        self, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
+    ) -> None:
+        """Set ``context`` and register the input transform of the network inputs.
+
+        The network inputs are ``parents`` and the sources of the term.
+        Ordinal one-hots pass through untransformed, so a term whose
+        transformed inputs are all ordinal carries none.
+        """
+        self.context = tuple(term.context)
+        inputs = (*parents, *self.context)
+        transforms = column_transforms(term.input_transform, inputs, schema)
+        if transforms:
+            self.add_module("_input_transform", _InputTransform(transforms))
+
+    def _gather_inputs(
+        self, feats: dict, parents: tuple[str, ...]
+    ) -> tuple[Tensor, list[Tensor]]:
+        """Give a network's inputs: the joined parents ``x`` and the sources.
+
+        A parent column with an input transform goes through it, with the
+        statistics frozen at calibration. Without parents ``x`` is ``(n, 0)``.
+        Each source enters as the output of its input transform, which is its
+        ``load``. Training and the read-outs read the network inputs here, so
+        a query sees the model that was fitted.
+        """
+        tr = self.input_transform
+        if parents:
+            x = torch.cat(
+                [
+                    tr(feats[p], p) if tr is not None and p in tr.cols else feats[p]
+                    for p in parents
+                ],
+                dim=1,
+            )
+        else:
+            first = feats[self.context[0]]
+            x = first.new_zeros((len(first), 0))
+        return x, [tr(feats[c].view(-1, 1), c) for c in self.context]
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the term's parameters by role; all of them are ``"networks"`` here.
@@ -249,24 +261,24 @@ class TermModule(nn.Module):
         )
         tr.set_stats(cols)
 
-    def _side_columns(self) -> tuple[str, ...]:
+    def _list_side_columns(self) -> tuple[str, ...]:
         """Name the data-frame columns this term needs beyond the parents.
 
         Training reads them from ``train_df`` like any other column (so the
         validation split and the minibatch slicing come for free). These are
-        the context columns, unless a term overrides this.
+        the sources, unless a term overrides this.
         """
         return self.context
 
     def _check_column(self, node_name: str, col: str, values) -> None:
         """Validate one side column's values at fit time."""
 
-    def _live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
-    def _extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize: the context columns."""
+    def _list_extra_columns(self, flow) -> list[str]:
+        """List the extra columns queries must tensorize: the sources."""
         return list(self.context)
 
 
@@ -364,6 +376,13 @@ class InterceptModule(TermModule, ABC):
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Give the transform parameters, shape ``(n, P)``."""
 
+    def split_theta(self, node: Node, feats: dict, n: int) -> list[Tensor]:
+        """Give the transform parameters as one ``(n, P)`` part per network.
+
+        The parts sum to ``theta_value``. One network gives one part.
+        """
+        return [self.theta_value(node, feats, n)]
+
     def marginal_start(self, theta: Tensor) -> None:
         """Set the calibrated marginal start; only a free intercept has one."""
 
@@ -413,7 +432,7 @@ class ComplexInterceptModule(InterceptModule):
     Parameters
     ----------
     term : Intercept
-        The intercept term, with at least one parent or context column.
+        The intercept term, with at least one parent or source.
     schema : dict[str, str | int]
         The parent schema, ``{parent: "continuous" | n_levels}``, for the
         parents' feature widths.
@@ -424,21 +443,18 @@ class ComplexInterceptModule(InterceptModule):
     def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
         super().__init__()
         self.n_params = n_params
-        self.net = term.net(
-            feat_width(schema, term.parents), n_params, **term.net_kwargs
-        )
+        self.net = _build_network(term, schema, term.parents, n_params)
         self.groups = [tuple(term.parents)]
         self.ci_parents = list(term.parents)
-        self.context = tuple(term.context)
-        _attach_input_transform(self, term, schema, (*term.parents, *self.context))
+        self._attach_inputs(term, schema, term.parents)
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Map the parent features and the context to ``(n, n_params)``."""
-        return net_output(self.net, "intercept", self.n_params, x, *context)
+        """Map the parent features and the sources to ``(n, n_params)``."""
+        return run_network(self.net, "intercept", self.n_params, x, *context)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
-        """Run the one net over the joint parent features and the context."""
-        x, context = _inputs(self, node, feats, self.ci_parents, "@I")
+        """Run the one net over the joint parent features and the sources."""
+        x, context = self._gather_inputs(feats, self.ci_parents)
         return self(x, *context)
 
 
@@ -467,19 +483,22 @@ class AdditiveInterceptModule(InterceptModule):
         self.groups = [(p,) for p in term.parents]
         self.ci_parents = list(term.parents)
         self.nets = nn.ModuleList(
-            term.net(feat_width(schema, grp), n_params, **term.net_kwargs)
-            for grp in self.groups
+            _build_network(term, schema, grp, n_params) for grp in self.groups
         )
-        _attach_input_transform(self, term, schema, tuple(term.parents))
+        self._attach_inputs(term, schema, term.parents)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Sum the per-parent nets in coefficient space."""
-        return sum(
-            net_output(
-                net, "intercept", self.n_params, node.net_input(feats, grp, "@I")
+        return sum(self.split_theta(node, feats, n))
+
+    def split_theta(self, node: Node, feats: dict, n: int) -> list[Tensor]:
+        """Give the output of each per-parent net, one part per parent."""
+        return [
+            run_network(
+                net, "intercept", self.n_params, self._gather_inputs(feats, grp)[0]
             )
             for net, grp in zip(self.nets, self.groups, strict=True)
-        )
+        ]
 
 
 class LinearShiftModule(ShiftModule):
@@ -534,10 +553,10 @@ class LinearShiftModule(ShiftModule):
 
 
 class ComplexShiftModule(ShiftModule):
-    """``CS``: an additive network shift ``g(x)`` over its parents and context.
+    """``CS``: an additive network shift ``g(x)`` over its parents and sources.
 
-    One net over the concatenated parents and the context columns, keyed by
-    the parents and then the context columns: ``'a'``, ``'a+b'`` or
+    One net over the concatenated parents and the sources, keyed by
+    the parents and then the sources: ``'a'``, ``'a+b'`` or
     ``'a+img_id'``. The term's ``net`` and ``net_kwargs`` build the network.
 
     Parameters
@@ -552,14 +571,13 @@ class ComplexShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__()
         self.parents = tuple(term.parents)
-        self.context = tuple(term.context)
-        self.net = term.net(feat_width(schema, self.parents), 1, **term.net_kwargs)
-        self.key = "+".join((*self.parents, *self.context))
-        _attach_input_transform(self, term, schema, (*self.parents, *self.context))
+        self.net = _build_network(term, schema, self.parents, 1)
+        self.key = "+".join((*self.parents, *term.context))
+        self._attach_inputs(term, schema, self.parents)
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Give the shift ``(n,)`` from the encoded features and the context."""
-        return net_output(self.net, self.key, 1, x, *context).squeeze(-1)
+        """Give the shift ``(n,)`` from the encoded features and the sources."""
+        return run_network(self.net, self.key, 1, x, *context).squeeze(-1)
 
     def zero_shift(self) -> None:
         """Zero the network's output layer, so the shift starts at 0."""
@@ -567,7 +585,7 @@ class ComplexShiftModule(ShiftModule):
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         """Give the net over this term's (possibly input-transformed) inputs."""
-        x, context = _inputs(self, node, feats, self.parents, self.key)
+        x, context = self._gather_inputs(feats, self.parents)
         return self(x, *context)
 
 
@@ -577,8 +595,8 @@ class VaryingCoefficientModule(ShiftModule):
     The weights of $b_\Theta$ carry the L2 ``penalty`` (``l2``; ``fit`` adds
     ``penalty * l2() / n`` to the node's mean NLL, which equals adding
     ``penalty * l2()`` to the summed NLL); $\beta_0$ is not penalized. The
-    output layer starts at zero, so $\beta(x) = \beta_0$ at construction. With
-    ``n_features == 0`` there is no network and the term is ``LS(t)``. After
+    output layer starts at zero, so $\beta(x) = \beta_0$ at construction.
+    Without modifiers there is no network and the term is ``LS(t)``. After
     the fit, ``recenter`` moves the training-mean of ``b_theta`` into
     ``beta0`` through the ``center`` buffer, a reparameterization that leaves
     the modelled function unchanged. Keyed by the treatment's name.
@@ -601,18 +619,14 @@ class VaryingCoefficientModule(ShiftModule):
         self.penalty = float(term.penalty)
         self.beta0 = nn.Parameter(torch.zeros(()))
         self.register_buffer("center", torch.zeros(()))
-        n_features = feat_width(schema, mods)
-        if n_features > 0:
-            self.net = term.net(n_features, 1, **term.net_kwargs)
-            self.net.zero_output()
-        else:
-            self.net = None
+        self.net = _build_network(term, schema, mods, 1) if mods else None
         self.key = t
         self.parents = tuple(term.parents)
         self.mods = mods
         self.t_is_ord = schema[t] != "continuous"
         self.propensity_col = term.propensity
-        _attach_input_transform(self, term, schema, mods)
+        self._attach_inputs(term, schema, mods)
+        self.post_init()
 
     def beta(self, mod_feats: Tensor | None, n: int) -> Tensor:
         r"""Give the effect values $\beta(x)$, shape ``(n,)``.
@@ -622,7 +636,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return (self.beta0 - self.center).expand(n)
-        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
         return self.beta0 + head - self.center
 
     def forward(self, t: Tensor, mod_feats: Tensor | None) -> Tensor:
@@ -652,7 +666,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return
-        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
         delta = (head - self.center).mean()
         self.center += delta
         self.beta0 += delta
@@ -676,11 +690,13 @@ class VaryingCoefficientModule(ShiftModule):
             t = t - feats[self.propensity_col].view(-1, 1)
         return t
 
+    def gather_modifiers(self, feats: dict) -> Tensor | None:
+        """Give the network input of the modifiers, or ``None`` without modifiers."""
+        return self._gather_inputs(feats, self.mods)[0] if self.mods else None
+
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         r"""$\beta(\text{modifiers})$ times the regressor, guarding a centered term."""
-        t = self.regressor(feats)
-        mod_feat = node.net_input(feats, self.mods, self.key) if self.mods else None
-        return self(t, mod_feat)
+        return self(self.regressor(feats), self.gather_modifiers(feats))
 
     def post_init(self) -> None:
         r"""Re-zero the head's output layer: $\beta(x) = \beta_0$ at start."""
@@ -703,8 +719,7 @@ class VaryingCoefficientModule(ShiftModule):
 
     def finalize(self, node: Node, feats: dict) -> None:
         """Re-split ``beta0``/``b_theta``: the head sums to zero over train."""
-        if self.mods:
-            self.recenter(node.net_input(feats, self.mods, self.key))
+        self.recenter(self.gather_modifiers(feats))
 
     def score_columns(self, node: Node, feats: dict, dlds) -> dict:
         r"""One column, keyed by the treatment: the ``beta0`` score.
@@ -715,7 +730,7 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def _side_columns(self) -> tuple[str, ...]:
+    def _list_side_columns(self) -> tuple[str, ...]:
         """Name the propensity column a centered term reads from the frame."""
         return (self.propensity_col,) if self.propensity_col else ()
 
@@ -727,7 +742,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def _live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
         """Give the full-data propensity from the flow's own treatment node.
 
         Detached (no gradient reaches the treatment node from this node's
@@ -737,11 +752,11 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if not self.propensity_col:
             return {}
-        p1 = flow._propensity(flow.nodes[self.key], values, n).detach()
+        p1 = flow._compute_propensity(flow.nodes[self.key], values, n).detach()
         return {self.propensity_col: p1}
 
-    def _extra_columns(self, flow) -> list[str]:
-        """Give the treatment's parents and context columns.
+    def _list_extra_columns(self, flow) -> list[str]:
+        """Give the treatment's parents and sources.
 
         A treatment cannot be centered itself, so one level is all there is.
         """

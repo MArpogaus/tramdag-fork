@@ -36,6 +36,9 @@ holds the setup and the reasons behind the tooling.
 - One concept has one spelling across the public API. Guard: review.
 - A private name starts with an underscore. Everything else in a module's
   `__all__` or the API pages is public and keeps its name. Guard: review.
+- A function name says what it does: a verb and its object, for example
+  `_import_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
+  abbreviations, no names that only say "helper". Guard: review.
 
 ## Design
 
@@ -43,12 +46,19 @@ holds the setup and the reasons behind the tooling.
   Its options are the keyword arguments of `__init__`, assigned to `self`.
   Guard: `Term.__init_subclass__` for the class attributes, review for the
   options.
-- No registries, no shared base classes between the built-in `Term`
-  subclasses, no compatibility shims. Term modules share behavior through the
-  base classes of [architecture.md](architecture.md#the-term-contract). Prefer
-  built-in Python mechanics and explicit repeated signatures. Guard: review.
+- A source type is a `SourceNode` subclass that defines `load`. Its options
+  are the keyword arguments of `__init__`, assigned to `self`. `SourceNode` is
+  the one shared base class of the source types. Guard:
+  `SourceNode.__init_subclass__` for `load`, review for the options.
+- Shared behaviour lives once, in the base class: `Term` for the terms,
+  `TermModule` and its subclasses for the modules
+  ([architecture.md](architecture.md#the-term-contract)). It is a class
+  attribute or a default method, and a subclass overrides only what differs.
+  Two subclasses with the same override are a defect: move it to the base.
+  Guard: review.
+- No registries, no compatibility shims. Guard: review.
 - Node-kind maths lives in the `Node` methods `encode`, `log_prob`, `sample`,
-  `abduct` and `marginal_theta`, in `nodes.encode` and in `scores._dl_ds`
+  `abduct` and `marginal_theta`, in `nodes.encode` and in `scores._compute_dl_ds`
   ([architecture.md](architecture.md)). Guard: review.
 - No mechanism for a rare case. Discuss it first. Guard: review.
 - Queries take a data frame and give numpy or pandas back. Guard: review.
@@ -111,3 +121,7 @@ call. A new runtime dependency needs a discussion first. Guard: review of
   `experiments/` and `tools/`, and no module there passes 1250 lines. Factor
   a shared helper instead. Guard: the `pylint-size` hook (pylint
   `duplicate-code` and `too-many-lines`).
+- Inside one module, one mechanism has one function. Write the same steps
+  (an import by path, a type check, a validation) once and call them; do not
+  copy them with small changes. The hook above compares modules only.
+  Guard: review.

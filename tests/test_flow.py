@@ -257,7 +257,7 @@ def test_range_q_option_sets_the_domain():
 
 
 def test_shift_curve_matches_the_manual_composition(ls_chain):
-    """``shift_curve`` equals the nd.shifts + net_input reach-in it replaces,
+    """``shift_curve`` equals the manual composition of the shifts,
     and refuses an unknown shift key with the available ones named.
     """
     from tramdag import CS, ContinuousNode
@@ -270,7 +270,8 @@ def test_shift_curve_matches_the_manual_composition(ls_chain):
     x = torch.as_tensor(grid, dtype=torch.float32).view(-1, 1)
     nd = flow.nodes["x2"]
     with torch.no_grad():
-        manual = nd.shifts["x1"](nd.net_input({"x1": x}, ("x1",), "x1")).numpy().ravel()
+        cs = nd.shifts["x1"]
+        manual = cs(cs._gather_inputs({"x1": x}, ("x1",))[0]).numpy().ravel()
     assert np.allclose(flow.shift_curve("x2", "x1", grid), manual)
     with pytest.raises(KeyError, match="available"):
         flow.shift_curve("x2", "nope", grid)
@@ -421,7 +422,7 @@ def test_a_seeded_node_starts_as_in_its_seeded_flow():
         "y": OrdinalNode(3, CI("x") + CS("z") + VC("x", t="t")),
     }
     flow = CausalFlowDAG(spec, seed=5)
-    node = Node("y", spec["y"], flow._schema("y"), seed=5)
+    node = Node("y", spec["y"], flow._build_schema("y"), seed=5)
     want = flow.nodes["y"].state_dict()
     assert all(torch.equal(v, want[k]) for k, v in node.state_dict().items())
 

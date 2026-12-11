@@ -22,7 +22,7 @@ from tramdag.spec import spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% private functions -----------------------------------------------------------------
 def _vc_spec(penalty: float = 1.0) -> dict:
-    """The DGP's in-class spec (affine sources: their marginals are
+    """The DGP's in-class spec (affine root nodes: their marginals are
     irrelevant to Y's conditional because the joint NLL decomposes per node).
     """
     return {

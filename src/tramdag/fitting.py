@@ -105,7 +105,7 @@ def _normalize_callbacks(cbs) -> list[Callback]:
     return out
 
 
-def _learning_rates(opt) -> dict[int, float]:
+def _read_learning_rates(opt) -> dict[int, float]:
     """Give the optimizer's current rates, keyed by group index."""
     return {i: float(g["lr"]) for i, g in enumerate(opt.param_groups)}
 
@@ -133,7 +133,7 @@ def _log_epoch(
     print(line)
 
 
-def _penalized(nodes: list) -> list:
+def _list_penalized_modules(nodes: list) -> list:
     """List the shift modules of the nodes that add a penalty to the loss."""
     return [
         m for nd in nodes for m in nd.shifts.values() if m.regularizer() is not None
@@ -185,7 +185,7 @@ def _fit_epoch(
     return {k: v / trained for k, v in acc.items()}
 
 
-def _record(nodes: list, train: dict, val: dict | None) -> None:
+def _record_history(nodes: list, train: dict, val: dict | None) -> None:
     """Append one epoch's train and validation NLL to each node's history.
 
     ``history["val_epoch"]`` holds the train epoch of each validation entry,
@@ -226,7 +226,7 @@ def _train_loop(
     generator = None if seed is None else torch.Generator().manual_seed(seed)
     stream = f"fit/{label}" if target is nodes[0] else "fit/joint"
     with seeded(seed, stream):
-        penalized = _penalized(nodes)
+        penalized = _list_penalized_modules(nodes)
         for nd in nodes:
             nd.history.pop("best_epoch", None)
         for cb in cbs:
@@ -236,10 +236,10 @@ def _train_loop(
             train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
             target.eval()
             val = validate()
-            _record(nodes, train, val)
+            _record_history(nodes, train, val)
             stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
             for nd in nodes:
-                nd.history.setdefault("lr", []).append(_learning_rates(opt))
+                nd.history.setdefault("lr", []).append(_read_learning_rates(opt))
             _log_epoch(
                 label,
                 sum(train.values()),
@@ -258,7 +258,9 @@ def _train_loop(
         target.eval()
 
 
-def _newton(node: Node, values: dict[str, Tensor]) -> tuple[float, float, Tensor]:
+def _compute_newton_step(
+    node: Node, values: dict[str, Tensor]
+) -> tuple[float, float, Tensor]:
     """Give the mean NLL, the Newton decrement and the Newton step of a node.
 
     The step inverts the exact Hessian with the absolute values of its
@@ -282,7 +284,7 @@ def _newton(node: Node, values: dict[str, Tensor]) -> tuple[float, float, Tensor
     return float(loss.detach()), float(grad @ step) / 2, step
 
 
-def _newton_polish(
+def _polish_with_newton(
     node: Node, values: dict[str, Tensor], max_steps: int
 ) -> tuple[float, int, bool]:
     """Take Newton steps until the decrement is at most ``DECREMENT_TOL``.
@@ -295,7 +297,7 @@ def _newton_polish(
     """
     params = list(node.parameters())
     for steps in range(max_steps):
-        nll, decrement, step = _newton(node, values)
+        nll, decrement, step = _compute_newton_step(node, values)
         if decrement <= DECREMENT_TOL:
             return decrement, steps, True
         x = parameters_to_vector(params).detach()
@@ -307,10 +309,10 @@ def _newton_polish(
             else:
                 vector_to_parameters(x, params)
                 return decrement, steps, True
-    return _newton(node, values)[1], max_steps, False
+    return _compute_newton_step(node, values)[1], max_steps, False
 
 
-def _per_node(arg: str, value, name: str):
+def _pick_node_value(arg: str, value, name: str):
     """Give a per-node argument: ``value[name]`` for a dict, else ``value``.
 
     A dict without the node gives None, the argument's default. ``epochs`` has
@@ -326,7 +328,7 @@ def _per_node(arg: str, value, name: str):
         return None
 
 
-def _node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dict]:
+def _build_node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dict]:
     """Give each node its ``Node.fit`` keyword arguments, checked.
 
     ``per_node`` holds the arguments that take a value or a dict, ``shared``
@@ -339,7 +341,7 @@ def _node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dict]:
             raise KeyError(f"{arg}= names no node of the flow: {unknown!r}")
     jobs = {}
     for name in order:
-        kwargs = {k: _per_node(k, v, name) for k, v in per_node.items()}
+        kwargs = {k: _pick_node_value(k, v, name) for k, v in per_node.items()}
         _check_learning_rate(kwargs["learning_rate"], kwargs["optimizer"])
         kwargs["callbacks"] = _normalize_callbacks(kwargs["callbacks"])
         jobs[name] = kwargs | shared
@@ -362,7 +364,7 @@ def _fit_in_child(name: str):
     return nd.state_dict(), nd.history
 
 
-def _pad_last(rows: dict[str, list]) -> list[dict]:
+def _pad_with_last(rows: dict[str, list]) -> list[dict]:
     """Align per-node lists by index; a shorter list repeats its last entry."""
     length = max(len(v) for v in rows.values())
     return [
@@ -386,9 +388,9 @@ class _FnCallback(Callback):
 class NodeFitMixin:
     """The two fitting paths of one node, mixed into [`Node`][tramdag.nodes.Node]."""
 
-    def _side_columns(self) -> list[str]:
+    def _list_side_columns(self) -> list[str]:
         """Name the frame columns the node's terms need beyond the parents."""
-        cols = [c for m in self._term_modules() for c in m._side_columns()]
+        cols = [c for m in self._list_term_modules() for c in m._list_side_columns()]
         return list(dict.fromkeys(cols))
 
     def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
@@ -397,14 +399,14 @@ class NodeFitMixin:
         A centered ``VC`` needs its propensity column
         $P(t = 1 \mid \mathrm{pa}_t)$ per row, merged into the frame as an
         ordinary column. ``docs/varying-coefficients.md`` says how to compute
-        the column out of fold. A missing context column raises a ``KeyError``
+        the column out of fold. A missing source raises a ``KeyError``
         first.
         """
         from .nodes import check_columns
 
         check_columns(train_df, self.context)
-        for m in self._term_modules():
-            for col in m._side_columns():
+        for m in self._list_term_modules():
+            for col in m._list_side_columns():
                 if col not in train_df.columns:
                     raise ValueError(
                         f"the centered VC on node {self.name!r} needs its "
@@ -412,7 +414,7 @@ class NodeFitMixin:
                         "compute P(t=1|pa_t) out of fold and merge it as a column"
                     )
                 m._check_column(self.name, col, train_df[col].to_numpy())
-        return self._side_columns()
+        return self._list_side_columns()
 
     def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
         """Give ``log p(x | pa)`` per row of already tensorized columns.
@@ -421,7 +423,9 @@ class NodeFitMixin:
         columns, each shape ``(n,)``.
         """
         n = len(values[self.name])
-        feats = self.features(values) | {c: values[c] for c in self._side_columns()}
+        feats = self.features(values) | {
+            c: values[c] for c in self._list_side_columns()
+        }
         theta, shift = self.theta_shift(feats, n)
         return self.log_prob(theta, shift, values[self.name])
 
@@ -432,7 +436,9 @@ class NodeFitMixin:
         ``df`` holds the node's column, its parents' columns and its side
         columns (a centered VC's propensity).
         """
-        values = self.tensorize(df, (self.name, *self.parents, *self._side_columns()))
+        values = self.tensorize(
+            df, (self.name, *self.parents, *self._list_side_columns())
+        )
         return float(-self.row_log_prob(values).mean())
 
     def fit(
@@ -473,7 +479,7 @@ class NodeFitMixin:
         ----------
         train_df : pd.DataFrame
             Training rows: the node's column, its parents' columns and its
-            side columns (its context columns and a centered VC's
+            side columns (its sources and a centered VC's
             propensity). Other columns are ignored.
         epochs : int
             Number of passes over the data. Required; there is no default.
@@ -714,14 +720,14 @@ class NodeFitMixin:
             else:
                 stop_reason = "tolerance"
             if stop_reason == "tolerance":
-                decrement, steps, settled = _newton_polish(
+                decrement, steps, settled = _polish_with_newton(
                     self, values, max_iter - n_iter
                 )
                 n_iter += steps
                 if not settled:
                     stop_reason = "max_iter"
             else:
-                decrement = _newton(self, values)[1]
+                decrement = _compute_newton_step(self, values)[1]
             final_nll = float(closure().detach())
             grad_norm = float(
                 torch.nn.utils.get_total_norm(
@@ -786,7 +792,7 @@ class FitMixin:
         for key in ("train", "val", "lr"):
             rows = {name: nd.history.get(key, []) for name, nd in self.nodes.items()}
             if key == "train" or any(rows.values()):
-                out[key] = _pad_last(rows)
+                out[key] = _pad_with_last(rows)
         if "val" in out:
             out["val_epoch"] = max(
                 (nd.history.get("val_epoch", []) for nd in self.nodes.values()),
@@ -897,7 +903,7 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the context and side
+            Training data, one column per node, plus the sources and side
             columns.
         epochs : int | dict
             Passes over the data, one value or one per node. Required; there
@@ -984,7 +990,7 @@ class FitMixin:
             seed = int(torch.randint(2**62, ()))
         if not isinstance(callbacks, dict):
             callbacks = _normalize_callbacks(callbacks)
-        jobs = _node_jobs(
+        jobs = _build_node_jobs(
             self.order,
             dict(
                 epochs=epochs,
@@ -1001,12 +1007,14 @@ class FitMixin:
             ),
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
-        later = [n for n in self.order if self.nodes[n]._side_columns()]
+        later = [n for n in self.order if self.nodes[n]._list_side_columns()]
         if validation_data is None:
             later = []
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
-            jobs[name]["validation_data"] = self._with_live_side(name, validation_data)
+            jobs[name]["validation_data"] = self._assign_live_side(
+                name, validation_data
+            )
         self._fit_nodes(train_df, {n: jobs[n] for n in later}, n_jobs)
         return self.eval()
 
@@ -1042,12 +1050,12 @@ class FitMixin:
             self.nodes[name].history = history
             self.nodes[name].eval()
 
-    def _with_live_side(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
-        """Set the node's side columns in ``df`` to their live values."""
+    def _assign_live_side(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
+        """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
-        cols = dict.fromkeys([*nd.parents, *self._query_side_columns(nd)])
-        live = self._side_feats(nd, self._tensorize(df, list(cols)), len(df))
-        return df.assign(**{c: live[c].cpu().numpy() for c in nd._side_columns()})
+        cols = dict.fromkeys([*nd.parents, *self._list_query_side_columns(nd)])
+        live = self._gather_side_columns(nd, self._tensorize(df, list(cols)), len(df))
+        return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
 
     def fit_jointly(
         self,
@@ -1079,7 +1087,7 @@ class FitMixin:
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training data, one column per node, plus the context and side
+            Training data, one column per node, plus the sources and side
             columns.
         epochs : int
             Passes over the data. Required; there is no default.
@@ -1133,7 +1141,7 @@ class FitMixin:
         self._check_frames(train_df, validation_data)
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         nodes = [self.nodes[name] for name in self.order]
-        side = [c for nd in nodes for c in nd._side_columns()]
+        side = [c for nd in nodes for c in nd._list_side_columns()]
         values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
         opt = _make_optimizer(self, optimizer, learning_rate)
         _train_loop(

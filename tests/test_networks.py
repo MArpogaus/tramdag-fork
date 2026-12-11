@@ -16,12 +16,58 @@ import torch
 import yaml
 from torch import nn
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I
-from tramdag.networks import ACTIVATIONS, MLP
+from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I, ImageSourceNode
+from tramdag.networks import ACTIVATIONS, CNN, MLP
 from tramdag.spec import spec_from_dict, spec_to_dict
 
 
 # %% public functions ------------------------------------------------------------------
+def test_cnn_recovers_a_known_image_shift(tmp_path):
+    """The image shift ``g = 1.5 * mean brightness`` of 30 images comes back
+    from a fit with an image source, as the swap difference against image 0.
+    """
+    rng = np.random.default_rng(0)
+    levels = rng.uniform(-1.0, 1.0, 30)
+    images = levels[:, None, None] + 0.5 * rng.normal(size=(30, 8, 8))
+    np.save(tmp_path / "images.npy", images.astype(np.float32))
+    g = 1.5 * images.mean(axis=(1, 2))
+    spec = {
+        "img_id": ImageSourceNode(tmp_path / "images.npy"),
+        "age": ContinuousNode(),
+        "y": ContinuousNode(LS("age") + CS("img_id", net=CNN)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit(
+        _image_data(3000, 1, g), epochs=150, batch_size=500, learning_rate=1e-2, seed=0
+    )
+    age = float(flow.ls_coefficients()["y"]["age"][0])
+    assert abs(age - 0.05) < 0.01
+    rows = pd.DataFrame({"age": 0.0, "y": 0.0, "img_id": np.arange(30)})
+    u = flow.abduct(rows)["y"].to_numpy()
+    g_hat, truth = u - u[0], g - g[0]
+    assert np.abs(g_hat - truth).max() < 0.6
+    assert np.corrcoef(g_hat, truth)[0, 1] > 0.95
+
+
+@pytest.mark.parametrize(
+    ("dims", "shape", "kwargs"),
+    [
+        (2, (5, 7, 9), {}),
+        (2, (5, 3, 6, 6), {"in_channels": 3}),
+        (3, (5, 4, 4, 4), {"channels": (2,), "kernel_size": 1}),
+        (1, (5, 11), {}),
+    ],
+)
+def test_cnn_takes_any_size_and_its_channel_axis(dims, shape, kwargs):
+    """Global average pooling takes any image size; one channel needs no axis."""
+    net = CNN(2, 3, dims=dims, **kwargs)
+    out = net(torch.zeros(5, 2), torch.randn(shape))
+    assert out.shape == (5, 3)
+    assert net.head.bias is None
+    net.zero_output()
+    assert torch.equal(net(torch.randn(5, 2), torch.randn(shape)), torch.zeros(5, 3))
+
+
 def test_mlp_builds_the_pinned_layer_order():
     """Hidden layers each get an optional batch norm and the activation; the
     output layer has no bias.
@@ -79,6 +125,81 @@ def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == spec
 
 
+def test_network_keywords_merge_over_the_preset_as_in_the_wire_form():
+    """``CS("a", units=[16])`` keeps the rest of the preset and builds the
+    state dict of the wire entry that holds ``net_kwargs``.
+    """
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=[16]))}
+    assert spec["y"].terms[1].net_kwargs == {
+        "units": (16,),
+        "activation": "relu",
+        "batch_norm": False,
+    }
+    wire = spec_to_dict(spec)
+    wire["y"]["terms"][1]["options"] = {"net_kwargs": {"units": [16]}}
+    assert spec_from_dict(wire) == spec
+    want = CausalFlowDAG(spec, seed=0).state_dict()
+    got = CausalFlowDAG(spec_from_dict(wire), seed=0).state_dict()
+    assert want.keys() == got.keys()
+    assert all(torch.equal(want[k], got[k]) for k in want)
+
+
+def test_a_wire_entry_with_top_level_network_keywords_loads():
+    """An entry that writes ``units`` next to the term options loads, and the
+    strict mode still asks for ``net``.
+    """
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=[16]))}
+    wire = spec_to_dict(spec)
+    wire["y"]["terms"][1]["options"] = {"units": [16]}
+    assert spec_from_dict(wire) == spec
+    with pytest.raises(ValueError, match="omits option 'net'"):
+        spec_from_dict(wire, strict=True)
+
+
+def test_a_network_keyword_reaches_a_user_class():
+    assert CS("a", net=CNN, channels=(8, 16)).net_kwargs == {"channels": (8, 16)}
+    assert CS("a", net=_ResMLP, anything=1).net_kwargs == {"anything": 1}
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: I(n_coeffs=31),
+        lambda: CS("a", input_tranform="minmax"),
+        lambda: VC("a", t="b", unit=(4,)),
+        lambda: CS("a", net=CNN, kernel=3),
+    ],
+)
+def test_a_keyword_the_net_does_not_take_raises_at_once(make):
+    with pytest.raises(TypeError, match=r"keywords do not fit net.*unexpected"):
+        make()
+
+
+def test_a_keyword_error_names_the_keywords_and_the_build_call():
+    """A typo names the keywords of the term and of the net; a missing net
+    keyword says that it is missing.
+    """
+
+    class Wide(nn.Module):
+        def __init__(self, n_in, n_out, *, width):
+            super().__init__()
+
+    build = r"tramdag builds net\(n_in, n_out, \*\*net_kwargs\)"
+    with pytest.raises(
+        TypeError,
+        match=r"CS takes net, input_transform; net takes "
+        r"units, activation, batch_norm; " + build,
+    ):
+        CS("a", input_tranform="minmax")
+    with pytest.raises(TypeError, match=r"missing .* 'width'.*net takes width"):
+        CS("a", net=Wide)
+
+
+def test_a_bare_net_name_names_a_tramdag_network():
+    assert CS("a", net="MLP").net is MLP
+    assert CS("a", net="CNN").net is CNN
+
+
 def test_a_tabular_user_network_fits():
     """A user network with its own keyword arguments fits as any term."""
     rng = np.random.default_rng(0)
@@ -95,7 +216,7 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
     rng = np.random.default_rng(1)
     df = pd.DataFrame({"x": rng.normal(size=50), "y": rng.normal(size=50)})
     ls = CausalFlowDAG({"x": ContinuousNode(), "y": ContinuousNode(LS("x"))}, seed=0)
-    cs_term = CS("x", net=nn.Linear, net_kwargs={"bias": False})
+    cs_term = CS("x", net=nn.Linear, bias=False)
     cs = CausalFlowDAG({"x": ContinuousNode(), "y": ContinuousNode(cs_term)}, seed=0)
     cs.load_state_dict(
         {k.replace("fc.", "net."): v for k, v in ls.state_dict().items()}
@@ -106,12 +227,13 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
 @pytest.mark.parametrize(
     ("net", "error", "match"),
     [
-        (MLP(1, 1, (), "relu", False), TypeError, "net takes an nn.Module class"),
-        (lambda n_in, n_out: None, TypeError, "net takes an nn.Module class"),
-        (dict, TypeError, "net takes an nn.Module class"),
-        ("builtins.range", TypeError, "net 'builtins.range' is not an nn.Module"),
-        ("MLP", ValueError, "net 'MLP' does not import.*tramdag.networks.MLP"),
-        ("tramdag.networks.Nope", ValueError, "does not import.*Nope"),
+        (MLP(1, 1, (), "relu", False), TypeError, "net takes a .*Module subclass"),
+        (lambda n_in, n_out: None, TypeError, "net takes a .*Module subclass"),
+        (dict, TypeError, "net takes a .*Module subclass"),
+        ("builtins.range", TypeError, "Module subclass .*got 'builtins.range'"),
+        ("torch.nn.Module", TypeError, "Module subclass .*got 'torch.nn.Module'"),
+        ("Nope", ValueError, "unknown net 'Nope'.*net class, module.ClassName"),
+        ("tramdag.networks.Nope", ValueError, "unknown net .*Nope"),
     ],
 )
 def test_net_takes_an_nn_module_class_or_its_path(net, error, match):
@@ -181,6 +303,14 @@ def test_a_vc_with_a_user_net_starts_at_beta0(init):
 
 
 # %% private functions -----------------------------------------------------------------
+def _image_data(n, seed, g):
+    r = np.random.default_rng(seed)
+    age = r.normal(0.0, 10.0, n)
+    img_id = r.integers(len(g), size=n)
+    y = r.logistic(size=n) - 0.05 * age - g[img_id]
+    return pd.DataFrame({"age": age, "img_id": img_id, "y": y})
+
+
 def _user_spec():
     return {
         "a": ContinuousNode(),
@@ -189,7 +319,9 @@ def _user_spec():
             + CS(
                 "a",
                 net=_ResMLP,
-                net_kwargs={"depth": 2, "widths": [[4, 4], [3]], "act": "tanh"},
+                depth=2,
+                widths=[[4, 4], [3]],
+                act="tanh",
             )
         ),
     }

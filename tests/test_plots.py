@@ -8,12 +8,28 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 
 mpl.use("Agg")
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode, plot_dag
+from tramdag import (
+    CI,
+    CS,
+    LS,
+    VC,
+    CausalFlowDAG,
+    ContinuousNode,
+    OrdinalNode,
+    SourceNode,
+    plot_dag,
+)
 from tramdag.callbacks import EarlyStopping
-from tramdag.plots import plot_marginals, plot_training, plot_varying_coefficients
+from tramdag.plots import (
+    STYLES,
+    plot_marginals,
+    plot_training,
+    plot_varying_coefficients,
+)
 
 
 # %% private functions -----------------------------------------------------------------
@@ -24,6 +40,12 @@ def _every_term_spec():
         "t": OrdinalNode(2, LS("x1") + CS("x2")),
         "y": ContinuousNode(CS("x1", "x2") + VC("x1", t="t")),
     }
+
+
+def _layout_names(spec):
+    from tramdag.plots import _place_nodes
+
+    return _place_nodes(spec)[0]
 
 
 # %% public functions ------------------------------------------------------------------
@@ -58,9 +80,9 @@ def test_plot_dag_draws_every_node_and_edge():
 
 def test_plot_dag_layers_children_past_their_parents():
     """A node sits one layer right of its deepest parent."""
-    from tramdag.plots import _layout
+    from tramdag.plots import _place_nodes
 
-    pos, layer_dx = _layout(_every_term_spec())
+    pos, layer_dx = _place_nodes(_every_term_spec())
     assert [pos[n][0] / layer_dx for n in ("x1", "x2", "t", "y")] == [0, 1, 2, 3]
 
 
@@ -283,7 +305,13 @@ def _complete_dag_spec(n=5):
 
 def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     """Five nodes, all edges: labels apart, off other arcs, arcs off nodes."""
-    from tramdag.plots import _arc, _bulges, _dag_edges, _hits, _layout
+    from tramdag.plots import (
+        _compute_bulges,
+        _detect_hit,
+        _list_dag_edges,
+        _place_nodes,
+        _trace_arc,
+    )
 
     spec = _complete_dag_spec()
     ax = plot_dag(spec)
@@ -293,15 +321,116 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     assert len(labels) == 10
     apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
     assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
-    pos, layer_dx = _layout(spec)
-    edges, _ = _dag_edges(spec, "edge")
-    bulges = _bulges(spec, pos, layer_dx, edges, 1.0)
+    pos, layer_dx = _place_nodes(spec)
+    edges, _ = _list_dag_edges(spec, "edge")
+    bulges = _compute_bulges(spec, pos, layer_dx, edges, 1.0)
     along = np.linspace(0, 1, 200)
     for edge, bulge in bulges.items():
-        arc = _arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
-        assert not _hits(spec, pos, arc, 1.0, edge[:2]), edge
-        at = _arc(pos, edge, bulge, [0.62])[0]
+        arc = _trace_arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
+        assert not _detect_hit(spec, pos, arc, 1.0, edge[:2]), edge
+        at = _trace_arc(pos, edge, bulge, [0.62])[0]
         for other, other_bulge in bulges.items():
             if other is not edge:
-                gap = np.hypot(*(_arc(pos, other, other_bulge, along) - at).T).min()
+                gap = np.hypot(
+                    *(_trace_arc(pos, other, other_bulge, along) - at).T
+                ).min()
                 assert gap > 0.2, (edge[:2], other[:2])
+
+
+@pytest.mark.parametrize("style", ["light", "dark"])
+def test_plot_dag_draws_a_source_of_any_type_by_its_family(style):
+    """A source type that the plot does not know draws dashed, in the source
+    face, with its label and a legend entry; its edges keep the term styles.
+    """
+    import matplotlib.pyplot as plt
+
+    spec = {
+        "scan": ScanSourceNode(),
+        "x": ContinuousNode(),
+        "z": ContinuousNode(),
+        "y": ContinuousNode(CS("x", "scan", net=_Net) + LS("z")),
+    }
+    ax = plot_dag(spec, style=style)
+    texts = {t.get_text() for t in ax.texts}
+    assert {"scan", "scan · given", "CS joint", "LS"} <= texts
+    source = ax.patches[list(_layout_names(spec)).index("scan")]
+    assert source.get_linestyle() == "--"
+    face = mpl.colors.to_rgba(STYLES[style]["node_face"]["source"])
+    assert source.get_facecolor() == face
+    others = [p for p in ax.patches[: len(spec)] if p is not source]
+    assert all(p.get_linestyle() != "--" for p in others)
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend[-1] == (
+        "given: held fixed in every query;\n"
+        "causes and links to other nodes not modelled"
+    )
+    plt.close("all")
+
+
+def test_a_wide_source_legend_does_not_squeeze_a_small_dag():
+    """A new figure grows to its legend, so the legend lies inside it."""
+    import matplotlib.pyplot as plt
+
+    spec = {
+        "scan": ScanSourceNode(),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CI("x") + CS("scan", net=_Net)),
+    }
+    ax = plot_dag(spec)
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    legend = ax.get_legend().get_window_extent(renderer)
+    assert legend.x0 >= 0
+    assert legend.x1 <= fig.bbox.width
+    plt.close("all")
+
+
+@pytest.mark.parametrize(
+    ("key", "face"), [("ordinal", "ordinal"), ("nope", "source"), (None, "source")]
+)
+def test_a_source_class_names_its_face(key, face):
+    import matplotlib.pyplot as plt
+
+    cls = type("KeySourceNode", (ScanSourceNode,), {"style": key})
+    spec = {"k": cls(), "y": ContinuousNode(CS("k", net=_Net))}
+    ax = plot_dag(spec)
+    patch = ax.patches[list(_layout_names(spec)).index("k")]
+    assert patch.get_facecolor() == mpl.colors.to_rgba(
+        STYLES["light"]["node_face"][face]
+    )
+    assert "key · given" in {t.get_text() for t in ax.texts}
+    plt.close("all")
+
+
+@pytest.mark.parametrize("backend", ["svg", "pdf"])
+def test_plot_dag_draws_on_a_vector_backend(backend):
+    """A new figure measures its legend on a backend without an Agg canvas."""
+    import matplotlib.pyplot as plt
+
+    plt.switch_backend(backend)
+    try:
+        ax = plot_dag({"x": ContinuousNode(), "y": ContinuousNode(LS("x"))})
+        assert ax.get_legend() is not None
+    finally:
+        plt.close("all")
+        plt.switch_backend("Agg")
+
+
+# %% public classes --------------------------------------------------------------------
+class ScanSourceNode(SourceNode):
+    """A source type that no plot code names."""
+
+    def load(self, x):
+        """Give ``x``."""
+        return x
+
+
+# %% private classes -------------------------------------------------------------------
+class _Net(torch.nn.Module):
+    def __init__(self, n_in, n_out):
+        super().__init__()
+        self.fc = torch.nn.Linear(n_in + 1, n_out, bias=False)
+
+    def forward(self, x, scan):
+        return self.fc(torch.cat([x, scan], dim=1))

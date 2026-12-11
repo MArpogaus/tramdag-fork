@@ -1,10 +1,11 @@
 """The DAG specification: nodes, terms, validation and (de)serialization.
 
-A model is one dict ``{node_name: NodeSpec}`` of [`ContinuousNode`][] and
-[`OrdinalNode`][]. Each node declares its transformation as an additive
-formula of [`Term`][] subclasses, a ``+`` sum, whose first entry
-is the intercept ([`Intercept`][], written or prepended as ``I()``) followed
-by shifts ([`LinearShift`][], [`ComplexShift`][], [`VaryingCoefficient`][]).
+A model is one dict of [`ContinuousNode`][], [`OrdinalNode`][] and the
+sources ([`SourceNode`][tramdag.sources.SourceNode]). Each node declares its
+transformation as an additive formula of [`Term`][] subclasses, a ``+`` sum,
+whose first entry is the intercept ([`Intercept`][], written or prepended as
+``I()``) followed by shifts ([`LinearShift`][], [`ComplexShift`][],
+[`VaryingCoefficient`][]).
 The paper's symbols ``I``, ``LS``, ``CS``, ``VC`` are the same classes;
 ``SI()`` and ``CI(*parents)`` are the two intercept spellings with their
 arity checked.
@@ -14,17 +15,18 @@ exactly one edge-owning term (VC modifiers may repeat) and gives the
 topological order. [`spec_to_dict`][] and [`spec_from_dict`][] are the
 checkpoint form. What the terms mean is ``docs/model.md``.
 
-The ``NodeSpec`` union follows the classes, because Python evaluates the union
-at definition time. The alias block at the end holds the paper's symbols,
-the notation of the docs and the spelling nearly every caller uses.
+The alias block at the end holds the paper's symbols, the notation of the
+docs and the spelling nearly every caller uses.
 """
 
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
 import importlib
+import inspect
 import sys
 from graphlib import CycleError, TopologicalSorter
+from typing import ClassVar
 
 from torch import nn
 
@@ -35,6 +37,7 @@ from .modules import (
     intercept_module,
 )
 from .networks import MLP
+from .sources import SourceNode
 
 # %% global variables ------------------------------------------------------------------
 DEFAULT_TRANSFORM = "bernstein"
@@ -42,128 +45,116 @@ INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
-def _term_class(name: str) -> type[Term]:
-    """Give the term class that a serialized ``term:`` entry names.
+def _format_import_path(cls: type) -> str:
+    """Give the import path of ``cls``, ``module.ClassName``."""
+    return f"{cls.__module__}.{cls.__name__}"
 
-    A bare name is an attribute of this module: the paper's symbols and the
-    class names. A dotted path ``my.pkg.module.ClassName`` is imported, which
-    is how a custom term travels through a checkpoint.
+
+def _import_class(
+    value: type | str, base: type, what: str, home: str | None = None
+) -> type:
+    """Give the ``base`` subclass that ``value`` names: the class or its import path.
+
+    A dotted path ``module.ClassName`` is imported with ``importlib``, so the
+    error of a failing import names its real cause. A bare name is an
+    attribute of the module ``home``, by default the module that defines
+    ``base``. ``what`` names the value in errors.
 
     Raises
     ------
     ValueError
-        If the name resolves to nothing, or to something that is not a
-        [`Term`][] subclass.
-    """
-    try:
-        if "." in name:
-            module_name, _, attr = name.rpartition(".")
-            cls = getattr(importlib.import_module(module_name), attr)
-        else:
-            cls = getattr(sys.modules[__name__], name)
-    except (ImportError, AttributeError) as err:
-        raise ValueError(
-            f"unknown term {name!r}. A custom term serializes as its import "
-            "path, module.ClassName, and that module must be importable here."
-        ) from err
-    if not (isinstance(cls, type) and issubclass(cls, Term)):
-        raise ValueError(  # noqa: TRY004
-            f"unknown term {name!r}: it is not a tramdag.Term subclass"
-        )
-    return cls
-
-
-def _net_class(net) -> type[nn.Module]:
-    """Give the network class that ``net=`` names: a class or its import path.
-
-    A string resolves as ``module.ClassName`` with ``importlib``, so the error
-    of a failing import names its real cause.
-
-    Raises
-    ------
+        If the name does not import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, such as an instance or a
-        function.
-    ValueError
-        If the path does not import, or is a bare name without a module.
+        If ``value`` is not a ``base`` subclass, such as an instance, a
+        function or ``base`` itself.
     """
-    if isinstance(net, str):
-        module_name, _, attr = net.rpartition(".")
+    cls = value
+    if isinstance(value, str):
+        module_name, _, attr = value.rpartition(".")
         try:
-            cls = getattr(importlib.import_module(module_name), attr)
+            module = importlib.import_module(module_name or home or base.__module__)
+            cls = getattr(module, attr)
         except (ImportError, AttributeError, ValueError) as err:
             hint = (
                 "a class defined in a script or notebook loads only where it "
                 "is defined; define it in an importable module"
                 if module_name == "__main__"
-                else "write the full import path of a class, for example "
-                "'tramdag.networks.MLP'"
+                else f"write the full import path of the {what} class, module.ClassName"
             )
-            raise ValueError(f"net {net!r} does not import: {err!r}; {hint}") from err
-        if not (isinstance(cls, type) and issubclass(cls, nn.Module)):
-            raise TypeError(f"net {net!r} is not an nn.Module class")
-        return cls
-    if not (isinstance(net, type) and issubclass(net, nn.Module)):
+            raise ValueError(f"unknown {what} {value!r}: {err!r}; {hint}") from err
+    if not (isinstance(cls, type) and issubclass(cls, base)) or cls is base:
         raise TypeError(
-            "net takes an nn.Module class that tramdag builds as "
-            f"net(n_in, n_out, **net_kwargs), got {net!r}"
+            f"{what} takes a {_format_import_path(base)} subclass or its import "
+            f"path, got {value!r}"
         )
-    return net
+    return cls
 
 
-def _check_context_not_nodes(term: Term, name: str, spec: dict) -> None:
-    for c in term.context:
-        if c in spec:
-            raise ValueError(
-                f"node {name!r}: context column {c!r} is a node; write it as a parent"
-            )
+def _format_keywords(fn, skip: int) -> str:
+    """Name the keyword arguments of ``fn`` after its first ``skip`` parameters."""
+    params = list(inspect.signature(fn).parameters.values())[skip:]
+    kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    return ", ".join(p.name for p in params if p.kind in kinds) or "none"
 
 
-def _checked_context(term_name: str, context, net: type) -> tuple[str, ...]:
-    """Give the context column names as a tuple, or refuse them.
+def _check_source_reader(name: str, term: Term, spec: dict) -> None:
+    """Refuse a ``CI`` or ``CS`` that cannot read its source parents.
 
     Raises
     ------
-    TypeError
-        If ``context`` is a string instead of a list of names.
     ValueError
-        If the term reads context columns through the default ``MLP``, which
-        reads the node parents only.
+        If the default ``MLP``, which reads node parents only, meets a
+        source. If ``input_transform`` names a source. If a term of sources
+        only carries the plain ``input_transform``.
     """
-    if isinstance(context, str):
-        raise TypeError(
-            f"context takes a list of column names, got the string {context!r}"
-        )
-    context = tuple(context)
-    if context and net is MLP:
+    read = [p for p in term.parents if spec[p].kind == "source"]
+    if read and term.net is MLP:
         raise ValueError(
-            f"{term_name}(context=...) needs its own net=: the default MLP "
-            "reads the node parents only"
+            f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
+            "needs its own net=; the default MLP reads the node parents only"
         )
-    return context
+    value = term.input_transform
+    if isinstance(value, dict) and (named := [p for p in read if p in value]):
+        raise ValueError(
+            f"node {name!r}: input_transform names the source {named[0]!r}; the "
+            "load() of the source is its transform"
+        )
+    if read and len(read) == len(term.parents) and value:
+        raise ValueError(
+            f"node {name!r}: {term.name}({', '.join(read)}) reads sources only "
+            "and takes no input_transform; the load() of a source is its "
+            "transform"
+        )
 
 
-def _nested(value, seq: type):
+def _convert_sequences(value, seq: type):
     """Give ``value`` with every list and tuple as ``seq``, at any depth."""
     if isinstance(value, (list, tuple)):
-        return seq(_nested(v, seq) for v in value)
+        return seq(_convert_sequences(v, seq) for v in value)
     if isinstance(value, dict):
-        return {k: _nested(v, seq) for k, v in value.items()}
+        return {k: _convert_sequences(v, seq) for k, v in value.items()}
     return value
 
 
-def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
-    """Give a term's network class and its keyword arguments.
-
-    For ``MLP`` the keyword arguments merge over the term's ``preset``; any
-    other class keeps them as written. Lists become tuples at any depth.
-    """
-    cls = _net_class(net)
-    kwargs = _nested(dict(net_kwargs or {}), tuple)
-    return cls, (preset | kwargs if cls is MLP else kwargs)
+def _format_class_name(cls: type, name: str, home: str) -> str:
+    """Give ``name`` when the module ``home`` holds ``cls`` under it, else its path."""
+    if getattr(sys.modules[home], name, None) is cls:
+        return name
+    return _format_import_path(cls)
 
 
-def _serialized(term: Term) -> dict:
+def _serialize_source(node: SourceNode) -> dict:
+    """Give one source's wire entry: its class name or import path, its options."""
+    cls = type(node)
+    name = _format_class_name(cls, cls.__name__, SourceNode.__module__)
+    return {
+        "kind": node.kind,
+        "source": name,
+        "options": _convert_sequences(vars(node), list),
+    }
+
+
+def _serialize_term(term: Term) -> dict:
     """Give one term's wire entry: its name, its parents, its other options.
 
     ``parents`` is the one entry the wire keeps out of ``options``: it is a
@@ -173,19 +164,17 @@ def _serialized(term: Term) -> dict:
     """
     options = term.options()
     parents = options.pop("parents")
-    cls = type(term)
-    is_builtin = getattr(sys.modules[__name__], term.name, None) is cls
     net = options.get("net")
     if isinstance(net, type):
-        options["net"] = f"{net.__module__}.{net.__name__}"
+        options["net"] = _format_import_path(net)
     return {
-        "term": term.name if is_builtin else f"{cls.__module__}.{cls.__name__}",
+        "term": _format_class_name(type(term), term.name, __name__),
         "parents": list(parents),
-        "options": _nested(options, list),
+        "options": _convert_sequences(options, list),
     }
 
 
-def _check_written(
+def _check_written_options(
     name: str, ordinal: bool, schema: dict, wire: dict, term: Term
 ) -> None:
     """Raise if the wire entry of ``term`` omits one of its acting options."""
@@ -194,7 +183,7 @@ def _check_written(
             raise ValueError(f"node {name!r}: term {wire['term']!r} omits option {k!r}")
 
 
-def _checked_input_transform(term: Term, value):
+def _validate_input_transform(term: Term, value):
     """Give ``input_transform`` back, or refuse a value the term cannot apply.
 
     The plain form is one transform for every continuous network input; the
@@ -205,8 +194,7 @@ def _checked_input_transform(term: Term, value):
     ------
     ValueError
         If a transform is neither a known name nor a callable
-        ``fn(x, train)``, a mapping key names no network input, or a term
-        with context columns gets the plain form.
+        ``fn(x, train)``, or a mapping key names no network input.
     """
     expected = (
         "input_transform must be 'minmax', 'standardize', a callable "
@@ -215,13 +203,8 @@ def _checked_input_transform(term: Term, value):
     if not isinstance(value, dict):
         if value is not None and not (callable(value) or value in INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {value!r}")
-        if value is not None and term.context:
-            raise ValueError(
-                f"{term.name}(...): a term with context takes input_transform "
-                "as a mapping from input name to transform"
-            )
         return value
-    inputs = (*term.network_parents, *term.context)
+    inputs = term.network_parents
     for key, entry in value.items():
         if not (callable(entry) or entry in INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {entry!r} for {key!r}")
@@ -253,14 +236,14 @@ def _check_term(value) -> Term:
 def _normalize_terms(value):
     """Flatten a node's formula into its canonical term list.
 
-    Accepted: ``None`` (a source node), one term, a ``+`` sum, or a list of
+    Accepted: ``None`` (a root node), one term, a ``+`` sum, or a list of
     terms. A ``+`` sum is already flat, so
     a list of lists is a mistake rather than a shape to flatten.
 
     The canonical form starts with the intercept: a formula written
     without one gets ``I()`` prepended, so ``terms[0]`` is always the
     intercept term. Exactly one intercept is allowed, and it must come
-    first when written; a source node (``None``) gives ``[I()]``.
+    first when written; a root node (``None``) gives ``[I()]``.
     """
     if value is None:
         return [Intercept()]
@@ -290,24 +273,41 @@ def _normalize_terms(value):
     return items
 
 
+def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> None:
+    """Refuse an unknown parent or a source the term cannot read.
+
+    A term that reads sources then runs the reader rules.
+    """
+    for p in term.parents:
+        if p not in spec:
+            raise ValueError(f"node {name!r}: unknown parent {p!r}")
+        if spec[p].kind == "source" and not term.reads_sources:
+            raise ValueError(
+                f"node {name!r}: {term.name} cannot read the source {p!r}; "
+                "only a joint CI and a CS read sources"
+            )
+    if term.reads_sources:
+        _check_source_reader(name, term, spec)
+
+
 def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
     """Validate one node against the spec: parents exist, each owns one edge.
 
     A term validates its own shape when it is built (arity, option
-    values); what needs the spec (parents exist, the ``VC`` treatment and
-    centering rules) runs here, through the term's ``check``.
+    values); what needs the spec runs here: the parents exist, a term that
+    reads sources follows the reader rules, and ``VC`` follows its
+    treatment and centering rules through the term's ``check``.
 
     Raises
     ------
     ValueError
-        If a parent is unknown, a term's spec-level rules fail, or a parent
-        enters through more than one edge-owning term.
+        If a parent is unknown, a term that cannot read sources names one, a
+        term's spec-level rules fail, or a parent enters through more than
+        one edge-owning term.
     """
     seen: set[str] = set()
     for term in node.terms:
-        for p in term.parents:
-            if p not in spec:
-                raise ValueError(f"node {name!r}: unknown parent {p!r}")
+        _check_term_parents(name, term, spec)
         term.check(name, spec)
         for p in term.edge_parents:
             if p in seen:
@@ -319,11 +319,12 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
             seen.add(p)
 
 
-def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
-    """Topologically sort the nodes with ``graphlib.TopologicalSorter``.
+def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
+    """Topologically sort the modelled nodes with ``graphlib.TopologicalSorter``.
 
-    Dependencies are ``pa(x_i)``, the union of all term parents. Ready
-    nodes are emitted in sorted batches, so the order is deterministic.
+    Dependencies are ``pa(x_i)``, the union of all term parents, without the
+    sources. Ready nodes are emitted in sorted batches, so the order is
+    deterministic.
 
     Raises
     ------
@@ -331,7 +332,11 @@ def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
         If the graph has a cycle.
     """
     sorter = TopologicalSorter(
-        {name: node_parents(node) for name, node in spec.items()}
+        {
+            name: [p for p in node_parents(node) if spec[p].kind != "source"]
+            for name, node in spec.items()
+            if node.kind != "source"
+        }
     )
     try:
         sorter.prepare()
@@ -347,6 +352,19 @@ def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
     return order
 
 
+def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
+    """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
+    cls = _import_class(who := entry["source"], SourceNode, "source")
+    options = _convert_sequences(entry["options"], tuple)
+    try:
+        source = cls(**options)
+    except TypeError as err:
+        raise ValueError(f"node {name!r}: source {who!r}: {err}") from err
+    if strict and (gap := vars(source).keys() - options.keys()):
+        raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
+    return source
+
+
 # %% public functions ------------------------------------------------------------------
 def SI(**options) -> Intercept:
     """Build the simple-intercept baseline, the paper's SI: ``I()`` without parents.
@@ -360,26 +378,17 @@ def SI(**options) -> Intercept:
     -------
     Intercept
         The parentless intercept term.
-
-    Raises
-    ------
-    ValueError
-        If ``context`` names a column; write [`CI`][] then.
     """
-    if options.get("context"):
-        raise ValueError(
-            "SI() takes no inputs; to read context columns, write CI(context=...)"
-        )
     return Intercept(**options)
 
 
 def CI(*parents: str, **options) -> Intercept:
-    """Build the complex intercept, the paper's CI: ``I`` with parents or context.
+    """Build the complex intercept, the paper's CI: ``I`` with parents.
 
     Parameters
     ----------
     *parents : str
-        Parent names, at least one unless ``context`` names a column.
+        Parent names, at least one. A parent can be a source.
     **options
         As for [`Intercept`][].
 
@@ -391,12 +400,11 @@ def CI(*parents: str, **options) -> Intercept:
     Raises
     ------
     ValueError
-        If neither a parent nor a context column is given.
+        If no parent is given.
     """
-    if not parents and not options.get("context"):
+    if not parents:
         raise ValueError(
-            "CI() needs at least one parent or context column; the parentless "
-            "baseline is SI()"
+            "CI() needs at least one parent; the parentless baseline is SI()"
         )
     return Intercept(*parents, **options)
 
@@ -428,28 +436,38 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
     Edge ownership: every parent must enter through exactly one
     edge-owning term. Edge-owning are all parents of I/LS/CS terms and
     the ``t`` of a VC term. VC *modifiers* are exempt and can repeat
-    across terms.
+    across terms. A source is a parent of a ``CI`` or a ``CS`` only, and
+    at least one term reads it.
 
     Parameters
     ----------
-    spec : dict[str, NodeSpec]
+    spec : dict[str, NodeSpec | SourceNode]
         The DAG specification.
 
     Returns
     -------
     list[str]
-        The node names in topological order.
+        The modelled node names in topological order, without the sources.
 
     Raises
     ------
     ValueError
         If a parent is unknown, a parent enters through more than one
-        edge-owning term, a VC treatment is unsupported, or the graph has a
-        cycle.
+        edge-owning term, a VC treatment is unsupported, a source breaks a
+        rule of the sources, or the graph has a cycle.
     """
+    sources = [name for name, node in spec.items() if node.kind == "source"]
+    for name in sources:
+        if spec[name].terms:
+            raise ValueError(f"the source {name!r} takes no terms and no parents")
     for name, node in spec.items():
-        _check_node(name, node, spec)
-    return _topological_order(spec)
+        if node.kind != "source":
+            _check_node(name, node, spec)
+    read = {p for node in spec.values() for p in node_parents(node)}
+    for name in sources:
+        if name not in read:
+            raise ValueError(f"no term reads the source {name!r}; drop it or read it")
+    return _sort_topologically(spec)
 
 
 def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
@@ -490,9 +508,12 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     """
     out = {}
     for name, node in spec.items():
+        if node.kind == "source":
+            out[name] = _serialize_source(node)
+            continue
         d = {
             "kind": node.kind,
-            "terms": [_serialized(t) for t in node.terms],
+            "terms": [_serialize_term(t) for t in node.terms],
         }
         if node.kind == "ordinal":
             d["levels"] = node.levels
@@ -504,9 +525,9 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     """Rebuild a spec from its serialized form.
 
     Each term is rebuilt through its class, so a wrong arity fails as the
-    term's own ``ValueError`` and a misspelled option key as Python's own
-    ``TypeError``, naming the keyword. An option the entry does not mention
-    takes its constructor default, unless ``strict`` is set.
+    term's own ``ValueError`` and a misspelled key as Python's own
+    ``TypeError``; for a source, as a ``ValueError`` naming the node. An option
+    the entry does not mention takes its default, unless ``strict`` is set.
 
     Parameters
     ----------
@@ -514,7 +535,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         The serialized spec, as produced by [`spec_to_dict`][].
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
-        [`acting_options`][tramdag.spec.Term.acting_options]. Default False.
+        [`acting_options`][tramdag.spec.Term.acting_options], or an option of
+        a source's ``__init__``. Default False.
 
     Returns
     -------
@@ -524,10 +546,12 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     Raises
     ------
     ValueError
-        If the entry names an unknown term, a term's own checks refuse it, or
-        ``strict`` finds an omitted option.
+        If the entry names a term or source that does not import, a term's
+        checks or a source's ``__init__`` refuse it, or ``strict`` finds an
+        omitted option.
     TypeError
-        If a term does not take an option the entry names.
+        If the entry names a class that is no term or source, or a term does
+        not take an option the entry names.
     """
     schema = {
         n: "continuous" if e["kind"] == "continuous" else e.get("levels")
@@ -535,12 +559,17 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     }
     spec: dict[str, NodeSpec] = {}
     for name, entry in d.items():
+        if entry["kind"] == "source":
+            spec[name] = _deserialize_source(name, entry, strict)
+            continue
         terms = []
         for t in entry["terms"]:
-            cls = _term_class(t["term"])
+            cls = _import_class(t["term"], Term, "term")
             term = cls.from_serialized(tuple(t["parents"]), t["options"])
             if strict:
-                _check_written(name, entry["kind"] == "ordinal", schema, t, term)
+                _check_written_options(
+                    name, entry["kind"] == "ordinal", schema, t, term
+                )
             terms.append(term)
         if entry["kind"] == "continuous":
             spec[name] = ContinuousNode(terms)
@@ -563,15 +592,8 @@ class Term:
     ``module(term, schema)``; the intercept slot adds ``n_params``.
 
     A new network needs no subclass: ``CI``, ``CS`` and ``VC`` take any
-    ``nn.Module`` class as ``net=``. Subclass to add a term behavior, on one
-    of two paths. A shift subclasses ``Term`` with a
-    [`ShiftModule`][tramdag.modules.ShiftModule] subclass as ``module``; an
-    intercept subclasses [`Intercept`][] with an
-    [`InterceptModule`][tramdag.modules.InterceptModule] subclass as
-    ``module``. Either way, set ``name`` (what the ``term`` key serializes)
-    and ``module`` as class attributes, assign the options (the keyword
-    arguments of ``__init__``, with their defaults) to ``self``, and raise
-    ``ValueError`` in ``__init__`` on a bad option or parent count.
+    ``nn.Module`` class as ``net=``. The term contract in
+    docs/architecture.md tells how to subclass a term for a new behavior.
 
     A term is exactly its ``__dict__``: the parents the base assigns and the
     options each subclass assigns from its own signature. That is what makes
@@ -581,13 +603,35 @@ class Term:
     ----------
     parents : tuple[str, ...]
         Ordered parent names the term depends on. Empty for the bare simple
-        intercept ``I()`` and for a ``CI`` or ``CS`` that reads context columns
-        only. For a [`VaryingCoefficient`][] term,
+        intercept ``I()``. For a [`VaryingCoefficient`][] term,
         ``parents[0]`` is the treatment ``t`` and the rest are the effect modifiers;
         every other built-in term's parents all own their edges.
+    reads_sources : bool
+        Whether a parent of the term may be a source. A joint ``I`` and a
+        ``CS`` say yes; ``LS``, ``VC``, an additive ``I`` and a custom term
+        by default say no.
+    context : tuple[str, ...]
+        The source parents, which the flow moves out of ``parents`` on its
+        copy of the term; empty in a written spec.
+    classical : bool
+        Whether the exact classical fit (``fit_classical``) handles the
+        term. ``LS`` and the simple intercept say yes.
+    net_preset : dict | None
+        The ``MLP`` keyword arguments of a term with a network, which the
+        network keywords update; ``None`` for a term without a network.
+    net : type | None
+        The network class; ``None`` for a term without a network.
+    input_transform : str | callable | dict | None
+        The transform of the network inputs; ``None`` for a term without a
+        network.
     """
 
+    reads_sources = False
+    classical = False
     context: tuple[str, ...] = ()
+    net_preset: ClassVar[dict | None] = None
+    net: type | None = None
+    input_transform: object = None
 
     def __init_subclass__(cls, **kwargs):
         """Refuse a term class without ``name`` (the wire key) or ``module``."""
@@ -610,28 +654,27 @@ class Term:
 
         An option acts when setting it changes the model. ``ordinal`` says
         whether the node is ordinal. ``schema`` maps each node name to
-        "continuous" or its level count. A subclass overrides this to drop
-        the options that cannot act on it.
+        "continuous" or its level count. ``input_transform`` acts only when a
+        network parent is continuous. A subclass overrides this to drop the
+        other options that cannot act on it.
         """
-        return tuple(k for k in self.options() if k != "parents")
+        drop = {"parents", "input_transform"}
+        if any(schema.get(p) == "continuous" for p in self.network_parents):
+            drop.remove("input_transform")
+        return tuple(k for k in self.options() if k not in drop)
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
-        """Rebuild a term from its serialized parents and options."""
-        return cls(*parents, **options)
-
-    @property
-    def classical(self) -> bool:
-        """Say whether the exact classical fit (``fit_classical``) handles this term."""
-        return False
+        """Rebuild a term from its parents and options; ``net_kwargs`` spread out."""
+        kwargs = dict(options)
+        kwargs |= kwargs.pop("net_kwargs", None) or {}
+        return cls(*parents, **kwargs)
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
         """Check the term against the spec it sits in; nothing to check here.
 
-        A built-in term's own checks need only its arguments and run in
-        ``__init__``. ``I`` and ``CS`` check their context columns against
-        the nodes. ``VC`` overrides this: its treatment and centering rules
-        need the other nodes.
+        A built-in term checks its own arguments in ``__init__``. ``VC``
+        checks its treatment and centering rules against the other nodes.
         """
 
     @property
@@ -641,13 +684,13 @@ class Term:
 
     @property
     def network_parents(self) -> tuple[str, ...]:
-        """The parents the term reads through a network; none for a plain term.
+        """The parents the term reads through a network.
 
+        Every parent for a term with a ``net_preset``, none for a plain term.
         The acting options, the scaling warning of the calibration and the
-        ``input_transform`` checks read this. A term that overrides it
-        carries ``input_transform``.
+        ``input_transform`` checks read this.
         """
-        return ()
+        return self.parents if self.net_preset is not None else ()
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
@@ -659,6 +702,46 @@ class Term:
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
+
+    def assign_network(
+        self, net: type | str, net_kwargs: dict, input_transform: object
+    ) -> None:
+        """Assign ``net``, ``net_kwargs`` and ``input_transform``, in this order.
+
+        A term with a network calls this in its ``__init__``, after
+        ``super().__init__(*parents)``. ``net`` is a class or its import path,
+        built as ``net(n_in, n_out, **net_kwargs)``. For ``MLP`` the keywords
+        merge over ``net_preset``; any other class keeps them as written.
+        Lists become tuples at any depth.
+
+        Raises
+        ------
+        TypeError
+            If the class sets no ``net_preset``, ``net`` is no ``nn.Module``
+            class, or ``net`` does not take the keywords.
+        ValueError
+            If a ``net`` path or ``input_transform`` is not valid.
+        """
+        if self.net_preset is None:
+            raise TypeError(
+                f"{self.name}(...): a term with a network sets the class "
+                "attribute net_preset, the MLP keywords of its default net, "
+                "or {} for none"
+            )
+        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
+        kwargs = _convert_sequences(net_kwargs, tuple)
+        self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
+        try:
+            inspect.signature(self.net).bind(None, None, **self.net_kwargs)
+        except TypeError as err:
+            raise TypeError(
+                f"{self.name}(...): the keywords do not fit net "
+                f"{_format_import_path(self.net)}: {err}; {self.name} takes "
+                f"{_format_keywords(type(self), 0)}; net takes "
+                f"{_format_keywords(self.net, 2)}; tramdag builds "
+                "net(n_in, n_out, **net_kwargs)"
+            ) from err
+        self.input_transform = _validate_input_transform(self, input_transform)
 
     def __eq__(self, other):
         """Compare the class and everything the term carries."""
@@ -698,17 +781,19 @@ class Term:
 class Intercept(Term):
     """The intercept term ``I``: the parents reshape the monotone transform.
 
-    Without parents and context columns it is the paper's simple intercept
-    **SI**: one free parameter vector, the same for every row. With parents
-    or context columns it is the complex intercept **CI**: the transform
-    parameters become a function of them. [`SI`][] and [`CI`][] are the two
-    spellings with their arity checked.
+    Without parents it is the paper's simple intercept **SI**: one free
+    parameter vector, the same for every row. With parents it is the complex
+    intercept **CI**: the transform parameters become a function of them.
+    [`SI`][] and [`CI`][] are the two spellings with their arity checked.
 
     Parameters
     ----------
     *parents : str
         Parent names. Several parents form one **joint** network (an
-        interaction) unless ``allow_interaction=False``.
+        interaction) unless ``allow_interaction=False``. A parent can be a
+        source. A joint network with its own ``net`` reads it, as
+        ``net(x, *sources)``. The network guide (docs/networks.md) holds the
+        rules.
     transform : str | None, optional
         A continuous node's monotone transform: ``"bernstein"``,
         ``"spline"`` or ``"affine"``. ``None``, the default, means the node
@@ -727,49 +812,52 @@ class Intercept(Term):
 
     Other Parameters
     ----------------
-    context : list[str] | tuple[str, ...], optional
-        Numeric columns outside the DAG that the network reads, by default
-        none. Such a term needs its own ``net``, which tramdag calls as
-        ``net(x, *context)``; the network guide (docs/networks.md) holds the
-        rules.
     net : type | str, optional
         The network class, or its import path, by default
-        [`MLP`][tramdag.networks.MLP]. tramdag builds it as
+        [`MLP`][tramdag.networks.MLP]. A bare name, such as ``"CNN"``, names
+        a class in [`networks`][tramdag.networks]. tramdag builds it as
         ``net(n_in, n_out, **net_kwargs)``; the network guide
         (docs/networks.md) holds the contract.
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (8, 8), "activation": "relu",
-        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
         ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``
         applied to every continuous network input, or a mapping
         ``{input: transform}`` with one transform per input. ``train`` is
         that column's raw training data, frozen at calibration. A mapping key
-        that is an ordinal parent is ignored. ``None``, the default, applies
-        no transform. The network guide (docs/networks.md) holds the
-        contract of a callable.
+        that is an ordinal parent is ignored. A source takes no entry: its
+        ``load`` is its transform. ``None``, the default, applies no
+        transform. The network guide (docs/networks.md) holds the contract
+        of a callable.
+    **net_kwargs
+        The keyword arguments of ``net``, which the term stores as
+        ``net_kwargs``. For ``MLP`` they merge over the class attribute
+        ``net_preset``; any other class gets them as written. The network guide
+        (docs/networks.md) holds the rules.
 
     Notes
     -----
-    The transform class takes its keywords only through ``transform_kwargs``,
-    so a misspelt option is a ``TypeError`` at once. ``module`` is a function,
-    so ``staticmethod`` stops it from binding as a method.
+    The network guide (docs/networks.md) says how the term checks the
+    network keywords. ``module`` is a function, so ``staticmethod`` stops it
+    from binding as a method.
 
     Raises
     ------
     ValueError
-        If a term without inputs carries ``input_transform``,
+        If a term without parents carries ``input_transform``,
         ``allow_interaction=False`` comes with fewer than two parents (an
-        interaction to disallow needs two) or with context columns, a
-        ``net`` path does not import, or the default ``MLP`` meets context
-        columns.
+        interaction to disallow needs two), or a ``net`` path does not
+        import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, or ``context`` is a string.
+        If ``net`` is no ``nn.Module`` class, or its signature does not take
+        the network keywords.
     """
 
     name = "I"
     module = staticmethod(intercept_module)
+    net_preset: ClassVar[dict] = {
+        "units": (8, 8),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
@@ -777,31 +865,19 @@ class Intercept(Term):
         transform: str | None = None,
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
-        context: list[str] | tuple[str, ...] = (),
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         super().__init__(*parents)
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        self.net, self.net_kwargs = _network(
-            net,
-            net_kwargs,
-            {"units": (8, 8), "activation": "relu", "batch_norm": False},
-        )
-        self.context = _checked_context("I", context, self.net)
-        self.input_transform = _checked_input_transform(self, input_transform)
-        if not self.parents and not self.context and self.input_transform is not None:
+        self.assign_network(net, net_kwargs, input_transform)
+        if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
                 "belongs on CI/CS/VC terms"
-            )
-        if not self.allow_interaction and self.context:
-            raise ValueError(
-                "CI(..., allow_interaction=False) takes no context columns; "
-                "read the context in a joint CI or in a CS term"
             )
         if not self.allow_interaction and len(self.parents) < 2:
             raise ValueError(
@@ -816,37 +892,25 @@ class Intercept(Term):
         """Give the options that act on this intercept.
 
         An ordinal intercept is the cutpoint vector and takes no transform.
-        ``context`` always acts. An intercept without parents and context
-        columns has no network. ``allow_interaction`` acts with two parents
-        or more.
+        An intercept without parents has no network. ``allow_interaction``
+        acts with two parents or more.
         """
         names = [] if ordinal else ["transform", "transform_kwargs"]
-        names.append("context")
-        if self.network_parents or self.context:
+        if self.network_parents:
             names += ["net", "net_kwargs", "input_transform"]
         if len(self.parents) > 1:
             names.append("allow_interaction")
         return tuple(names)
 
-    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check that no context column is a node of the spec.
-
-        Raises
-        ------
-        ValueError
-            If a context column names a node; write it as a parent.
-        """
-        _check_context_not_nodes(self, name, spec)
+    @property
+    def reads_sources(self) -> bool:
+        """Say yes for a joint intercept; an additive one has one net per parent."""
+        return self.allow_interaction
 
     @property
     def classical(self) -> bool:
         """Say yes only for ``I()`` without inputs, the simple baseline."""
         return not self.parents and not self.context
-
-    @property
-    def network_parents(self) -> tuple[str, ...]:
-        """Every parent: a complex intercept reads them through its networks."""
-        return self.parents
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Tag an intercept edge ``CI``: a cell exists only when it has parents.
@@ -875,16 +939,12 @@ class LinearShift(Term):
 
     name = "LS"
     module = LinearShiftModule
+    classical = True
 
     def __init__(self, *parents: str):
         super().__init__(*parents)
         if len(self.parents) != 1:
             raise ValueError("LS() takes exactly one parent")
-
-    @property
-    def classical(self) -> bool:
-        """Say yes: an LS is a classical coefficient."""
-        return True
 
 
 class ComplexShift(Term):
@@ -893,83 +953,49 @@ class ComplexShift(Term):
     Parameters
     ----------
     *parents : str
-        Parent names, at least one unless ``context`` names a column.
-        Several parents feed one joint network; ``CS("a") + CS("b")`` are
-        two additive terms instead.
+        Parent names, at least one. Several parents feed one joint network;
+        ``CS("a") + CS("b")`` are two additive terms instead. A parent can
+        be a source, as for [`Intercept`][].
 
     Other Parameters
     ----------------
-    context : list[str] | tuple[str, ...], optional
-        As for [`Intercept`][], by default none.
     net : type | str, optional
         As for [`Intercept`][].
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (64, 128, 64), "activation":
-        "relu", "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
-        As for [`Intercept`][], over the parents and the context columns.
-        ``None``, the default, applies no transform.
+        As for [`Intercept`][], over the parents. ``None``, the default,
+        applies no transform.
+    **net_kwargs
+        As for [`Intercept`][], over the ``net_preset`` of ``CS``.
 
     Raises
     ------
     ValueError
-        If neither a parent nor a context column is given, a ``net`` path
-        does not import, or the default ``MLP`` meets context columns.
+        If no parent is given, or a ``net`` path does not import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, or ``context`` is a string.
+        If ``net`` is no ``nn.Module`` class, or its signature does not take
+        the network keywords.
     """
 
     name = "CS"
     module = ComplexShiftModule
+    reads_sources = True
+    net_preset: ClassVar[dict] = {
+        "units": (64, 128, 64),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
         *parents: str,
-        context: list[str] | tuple[str, ...] = (),
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         super().__init__(*parents)
-        if not self.parents and not context:
-            raise ValueError("CS() needs at least one parent or context column")
-        self.net, self.net_kwargs = _network(
-            net,
-            net_kwargs,
-            {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
-        )
-        self.context = _checked_context("CS", context, self.net)
-        self.input_transform = _checked_input_transform(self, input_transform)
-
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
-        """Give the options that act.
-
-        ``input_transform`` needs a continuous parent or a context column.
-        """
-        names = super().acting_options(ordinal, schema)
-        if self.context or any(
-            schema.get(p) == "continuous" for p in self.network_parents
-        ):
-            return names
-        return tuple(k for k in names if k != "input_transform")
-
-    def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
-        """Check that no context column is a node of the spec.
-
-        Raises
-        ------
-        ValueError
-            If a context column names a node; write it as a parent.
-        """
-        _check_context_not_nodes(self, name, spec)
-
-    @property
-    def network_parents(self) -> tuple[str, ...]:
-        """Every parent: the network reads them all."""
-        return self.parents
+        if not self.parents:
+            raise ValueError("CS() needs at least one parent")
+        self.assign_network(net, net_kwargs, input_transform)
 
 
 class VaryingCoefficient(Term):
@@ -1008,13 +1034,11 @@ class VaryingCoefficient(Term):
     net : type | str, optional
         As for [`Intercept`][], the network of $b_\Theta$. It needs a
         ``zero_output()`` method; ``MLP`` has one.
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (16,), "activation": "relu",
-        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
+    **net_kwargs
+        As for [`Intercept`][], over the ``net_preset`` of ``VC``.
 
     Raises
     ------
@@ -1022,12 +1046,18 @@ class VaryingCoefficient(Term):
         If ``t`` is also a modifier, ``penalty`` is negative, or a ``net``
         path does not import.
     TypeError
-        If ``propensity`` is neither a string nor None, or ``net`` is no
-        ``nn.Module`` class.
+        If ``propensity`` is neither a string nor None, ``net`` is no
+        ``nn.Module`` class, or its signature does not take the network
+        keywords.
     """
 
     name = "VC"
     module = VaryingCoefficientModule
+    net_preset: ClassVar[dict] = {
+        "units": (16,),
+        "activation": "relu",
+        "batch_norm": False,
+    }
 
     def __init__(
         self,
@@ -1036,8 +1066,8 @@ class VaryingCoefficient(Term):
         penalty: float = 1.0,
         propensity: str | None = None,
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         if penalty < 0:
             raise ValueError(f"VC(): penalty must be >= 0, got {penalty!r}")
@@ -1051,28 +1081,16 @@ class VaryingCoefficient(Term):
         super().__init__(t, *modifiers)
         self.penalty = float(penalty)
         self.propensity = propensity
-        self.net, self.net_kwargs = _network(
-            net, net_kwargs, {"units": (16,), "activation": "relu", "batch_norm": False}
-        )
-        self.input_transform = _checked_input_transform(self, input_transform)
+        self.assign_network(net, net_kwargs, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
             )
 
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
-        """Give the options that act, ``input_transform`` over a continuous modifier."""
-        names = super().acting_options(ordinal, schema)
-        if any(schema.get(p) == "continuous" for p in self.network_parents):
-            return names
-        return tuple(k for k in names if k != "input_transform")
-
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
         """Rebuild from the serialized parents: the treatment comes first."""
-        return cls(*parents[1:], t=parents[0], **options)
+        return super().from_serialized(parents[1:], {**options, "t": parents[0]})
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
         """Check the treatment and the centering against the spec.
@@ -1127,14 +1145,30 @@ class VaryingCoefficient(Term):
         return [(t, "VC", False)] + [(p, "VCm", False) for p in mods]
 
 
-class ContinuousNode:
+class NodeSpec:
+    """The base of the modelled node kinds, [`ContinuousNode`][] and [`OrdinalNode`][].
+
+    A node is plain data: two nodes are equal when they share the class and
+    everything they carry.
+    """
+
+    def __eq__(self, other):
+        """Compare the class and everything the node carries."""
+        return type(self) is type(other) and vars(self) == vars(other)
+
+    def __hash__(self):
+        """Hash the class and the terms, so nodes work in sets and as keys."""
+        return hash((type(self), tuple(self.terms)))
+
+
+class ContinuousNode(NodeSpec):
     """Continuous variable, modelled by a monotone 1-D transform + shifts.
 
     Parameters
     ----------
     terms : Term | list[Term] | None, optional
         The additive formula for ``h``: a ``+`` sum of terms or a single
-        term. ``None`` (default) is a source node. The
+        term. ``None`` (default) is a root node. The
         class of the monotone transform is chosen on the intercept term,
         ``I(..., transform="spline")``; the default is ``"bernstein"``. The
         arguments of the transform class go in
@@ -1162,16 +1196,8 @@ class ContinuousNode:
         """Show the terms and the transform."""
         return f"ContinuousNode({self.terms!r}, transform={self.transform!r})"
 
-    def __eq__(self, other):
-        """Compare the terms; the transform is derived from them."""
-        return isinstance(other, ContinuousNode) and self.terms == other.terms
 
-    def __hash__(self):
-        """Hash what ``__eq__`` compares, so nodes work in sets and as keys."""
-        return hash((self.kind, tuple(self.terms)))
-
-
-class OrdinalNode:
+class OrdinalNode(NodeSpec):
     """Ordinal variable with ``levels`` ordered classes, stored 0 to levels-1.
 
     An ordered logit models it: increasing cutpoints plus the shift terms.
@@ -1211,22 +1237,8 @@ class OrdinalNode:
         """Show the levels and the terms."""
         return f"OrdinalNode({self.levels}, {self.terms!r})"
 
-    def __eq__(self, other):
-        """Compare levels and terms."""
-        return (
-            isinstance(other, OrdinalNode)
-            and self.levels == other.levels
-            and self.terms == other.terms
-        )
-
-    def __hash__(self):
-        """Hash what ``__eq__`` compares, so nodes work in sets and as keys."""
-        return hash((self.kind, self.levels, tuple(self.terms)))
-
 
 # %% alias -----------------------------------------------------------------------------
-NodeSpec = ContinuousNode | OrdinalNode
-
 I = Intercept  # noqa: E741 - ambiguous only out of context
 LS = LinearShift
 CS = ComplexShift

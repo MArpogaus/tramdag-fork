@@ -35,7 +35,7 @@ def _terms_spec():
 def test_terms_spec_builds_and_scores():
     """A term spec builds a flow whose per-node log-likelihood is finite."""
     flow = CausalFlowDAG(_terms_spec(), seed=0)
-    per_node = flow._node_log_prob(flow._tensorize(_toy_df()))
+    per_node = flow._compute_node_log_prob(flow._tensorize(_toy_df()))
     assert set(per_node) == {"X1", "X2", "X3", "Y"}
     for v in per_node.values():
         assert torch.isfinite(v).all()
@@ -85,10 +85,19 @@ def test_serialization_roundtrip_terms():
     spec2 = spec_from_dict(spec_to_dict(flow.spec))
     flow2 = CausalFlowDAG(spec2, seed=0)
     df = _toy_df()
-    a = flow._node_log_prob(flow._tensorize(df))
-    b = flow2._node_log_prob(flow2._tensorize(df))
+    a = flow._compute_node_log_prob(flow._tensorize(df))
+    b = flow2._compute_node_log_prob(flow2._tensorize(df))
     for k in a:
         assert torch.allclose(a[k], b[k]), k
+
+
+def test_node_equality_compares_the_class_and_everything_the_node_carries():
+    class Subclass(OrdinalNode):
+        pass
+
+    assert OrdinalNode(3, LS("x")) == OrdinalNode(3, LS("x"))
+    assert OrdinalNode(3, LS("x")) != OrdinalNode(4, LS("x"))
+    assert OrdinalNode(3, LS("x")) != Subclass(3, LS("x"))
 
 
 def test_to_matrix_labels_every_term_and_leaves_non_edges_empty():
@@ -191,8 +200,8 @@ def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
             3,
             [
                 I(),
-                CS("sex", net_kwargs={"units": (4,)}),
-                VC("sex", t="t", net_kwargs={"units": (4,)}),
+                CS("sex", units=(4,)),
+                VC("sex", t="t", units=(4,)),
             ],
         ),
     }
