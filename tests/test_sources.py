@@ -48,7 +48,7 @@ FITS = {
 def _frame(n=300, seed=0):
     rng = np.random.default_rng(seed)
     x = rng.normal(size=n)
-    c = rng.normal(size=n)
+    c = rng.integers(0, 5, size=n).astype(float)
     y = 0.5 * x + 0.8 * c + rng.logistic(size=n) / 2
     return pd.DataFrame({"x": x, "c": c, "y": y}, index=range(500, 500 + n))
 
@@ -300,10 +300,13 @@ def test_shift_curve_names_the_source_of_a_term(term, key, reads):
 def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
     spec = {"c": ColumnSourceNode(), "y": ContinuousNode(CS("c", net=_CtxLinear))}
     flow = CausalFlowDAG(spec, seed=0)
-    df = pd.DataFrame({"y": [0.0, 1.0, 2.0], "c": [3.0, 37.3, 2.0**24]})
+    df = pd.DataFrame({"y": [0.0, 1.0, 2.0], "c": [3.0, 37.0, 2.0**24]})
     flow.log_prob(df)
     with pytest.raises(ValueError, match=r"'c' holds integers that torch.float32"):
         flow.log_prob(df.assign(c=[1.0, 2.0, 2.0**24 + 1]))
+    for bad in ([-1.0, 1.0, 2.0], [0.0, 2.9, 2.0]):
+        with pytest.raises(ValueError, match=r"'c' must hold non-negative integer"):
+            flow.log_prob(df.assign(c=bad))
     with pytest.raises(ValueError, match=r"'c' is not numeric.*one fixed integer ID"):
         flow.log_prob(df.assign(c=["a.png", "b.png", "c.png"]))
 
@@ -375,7 +378,8 @@ def test_vc_reads_the_source_of_its_treatment_node():
     """
     rng = np.random.default_rng(0)
     n = 200
-    df = pd.DataFrame({"c": rng.normal(size=n), "m": rng.normal(size=n)})
+    c = rng.integers(0, 3, size=n).astype(float)
+    df = pd.DataFrame({"c": c, "m": rng.normal(size=n)})
     df["t"] = (rng.logistic(size=n) < df["c"]).astype(int)
     df["y"] = df["t"] * (1 + df["m"]) + rng.logistic(size=n)
     df["e"] = 0.5

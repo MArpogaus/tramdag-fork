@@ -130,9 +130,10 @@ def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
 
 
 def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
-    """Refuse a source whose integers change in the model dtype."""
-    whole = values == np.round(values)
-    if (whole & (column.double().cpu().numpy() != values)).any():
+    """Refuse a source that is not a non-negative integer the model dtype holds."""
+    if (values != np.round(values)).any() or (values < 0).any():
+        raise ValueError(f"column {c!r} must hold non-negative integer IDs")
+    if (column.double().cpu().numpy() != values).any():
         limit = int(2 / torch.finfo(column.dtype).eps)
         raise ValueError(
             f"column {c!r} holds integers that {column.dtype} cannot hold "
@@ -147,7 +148,8 @@ def tensorize(
 
     A column named in ``levels`` is checked to hold level indices first,
     any other column to hold finite values. A column named in ``context``,
-    a source, must hold integers that ``dtype`` holds exactly, such as image IDs.
+    a source, must hold non-negative integers that ``dtype`` holds exactly, such as
+    image IDs.
 
     Raises
     ------
@@ -155,8 +157,8 @@ def tensorize(
         If the frame lacks one of the columns.
     ValueError
         If a column is not numeric, an ordinal column is not a level index,
-        a column holds nan or inf, or a source holds an integer that
-        ``dtype`` cannot hold.
+        a column holds nan or inf, or a source holds a negative or
+        non-integer value, or an integer that ``dtype`` cannot hold.
     """
     check_columns(df, cols)
     out = {}
