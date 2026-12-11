@@ -43,9 +43,9 @@ def _every_term_spec():
 
 
 def _layout_names(spec):
-    from tramdag.plots import _layout
+    from tramdag.plots import _place_nodes
 
-    return _layout(spec)[0]
+    return _place_nodes(spec)[0]
 
 
 # %% public functions ------------------------------------------------------------------
@@ -80,9 +80,9 @@ def test_plot_dag_draws_every_node_and_edge():
 
 def test_plot_dag_layers_children_past_their_parents():
     """A node sits one layer right of its deepest parent."""
-    from tramdag.plots import _layout
+    from tramdag.plots import _place_nodes
 
-    pos, layer_dx = _layout(_every_term_spec())
+    pos, layer_dx = _place_nodes(_every_term_spec())
     assert [pos[n][0] / layer_dx for n in ("x1", "x2", "t", "y")] == [0, 1, 2, 3]
 
 
@@ -305,7 +305,13 @@ def _complete_dag_spec(n=5):
 
 def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     """Five nodes, all edges: labels apart, off other arcs, arcs off nodes."""
-    from tramdag.plots import _arc, _bulges, _dag_edges, _hits, _layout
+    from tramdag.plots import (
+        _compute_bulges,
+        _detect_hit,
+        _list_dag_edges,
+        _place_nodes,
+        _trace_arc,
+    )
 
     spec = _complete_dag_spec()
     ax = plot_dag(spec)
@@ -315,17 +321,19 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     assert len(labels) == 10
     apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
     assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
-    pos, layer_dx = _layout(spec)
-    edges, _ = _dag_edges(spec, "edge")
-    bulges = _bulges(spec, pos, layer_dx, edges, 1.0)
+    pos, layer_dx = _place_nodes(spec)
+    edges, _ = _list_dag_edges(spec, "edge")
+    bulges = _compute_bulges(spec, pos, layer_dx, edges, 1.0)
     along = np.linspace(0, 1, 200)
     for edge, bulge in bulges.items():
-        arc = _arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
-        assert not _hits(spec, pos, arc, 1.0, edge[:2]), edge
-        at = _arc(pos, edge, bulge, [0.62])[0]
+        arc = _trace_arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
+        assert not _detect_hit(spec, pos, arc, 1.0, edge[:2]), edge
+        at = _trace_arc(pos, edge, bulge, [0.62])[0]
         for other, other_bulge in bulges.items():
             if other is not edge:
-                gap = np.hypot(*(_arc(pos, other, other_bulge, along) - at).T).min()
+                gap = np.hypot(
+                    *(_trace_arc(pos, other, other_bulge, along) - at).T
+                ).min()
                 assert gap > 0.2, (edge[:2], other[:2])
 
 

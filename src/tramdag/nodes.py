@@ -50,7 +50,7 @@ UNSCALED_LIMIT = 10.0
 
 
 # %% private functions -----------------------------------------------------------------
-def _unscaled_parents(
+def _find_unscaled_parents(
     node_spec: NodeSpec, schema: dict[str, str | int], train_df: pd.DataFrame
 ) -> list[str]:
     """List the continuous parents a network reads raw while far from unit scale.
@@ -354,14 +354,14 @@ class Node(NodeFitMixin, nn.Module):
         self.history: dict = {"train": []}
         self.meta: dict = {}
 
-    def _term_modules(self) -> tuple[nn.Module, ...]:
+    def _list_term_modules(self) -> tuple[nn.Module, ...]:
         """Give the intercept module, then the shift modules in formula order."""
         return (self.intercept, *self.shifts.values())
 
     @property
     def context(self) -> tuple[str, ...]:
         """The sources that the node's terms read, in term order."""
-        cols = [c for m in self._term_modules() for c in m.context]
+        cols = [c for m in self._list_term_modules() for c in m.context]
         return tuple(dict.fromkeys(cols))
 
     def encode(self, values: Tensor) -> Tensor:
@@ -442,7 +442,7 @@ class Node(NodeFitMixin, nn.Module):
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
-        unscaled = _unscaled_parents(self.node_spec, self.schema, train_df)
+        unscaled = _find_unscaled_parents(self.node_spec, self.schema, train_df)
         if unscaled:
             warnings.warn(
                 f"node {self.name!r}: a network term reads the continuous "
@@ -558,7 +558,7 @@ class Node(NodeFitMixin, nn.Module):
             ``parameter_groups``.
         """
         groups = {"intercept": [], "linear": [], "networks": []}
-        for m in self._term_modules():
+        for m in self._list_term_modules():
             for role, params in m.parameter_groups().items():
                 groups[role] += params
         return groups

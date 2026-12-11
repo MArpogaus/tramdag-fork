@@ -319,7 +319,7 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
             seen.add(p)
 
 
-def _topological_order(spec: dict[str, NodeSpec]) -> list[str]:
+def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
     """Topologically sort the modelled nodes with ``graphlib.TopologicalSorter``.
 
     Dependencies are ``pa(x_i)``, the union of all term parents, without the
@@ -467,7 +467,7 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
     for name in sources:
         if name not in read:
             raise ValueError(f"no term reads the source {name!r}; drop it or read it")
-    return _topological_order(spec)
+    return _sort_topologically(spec)
 
 
 def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:

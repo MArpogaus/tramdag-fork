@@ -3,7 +3,7 @@ r"""Per-observation scores of the shift coefficients, and the effect-modifier sc
 The scores $\psi_i = \partial \ell_i / \partial \beta$ are analytic: every shift
 coefficient enters the latent additively, so
 $\partial \ell_i / \partial \beta = (\partial \ell_i / \partial s_i)\, x_i$ with the
-latent-scale derivative in closed form (``_dl_ds``). The scan orders
+latent-scale derivative in closed form (``_compute_dl_ds``). The scan orders
 one coefficient's scores by a candidate covariate and reports a CUSUM
 statistic with its p-value. The ``CausalFlowDAG`` methods [`scores`][] and
 [`effect_modifier_scan`][] delegate here; ``docs/scores.md`` is the guide.
@@ -27,7 +27,7 @@ CRIT_5PCT = 1.3581
 
 
 # %% private functions -----------------------------------------------------------------
-def _dl_ds(nd, feats: dict, x: torch.Tensor) -> torch.Tensor:
+def _compute_dl_ds(nd, feats: dict, x: torch.Tensor) -> torch.Tensor:
     r"""Give $\partial \ell_i / \partial s_i$, shape ``(n,)``.
 
     This is the closed-form derivative of the per-row log-likelihood with
@@ -44,7 +44,7 @@ def _dl_ds(nd, feats: dict, x: torch.Tensor) -> torch.Tensor:
     return (sl * (1 - sl) - su * (1 - su)) / (su - sl)
 
 
-def _default_candidates(flow, node: str, t: str) -> list[str]:
+def _list_default_candidates(flow, node: str, t: str) -> list[str]:
     """Give every node that is neither ``t``, ``node`` nor a descendant of ``t``.
 
     Parents come first in ``flow.order``, so one pass finds all descendants.
@@ -102,7 +102,7 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
     ValueError
         If the node has no ``LS`` or ``VC`` term.
     """
-    nd = flow._node(node)
+    nd = flow._find_node(node)
     scored = [m for m in nd.shifts.values() if m.scored]
     if not scored:
         raise ValueError(
@@ -113,8 +113,8 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
     needed = [*nd.parents, node, *flow._query_side_columns(nd)]
     values = flow._tensorize(df, needed)
     feats = nd.features(values)
-    feats |= flow._side_feats(nd, values, len(df))
-    dlds = _dl_ds(nd, feats, values[node])
+    feats |= flow._gather_side_columns(nd, values, len(df))
+    dlds = _compute_dl_ds(nd, feats, values[node])
 
     cols: dict[str, np.ndarray] = {}
     for m in scored:
@@ -241,7 +241,7 @@ def effect_modifier_scan(
         raise ValueError(f"score column {col!r} is constant; there is nothing to scan")
 
     if candidates is None:
-        candidates = _default_candidates(flow, node, t)
+        candidates = _list_default_candidates(flow, node, t)
     rows = {}
     for c in candidates:
         order = np.argsort(df[c].to_numpy(), kind="stable")

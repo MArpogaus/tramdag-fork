@@ -59,7 +59,7 @@ class ReadoutsMixin:
             alone, such as a joint ``CS``, a ``CS`` with sources or a
             ``VC`` with modifiers, or if ``parent`` is an ordinal node.
         """
-        nd = self._node(node)
+        nd = self._find_node(node)
         if parent not in nd.shifts:
             raise KeyError(
                 f"node {node!r} has no shift term keyed {parent!r}; "
@@ -84,9 +84,9 @@ class ReadoutsMixin:
         curve = nd.shifts[parent].shift_value(nd, {parent: x})
         return curve.cpu().numpy().ravel()
 
-    def _vc_term(self, node: str, t: str | None) -> tuple:
+    def _find_vc_term(self, node: str, t: str | None) -> tuple:
         """Find the node, treatment name and modifiers of one VC term."""
-        nd = self._node(node)
+        nd = self._find_node(node)
         vcs = {
             m.key: m.mods
             for m in nd.shifts.values()
@@ -141,9 +141,9 @@ class ReadoutsMixin:
             If the node has no VC term, or if ``t`` is omitted while the
             node has several VC terms.
         """
-        nd, t, mods = self._vc_term(node, t)
+        nd, t, mods = self._find_vc_term(node, t)
         vc = nd.shifts[t]
-        feats = self._features(self._tensorize(df, mods)) if mods else {}
+        feats = self._encode_features(self._tensorize(df, mods)) if mods else {}
         return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
 
     @torch.no_grad()
@@ -235,7 +235,7 @@ class ReadoutsMixin:
         joint intercept. The contributions live in the transform's
         unconstrained parameter space, before the monotonicity constraint.
         """
-        nd = self._node(node)
+        nd = self._find_node(node)
         groups = nd.intercept.groups
         if not groups:
             raise ValueError(
@@ -245,7 +245,7 @@ class ReadoutsMixin:
             )
         context = nd.intercept.context
         values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
-        feats = self._features(values) | {c: values[c] for c in context}
+        feats = self._encode_features(values) | {c: values[c] for c in context}
         raws = nd.intercept.split_theta(nd, feats, len(df))
         groups = [(*grp, *context) for grp in groups]
 
@@ -300,7 +300,7 @@ class ReadoutsMixin:
         ValueError
             If an ordinal parent value is not a level index.
         """
-        nd = self._node(node)
+        nd = self._find_node(node)
         feats = nd.features(self._tensorize(df, nd.parents))
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:

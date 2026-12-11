@@ -261,7 +261,7 @@ class TermModule(nn.Module):
         )
         tr.set_stats(cols)
 
-    def _side_columns(self) -> tuple[str, ...]:
+    def _list_side_columns(self) -> tuple[str, ...]:
         """Name the data-frame columns this term needs beyond the parents.
 
         Training reads them from ``train_df`` like any other column (so the
@@ -273,11 +273,11 @@ class TermModule(nn.Module):
     def _check_column(self, node_name: str, col: str, values) -> None:
         """Validate one side column's values at fit time."""
 
-    def _live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
-    def _extra_columns(self, flow) -> list[str]:
+    def _list_extra_columns(self, flow) -> list[str]:
         """List the extra columns queries must tensorize: the sources."""
         return list(self.context)
 
@@ -730,7 +730,7 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def _side_columns(self) -> tuple[str, ...]:
+    def _list_side_columns(self) -> tuple[str, ...]:
         """Name the propensity column a centered term reads from the frame."""
         return (self.propensity_col,) if self.propensity_col else ()
 
@@ -742,7 +742,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def _live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
         """Give the full-data propensity from the flow's own treatment node.
 
         Detached (no gradient reaches the treatment node from this node's
@@ -752,10 +752,10 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if not self.propensity_col:
             return {}
-        p1 = flow._propensity(flow.nodes[self.key], values, n).detach()
+        p1 = flow._compute_propensity(flow.nodes[self.key], values, n).detach()
         return {self.propensity_col: p1}
 
-    def _extra_columns(self, flow) -> list[str]:
+    def _list_extra_columns(self, flow) -> list[str]:
         """Give the treatment's parents and sources.
 
         A treatment cannot be centered itself, so one level is all there is.

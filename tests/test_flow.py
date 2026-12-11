@@ -422,7 +422,7 @@ def test_a_seeded_node_starts_as_in_its_seeded_flow():
         "y": OrdinalNode(3, CI("x") + CS("z") + VC("x", t="t")),
     }
     flow = CausalFlowDAG(spec, seed=5)
-    node = Node("y", spec["y"], flow._schema("y"), seed=5)
+    node = Node("y", spec["y"], flow._build_schema("y"), seed=5)
     want = flow.nodes["y"].state_dict()
     assert all(torch.equal(v, want[k]) for k, v in node.state_dict().items())
 
