@@ -67,8 +67,8 @@ class SourceNode:
         Returns
         -------
         Tensor
-            One input per row, shape ``(n, ...)``, in the dtype of ``x`` and
-            on its device.
+            One input per row, shape ``(n, ...)``, on the device of ``x``. Its
+            dtype can differ from ``x``, as for int64 tokens.
         """
         raise NotImplementedError
 

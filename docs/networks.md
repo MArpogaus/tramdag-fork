@@ -2,8 +2,8 @@
 
 The terms `CI`, `CS` and `VC` each read their inputs through a network. This
 guide holds the contract of such a network, the options that build it and the
-shipped networks. It also holds the sources: given inputs outside the DAG,
-such as images, that a network reads.
+shipped networks. It also holds the sources. A source is a given input outside
+the DAG, such as an image, that a network reads.
 [model.md](model.md) holds the terms and what they mean, and
 [what the model cannot do](model.md#what-the-model-cannot-do) with sources.
 
@@ -78,8 +78,8 @@ such as images, that a network reads.
 ## Sources
 
 - **A given input.** A source is a spec entry next to the nodes, a
-  [`SourceNode`][tramdag.sources.SourceNode]. The spec does not model it, so
-  it is not in the likelihood, and the flow never samples or abducts it.
+  [`SourceNode`][tramdag.sources.SourceNode]. The spec does not model it. It
+  is not in the likelihood, and the flow never samples or abducts it.
   [model.md](model.md#what-the-model-cannot-do) says what a query then
   means. A numeric covariate outside the DAG is a root node
   `ContinuousNode()`, not a source.
@@ -93,12 +93,14 @@ such as images, that a network reads.
   all frames, for example from one mapping of paths to IDs. A factorization
   per frame gives one image different IDs in two frames. An ID must be exact
   in the dtype of the model, so float32 takes the integers up to 2^24. A
-  larger integer, or a column that is not numeric, raises a `ValueError`
-  that names the column.
+  negative or fractional value, a larger integer, or a column that is not
+  numeric, raises a `ValueError` that names the column.
 - **`load`.** tramdag calls `load(x)` of the source on each batch. `x` is the
   source column, of shape `(n, 1)`, in the dtype and on the device of the
-  model. `load` returns a tensor of shape `(n, ...)` in the dtype of `x` and
-  on its device, for example an image per row. It is the input transform of
+  model. `load` returns a tensor of shape `(n, ...)` on the device of `x`, for
+  example an image per row. Its dtype can differ from `x`: a CNN reads a
+  float image, and an `EmbeddingBag` reads int64 tokens. A float output
+  matches the dtype of the model. It is the input transform of
   that column, so an `input_transform` entry for a source raises, and the
   rules of [input transforms](#input-transforms) apply.
 - **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
@@ -116,12 +118,12 @@ such as images, that a network reads.
   columns; a missing one raises a `KeyError` that names it.
   `sample(sources=df)` draws one row per row of `df`.
 - **Names.** The key of a `CS` joins its node parents and then its sources
-  with `+`, and two shift terms with the same key raise. A name holds no
-  `.`, because a module name cannot.
+  with `+`. Two shift terms with the same key raise. A name holds no `.`,
+  because a module name cannot.
 - **Checkpoints and YAML.** A spec writes a source as
-  `{"kind": "source", "source": <class>, "options": {...}}`, with the name of
-  a built-in class or the import path of any other. So a spec with sources
-  has a YAML form. `ImageSourceNode` holds the absolute `data_path`, so a
+  `{"kind": "source", "source": <class>, "options": {...}}`. The class is the
+  name of a built-in class or the import path of any other. So a spec with
+  sources has a YAML form. `ImageSourceNode` holds the absolute `data_path`, so a
   loaded checkpoint reads the images from that path. The flow holds the
   sources, so `Node.save` refuses a node that reads one; save the flow.
 - **Plots.** `plot_dag` draws a source as a dashed box.

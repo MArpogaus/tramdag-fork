@@ -1,6 +1,6 @@
 """Replicate the paper's VACA/CNF benchmark (Sec. 5.1-5.2, App. C.1).
 
-The DGP is a triangle whose source is a **bimodal** Gaussian mixture and
+The DGP is a triangle whose root node is a **bimodal** Gaussian mixture and
 whose noise is Gaussian throughout — deliberately outside the flow's
 logistic-latent family, so a flexible (all complex-intercept) TRAM-DAG has
 to learn the shape rather than inherit it. This is the paper's headline L1
