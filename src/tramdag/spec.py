@@ -562,7 +562,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     for name, entry in d.items():
         if entry["kind"] == "source":
             cls = _wire_class(entry["source"], SourceNode, "source")
-            spec[name] = cls(**entry["options"])
+            spec[name] = cls(**_nested(entry["options"], tuple))
             continue
         terms = []
         for t in entry["terms"]:

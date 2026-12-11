@@ -353,6 +353,15 @@ def test_a_source_spec_round_trips(tmp_path):
         spec_from_dict(wire)
 
 
+def test_a_tuple_option_of_a_source_survives_the_round_trip(tmp_path):
+    spec = {"c": TupleSourceNode((2, 1)), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
+    assert spec_from_dict(wire, strict=True) == spec
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.save(tmp_path / "m.pt")
+    assert CausalFlowDAG.load(tmp_path / "m.pt").spec == flow.spec
+
+
 def test_a_source_flow_fits_samples_and_round_trips_a_checkpoint(tmp_path):
     df = _frame()
     flow, _ = _twins()
@@ -469,6 +478,13 @@ class SquareSourceNode(SourceNode):
     def load(self, x):
         """Give ``x`` as ``(n, 2, 2)``."""
         return x.view(-1, 1, 1).expand(-1, 2, 2)
+
+
+class TupleSourceNode(ColumnSourceNode):
+    """A source with a tuple option."""
+
+    def __init__(self, size=(1, 1)):
+        self.size = size
 
 
 class TermsSourceNode(ColumnSourceNode):
