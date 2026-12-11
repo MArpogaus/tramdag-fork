@@ -819,9 +819,8 @@ class Intercept(Term):
         of a callable.
     **net_kwargs
         The keyword arguments of ``net``, which the term stores as
-        ``net_kwargs``. For ``MLP`` they merge over ``net_preset``,
-        ``{"units": (8, 8), "activation": "relu", "batch_norm": False}``;
-        any other class gets them as written. The network guide
+        ``net_kwargs``. For ``MLP`` they merge over the class attribute
+        ``net_preset``; any other class gets them as written. The network guide
         (docs/networks.md) holds the rules.
 
     Notes
@@ -958,8 +957,7 @@ class ComplexShift(Term):
         As for [`Intercept`][], over the parents. ``None``, the default,
         applies no transform.
     **net_kwargs
-        As for [`Intercept`][]. The ``MLP`` preset is ``{"units": (64, 128,
-        64), "activation": "relu", "batch_norm": False}``.
+        As for [`Intercept`][], over the ``net_preset`` of ``CS``.
 
     Raises
     ------
@@ -1032,8 +1030,7 @@ class VaryingCoefficient(Term):
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
     **net_kwargs
-        As for [`Intercept`][]. The ``MLP`` preset is ``{"units": (16,),
-        "activation": "relu", "batch_norm": False}``.
+        As for [`Intercept`][], over the ``net_preset`` of ``VC``.
 
     Raises
     ------

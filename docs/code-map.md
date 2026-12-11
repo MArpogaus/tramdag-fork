@@ -164,7 +164,7 @@ instead.
 
 ## Decisions behind the training defaults
 
-The signatures and the `MLP` presets in the term docstrings hold the
+The signatures and the `net_preset` class attributes of the terms hold the
 defaults. This list keeps the reasons.
 
 - **Weight initialization is `CausalFlowDAG(init=)`.** Initialization happens

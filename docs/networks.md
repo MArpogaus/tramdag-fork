@@ -52,9 +52,8 @@ the DAG, such as an image, that a network reads.
   file write that mapping.
 - **The `MLP` preset.** For `MLP`, the keywords merge over the preset of the
   term, its class attribute `net_preset`. Each preset sets `units`,
-  `activation` and `batch_norm`. The docstring of each term states its
-  preset, and
-  [code-map.md](code-map.md#decisions-behind-the-training-defaults) the
+  `activation` and `batch_norm`.
+  [code-map.md](code-map.md#decisions-behind-the-training-defaults) holds the
   reasons. A term that sets only `units` keeps the other two entries of the
   preset.
 - **Any other class.** It gets the keywords as written. An experiment config
