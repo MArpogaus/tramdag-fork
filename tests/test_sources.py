@@ -21,6 +21,7 @@ from torch import nn
 
 from tramdag import (
     CI,
+    CNN,
     CS,
     LS,
     MLP,
@@ -34,6 +35,7 @@ from tramdag import (
     SourceNode,
     plot_marginals,
 )
+from tramdag.modules import ShiftModule
 from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
@@ -223,7 +225,7 @@ def test_do_on_a_source_raises_with_the_sources_hint():
         ),
         (
             lambda: CS("c", net=_CtxLinear, input_transform="minmax"),
-            r"a term of sources only takes input_transform as a mapping",
+            r"CS\(c\) reads sources only and takes no input_transform",
         ),
         (lambda: CS("cc", net=_CtxLinear), r"unknown parent 'cc'"),
     ],
@@ -314,7 +316,10 @@ def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
     with pytest.raises(ValueError, match=r"'c' holds integers that torch.float32"):
         flow.log_prob(df.assign(c=[1.0, 2.0, 2.0**24 + 1]))
     for bad in ([-1.0, 1.0, 2.0], [0.0, 2.9, 2.0]):
-        with pytest.raises(ValueError, match=r"'c' must hold non-negative integer"):
+        with pytest.raises(
+            ValueError,
+            match=rf"'c' must hold non-negative.*got {bad[0 if bad[0] < 0 else 1]}",
+        ):
             flow.log_prob(df.assign(c=bad))
     with pytest.raises(ValueError, match=r"'c' is not numeric.*one fixed integer ID"):
         flow.log_prob(df.assign(c=["a.png", "b.png", "c.png"]))
@@ -323,9 +328,9 @@ def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
 @pytest.mark.parametrize(
     ("load", "got"),
     [
-        (lambda x: x.numpy(), r"ndarray\(300, 1\)"),
-        (lambda x: x[:3], r"Tensor\(3, 1\)"),
-        (lambda x: x.sum(), r"Tensor\(\)"),
+        (lambda x: x.numpy(), r"ndarray"),
+        (lambda x: x[:3], r"\(3, 1\)"),
+        (lambda x: x.sum(), r"\(\)"),
     ],
 )
 def test_a_load_must_return_a_tensor_with_one_row_per_id(load, got):
@@ -338,6 +343,59 @@ def test_a_load_must_return_a_tensor_with_one_row_per_id(load, got):
     match = rf"source 'c': Bad.load must return a torch.Tensor with 300 rows, got {got}"
     with pytest.raises(ValueError, match=match):
         flow.log_prob(_frame())
+
+
+def test_a_load_that_raises_or_returns_the_wrong_dtype_names_the_source():
+    class Raises(ColumnSourceNode):
+        def load(self, x):
+            return x[x.long().view(-1) + 1000]
+
+    class Double(ColumnSourceNode):
+        def load(self, x):
+            return x.double()
+
+    for cls, match in [
+        (Raises, r"source 'c': Raises.load failed on its IDs: IndexError"),
+        (Double, r"source 'c': Double.load must return .*float32.*torch.float64"),
+    ]:
+        spec = {"c": cls(), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+        with pytest.raises(ValueError, match=match):
+            CausalFlowDAG(spec, seed=0).log_prob(_frame())
+
+
+def test_a_source_with_kwargs_loads_strictly():
+    spec = {"c": KwargsSourceNode(2), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
+    assert spec_from_dict(wire, strict=True)["c"].size == 2
+
+
+def test_a_custom_reading_term_without_net_or_transform_builds_a_flow():
+    class Bare(Term):
+        name = "Bare"
+        module = _BareShift
+        reads_sources = True
+
+    spec = {"c": ColumnSourceNode(), "y": ContinuousNode([Bare("c")])}
+    validate_and_sort(spec)
+    assert np.isfinite(CausalFlowDAG(spec, seed=0).log_prob(_frame())).all()
+
+
+def test_a_load_may_return_integer_tokens():
+    class Tokens(ColumnSourceNode):
+        def load(self, x):
+            return x.long()
+
+    spec = {"c": Tokens(), "y": ContinuousNode(CS("c", net=_TokenNet))}
+    assert np.isfinite(CausalFlowDAG(spec, seed=0).log_prob(_frame())).all()
+
+
+def test_a_source_without_a_required_option_names_the_node():
+    spec = {"c": ImageSourceNode("img.npy"), "y": ContinuousNode(CS("c", net=CNN))}
+    wire = spec_to_dict(spec)
+    del wire["c"]["options"]["data_path"]
+    for strict in (False, True):
+        with pytest.raises(ValueError, match=r"node 'c': source .*data_path"):
+            spec_from_dict(wire, strict=strict)
 
 
 def test_to_matrix_lists_no_source_cell():
@@ -529,6 +587,13 @@ class TupleSourceNode(ColumnSourceNode):
         self.size = size
 
 
+class KwargsSourceNode(ColumnSourceNode):
+    """A source whose ``__init__`` takes ``**kwargs``."""
+
+    def __init__(self, size=1, **kw):
+        self.size = size
+
+
 class TermsSourceNode(ColumnSourceNode):
     """A source that carries a term, which a source cannot."""
 
@@ -544,6 +609,30 @@ class _ReadsSource(Term):
     reads_sources = True
     net = MLP
     input_transform = None
+
+
+class _BareShift(ShiftModule):
+    """Give a zero shift for a custom term that reads a source."""
+
+    def __init__(self, term, schema):
+        super().__init__()
+        self.parents, self.context = tuple(term.parents), term.context
+        self.key = "+".join((*self.parents, *self.context))
+
+    def shift_value(self, node, feats):
+        """Give zeros, one per row."""
+        return torch.zeros(len(next(iter(feats.values()))))
+
+
+class _TokenNet(nn.Module):
+    """Read integer tokens and cast them to the model dtype."""
+
+    def __init__(self, n_in, n_out):
+        super().__init__()
+        self.w = nn.Parameter(torch.zeros(n_out))
+
+    def forward(self, x, tok):
+        return tok.to(x.dtype) * self.w
 
 
 class _CtxLinear(nn.Module):

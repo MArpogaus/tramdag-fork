@@ -24,7 +24,6 @@ the notation of the docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
-import inspect
 import sys
 from graphlib import CycleError, TopologicalSorter
 
@@ -125,20 +124,22 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
         only carries the plain ``input_transform``.
     """
     read = [p for p in term.parents if spec[p].kind == "source"]
-    if read and term.net is MLP:
+    if read and getattr(term, "net", None) is MLP:
         raise ValueError(
             f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
             "needs its own net=; the default MLP reads the node parents only"
         )
-    value = term.input_transform
+    value = getattr(term, "input_transform", None)
     if isinstance(value, dict) and (named := [p for p in read if p in value]):
         raise ValueError(
             f"node {name!r}: input_transform names the source {named[0]!r}; the "
             "load() of the source is its transform"
         )
-    if read and len(read) == len(term.parents) and not isinstance(value, dict | None):
+    if read and len(read) == len(term.parents) and value:
         raise ValueError(
-            f"node {name!r}: a term of sources only takes input_transform as a mapping"
+            f"node {name!r}: {term.name}({', '.join(read)}) reads sources only "
+            "and takes no input_transform; the load() of a source is its "
+            "transform"
         )
 
 
@@ -295,8 +296,11 @@ def _normalize_terms(value):
     return items
 
 
-def _check_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> None:
-    """Refuse an unknown parent or a source the term cannot read, then read rules."""
+def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> None:
+    """Refuse an unknown parent or a source the term cannot read.
+
+    A term that reads sources then runs the reader rules.
+    """
     for p in term.parents:
         if p not in spec:
             raise ValueError(f"node {name!r}: unknown parent {p!r}")
@@ -313,8 +317,9 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
     """Validate one node against the spec: parents exist, each owns one edge.
 
     A term validates its own shape when it is built (arity, option
-    values); what needs the spec (parents exist, the ``VC`` treatment and
-    centering rules) runs here, through the term's ``check``.
+    values); what needs the spec runs here: the parents exist, a term that
+    reads sources follows the reader rules, and ``VC`` follows its
+    treatment and centering rules through the term's ``check``.
 
     Raises
     ------
@@ -325,7 +330,7 @@ def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
     """
     seen: set[str] = set()
     for term in node.terms:
-        _check_parents(name, term, spec)
+        _check_term_parents(name, term, spec)
         term.check(name, spec)
         for p in term.edge_parents:
             if p in seen:
@@ -528,24 +533,24 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
 
 def _source_from_wire(name: str, entry: dict, strict: bool) -> SourceNode:
     """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
-    cls = _wire_class(entry["source"], SourceNode, "source")
+    cls = _wire_class(who := entry["source"], SourceNode, "source")
     options = _nested(entry["options"], tuple)
-    if strict:
-        for k in inspect.signature(cls).parameters:
-            if k not in options:
-                raise ValueError(
-                    f"node {name!r}: source {entry['source']!r} omits option {k!r}"
-                )
-    return cls(**options)
+    try:
+        source = cls(**options)
+    except TypeError as err:
+        raise ValueError(f"node {name!r}: source {who!r}: {err}") from err
+    if strict and (gap := vars(source).keys() - options.keys()):
+        raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
+    return source
 
 
 def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     """Rebuild a spec from its serialized form.
 
     Each term is rebuilt through its class, so a wrong arity fails as the
-    term's own ``ValueError`` and a misspelled option key as Python's own
-    ``TypeError``, naming the keyword. An option the entry does not mention
-    takes its constructor default, unless ``strict`` is set.
+    term's own ``ValueError`` and a misspelled key as Python's own
+    ``TypeError``; for a source, as a ``ValueError`` naming the node. An option
+    the entry does not mention takes its default, unless ``strict`` is set.
 
     Parameters
     ----------
@@ -564,8 +569,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     Raises
     ------
     ValueError
-        If the entry names an unknown term or source, a term's own checks
-        refuse it, or ``strict`` finds an omitted option.
+        If the entry names an unknown term or source, a term's checks or a
+        source's ``__init__`` refuse it, or ``strict`` finds an omitted option.
     TypeError
         If a term does not take an option the entry names.
     """
@@ -678,10 +683,8 @@ class Term:
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
         """Check the term against the spec it sits in; nothing to check here.
 
-        A built-in term's own checks need only its arguments and run in
-        ``__init__``. ``I`` and ``CS`` check how they read their sources.
-        ``VC`` checks its treatment and centering rules against the other
-        nodes.
+        A built-in term checks its own arguments in ``__init__``. ``VC``
+        checks its treatment and centering rules against the other nodes.
         """
 
     @property

@@ -70,21 +70,25 @@ def _load(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
     Raises
     ------
     ValueError
-        If ``load`` does not return a tensor with one row for each row of ``x``.
+        If ``load`` fails, or does not return a tensor with one row for each
+        row of ``x``, or returns a floating tensor in another dtype than ``x``.
     """
-    out = source.load(x)
-    if not (isinstance(out, Tensor) and out.ndim > 0 and out.shape[0] == len(x)):
+    label = f"source {name!r}: {type(source).__name__}.load"
+    try:
+        out = source.load(x)
+    except Exception as err:
+        raise ValueError(f"{label} failed on its IDs: {err!r}") from err
+    if not (isinstance(out, Tensor) and out.shape[:1] == x.shape[:1]):
+        got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
         raise ValueError(
-            f"source {name!r}: {type(source).__name__}.load must return a "
-            f"torch.Tensor with {len(x)} rows, got {_describe(out)}"
+            f"{label} must return a torch.Tensor with {len(x)} rows, got {got}"
+        )
+    if out.is_floating_point() and out.dtype != x.dtype:
+        raise ValueError(
+            f"{label} must return a floating tensor in the model dtype "
+            f"{x.dtype}, got {out.dtype}"
         )
     return out
-
-
-def _describe(out) -> str:
-    """Name the type of ``out`` and its shape when it has one."""
-    shape = getattr(out, "shape", None)
-    return f"{type(out).__name__}{tuple(shape) if shape is not None else ''}"
 
 
 def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
@@ -102,7 +106,7 @@ def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
     out = copy.copy(term)
     out.parents = tuple(p for p in term.parents if p not in sources)
     out.context = read
-    value = term.input_transform
+    value = getattr(term, "input_transform", None)
     if isinstance(value, dict):
         mapping = value
     else:

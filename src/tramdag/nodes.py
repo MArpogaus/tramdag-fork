@@ -131,8 +131,11 @@ def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
 
 def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
     """Refuse a source that is not a non-negative integer the model dtype holds."""
-    if (values != np.round(values)).any() or (values < 0).any():
-        raise ValueError(f"column {c!r} must hold non-negative integer IDs")
+    bad = (values != np.round(values)) | (values < 0)
+    if bad.any():
+        raise ValueError(
+            f"column {c!r} must hold non-negative integer IDs, got {values[bad][0]}"
+        )
     if (column.double().cpu().numpy() != values).any():
         limit = int(2 / torch.finfo(column.dtype).eps)
         raise ValueError(
