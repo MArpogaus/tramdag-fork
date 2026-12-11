@@ -119,12 +119,12 @@ def _check_source_reader(name: str, term: Term, spec: dict) -> None:
         )
 
 
-def _nested(value, seq: type):
+def _convert_sequences(value, seq: type):
     """Give ``value`` with every list and tuple as ``seq``, at any depth."""
     if isinstance(value, (list, tuple)):
-        return seq(_nested(v, seq) for v in value)
+        return seq(_convert_sequences(v, seq) for v in value)
     if isinstance(value, dict):
-        return {k: _nested(v, seq) for k, v in value.items()}
+        return {k: _convert_sequences(v, seq) for k, v in value.items()}
     return value
 
 
@@ -135,25 +135,29 @@ def _network(net, net_kwargs: dict | None, preset: dict) -> tuple[type, dict]:
     other class keeps them as written. Lists become tuples at any depth.
     """
     cls = _import_class(net, nn.Module, "net")
-    kwargs = _nested(dict(net_kwargs or {}), tuple)
+    kwargs = _convert_sequences(dict(net_kwargs or {}), tuple)
     return cls, (preset | kwargs if cls is MLP else kwargs)
 
 
-def _wire_name(cls: type, name: str, home: str) -> str:
+def _format_class_name(cls: type, name: str, home: str) -> str:
     """Give ``name`` when the module ``home`` holds ``cls`` under it, else its path."""
     if getattr(sys.modules[home], name, None) is cls:
         return name
     return _format_import_path(cls)
 
 
-def _serialized_source(node: SourceNode) -> dict:
+def _serialize_source(node: SourceNode) -> dict:
     """Give one source's wire entry: its class name or import path, its options."""
     cls = type(node)
-    name = _wire_name(cls, cls.__name__, SourceNode.__module__)
-    return {"kind": node.kind, "source": name, "options": _nested(vars(node), list)}
+    name = _format_class_name(cls, cls.__name__, SourceNode.__module__)
+    return {
+        "kind": node.kind,
+        "source": name,
+        "options": _convert_sequences(vars(node), list),
+    }
 
 
-def _serialized(term: Term) -> dict:
+def _serialize_term(term: Term) -> dict:
     """Give one term's wire entry: its name, its parents, its other options.
 
     ``parents`` is the one entry the wire keeps out of ``options``: it is a
@@ -167,13 +171,13 @@ def _serialized(term: Term) -> dict:
     if isinstance(net, type):
         options["net"] = _format_import_path(net)
     return {
-        "term": _wire_name(type(term), term.name, __name__),
+        "term": _format_class_name(type(term), term.name, __name__),
         "parents": list(parents),
-        "options": _nested(options, list),
+        "options": _convert_sequences(options, list),
     }
 
 
-def _check_written(
+def _check_written_options(
     name: str, ordinal: bool, schema: dict, wire: dict, term: Term
 ) -> None:
     """Raise if the wire entry of ``term`` omits one of its acting options."""
@@ -182,7 +186,7 @@ def _check_written(
             raise ValueError(f"node {name!r}: term {wire['term']!r} omits option {k!r}")
 
 
-def _checked_input_transform(term: Term, value):
+def _validate_input_transform(term: Term, value):
     """Give ``input_transform`` back, or refuse a value the term cannot apply.
 
     The plain form is one transform for every continuous network input; the
@@ -495,11 +499,11 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     out = {}
     for name, node in spec.items():
         if node.kind == "source":
-            out[name] = _serialized_source(node)
+            out[name] = _serialize_source(node)
             continue
         d = {
             "kind": node.kind,
-            "terms": [_serialized(t) for t in node.terms],
+            "terms": [_serialize_term(t) for t in node.terms],
         }
         if node.kind == "ordinal":
             d["levels"] = node.levels
@@ -507,10 +511,10 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     return out
 
 
-def _source_from_wire(name: str, entry: dict, strict: bool) -> SourceNode:
+def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
     """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
     cls = _import_class(who := entry["source"], SourceNode, "source")
-    options = _nested(entry["options"], tuple)
+    options = _convert_sequences(entry["options"], tuple)
     try:
         source = cls(**options)
     except TypeError as err:
@@ -559,14 +563,16 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     spec: dict[str, NodeSpec] = {}
     for name, entry in d.items():
         if entry["kind"] == "source":
-            spec[name] = _source_from_wire(name, entry, strict)
+            spec[name] = _deserialize_source(name, entry, strict)
             continue
         terms = []
         for t in entry["terms"]:
             cls = _import_class(t["term"], Term, "term")
             term = cls.from_serialized(tuple(t["parents"]), t["options"])
             if strict:
-                _check_written(name, entry["kind"] == "ordinal", schema, t, term)
+                _check_written_options(
+                    name, entry["kind"] == "ordinal", schema, t, term
+                )
             terms.append(term)
         if entry["kind"] == "continuous":
             spec[name] = ContinuousNode(terms)
@@ -818,7 +824,7 @@ class Intercept(Term):
             net_kwargs,
             {"units": (8, 8), "activation": "relu", "batch_norm": False},
         )
-        self.input_transform = _checked_input_transform(self, input_transform)
+        self.input_transform = _validate_input_transform(self, input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
@@ -950,7 +956,7 @@ class ComplexShift(Term):
             net_kwargs,
             {"units": (64, 128, 64), "activation": "relu", "batch_norm": False},
         )
-        self.input_transform = _checked_input_transform(self, input_transform)
+        self.input_transform = _validate_input_transform(self, input_transform)
 
     def acting_options(
         self, ordinal: bool, schema: dict[str, str | int]
@@ -1049,7 +1055,7 @@ class VaryingCoefficient(Term):
         self.net, self.net_kwargs = _network(
             net, net_kwargs, {"units": (16,), "activation": "relu", "batch_norm": False}
         )
-        self.input_transform = _checked_input_transform(self, input_transform)
+        self.input_transform = _validate_input_transform(self, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"

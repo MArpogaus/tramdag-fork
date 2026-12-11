@@ -18,7 +18,7 @@ so ``spec`` can import it. The architecture guide holds the term contract
 
 A term builds each network as ``term.net(n_in, n_out, **term.net_kwargs)``,
 by default a [`MLP`][tramdag.networks.MLP], and runs it through
-[`net_output`][], which checks the output shape.
+[`run_network`][], which checks the output shape.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -52,7 +52,7 @@ def _attach_input_transform(
         m.add_module("_input_transform", _InputTransform(transforms))
 
 
-def _inputs(
+def _gather_inputs(
     module: TermModule, node: Node, feats: dict, parents, key: str
 ) -> tuple[Tensor, list[Tensor]]:
     """Give a network's inputs: the joined parents ``x`` and the sources.
@@ -88,7 +88,7 @@ def column_transforms(
     return dict.fromkeys(continuous, value)
 
 
-def net_output(
+def run_network(
     net: nn.Module, label: str, n_out: int, x: Tensor, *context: Tensor
 ) -> Tensor:
     """Run a term's network on ``x`` and the context, and check the output shape.
@@ -429,11 +429,11 @@ class ComplexInterceptModule(InterceptModule):
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
         """Map the parent features and the sources to ``(n, n_params)``."""
-        return net_output(self.net, "intercept", self.n_params, x, *context)
+        return run_network(self.net, "intercept", self.n_params, x, *context)
 
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Run the one net over the joint parent features and the sources."""
-        x, context = _inputs(self, node, feats, self.ci_parents, "@I")
+        x, context = _gather_inputs(self, node, feats, self.ci_parents, "@I")
         return self(x, *context)
 
 
@@ -470,7 +470,7 @@ class AdditiveInterceptModule(InterceptModule):
     def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
         """Sum the per-parent nets in coefficient space."""
         return sum(
-            net_output(
+            run_network(
                 net, "intercept", self.n_params, node.net_input(feats, grp, "@I")
             )
             for net, grp in zip(self.nets, self.groups, strict=True)
@@ -554,7 +554,7 @@ class ComplexShiftModule(ShiftModule):
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
         """Give the shift ``(n,)`` from the encoded features and the sources."""
-        return net_output(self.net, self.key, 1, x, *context).squeeze(-1)
+        return run_network(self.net, self.key, 1, x, *context).squeeze(-1)
 
     def zero_shift(self) -> None:
         """Zero the network's output layer, so the shift starts at 0."""
@@ -562,7 +562,7 @@ class ComplexShiftModule(ShiftModule):
 
     def shift_value(self, node: Node, feats: dict) -> Tensor:
         """Give the net over this term's (possibly input-transformed) inputs."""
-        x, context = _inputs(self, node, feats, self.parents, self.key)
+        x, context = _gather_inputs(self, node, feats, self.parents, self.key)
         return self(x, *context)
 
 
@@ -617,7 +617,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return (self.beta0 - self.center).expand(n)
-        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
         return self.beta0 + head - self.center
 
     def forward(self, t: Tensor, mod_feats: Tensor | None) -> Tensor:
@@ -647,7 +647,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None:
             return
-        head = net_output(self.net, self.key, 1, mod_feats).squeeze(-1)
+        head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
         delta = (head - self.center).mean()
         self.center += delta
         self.beta0 += delta

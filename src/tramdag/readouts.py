@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .modules import VaryingCoefficientModule, net_output
+from .modules import VaryingCoefficientModule, run_network
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -254,7 +254,7 @@ class ReadoutsMixin:
             groups = [(*groups[0], *context)]
         else:
             raws = [
-                net_output(
+                run_network(
                     net,
                     "intercept",
                     nd.intercept.n_params,

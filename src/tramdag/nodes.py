@@ -120,7 +120,7 @@ def check_level_values(name: str, values, levels: int) -> None:
         )
 
 
-def _numeric(df: pd.DataFrame, c: str, context) -> np.ndarray:
+def _read_numeric_column(df: pd.DataFrame, c: str, context) -> np.ndarray:
     """Give the column ``c`` as a float64 array, or name it when it is not numeric."""
     try:
         return np.ascontiguousarray(df[c].to_numpy(dtype=float))
@@ -166,7 +166,7 @@ def tensorize(
     check_columns(df, cols)
     out = {}
     for c in cols:
-        values = _numeric(df, c, context)
+        values = _read_numeric_column(df, c, context)
         if c in levels:
             check_level_values(c, values, levels[c])
         elif not np.isfinite(values).all():

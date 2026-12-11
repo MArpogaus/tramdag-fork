@@ -64,7 +64,7 @@ def _init_linear(m: nn.Linear, init: str) -> None:
             nn.init.normal_(m.bias, std=0.05)
 
 
-def _load(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
+def _load_source(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
     """Give ``source.load(x)`` for the source ``name``; ``train`` is unused.
 
     Raises
@@ -91,7 +91,7 @@ def _load(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
     return out
 
 
-def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
+def _resolve_source_parents(term: Term, sources: dict[str, SourceNode]) -> Term:
     """Give the term with its source parents moved into its context path.
 
     A term without source parents comes back as it is. Otherwise a copy
@@ -111,7 +111,9 @@ def _resolved_term(term: Term, sources: dict[str, SourceNode]) -> Term:
         mapping = value
     else:
         mapping = {} if value is None else dict.fromkeys(out.parents, value)
-    out.input_transform = mapping | {s: partial(_load, s, sources[s]) for s in read}
+    out.input_transform = mapping | {
+        s: partial(_load_source, s, sources[s]) for s in read
+    }
     return out
 
 
@@ -234,7 +236,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         global stream.
         """
         node_spec = copy.copy(self.spec[name])
-        node_spec.terms = [_resolved_term(t, self.sources) for t in node_spec.terms]
+        node_spec.terms = [
+            _resolve_source_parents(t, self.sources) for t in node_spec.terms
+        ]
         with seeded(seed, name):
             node = Node(name, node_spec, self._schema(name))
             if self.init != "torch":
