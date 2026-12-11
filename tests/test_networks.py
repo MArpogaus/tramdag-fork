@@ -171,8 +171,28 @@ def test_a_network_keyword_reaches_a_user_class():
     ],
 )
 def test_a_keyword_the_net_does_not_take_raises_at_once(make):
-    with pytest.raises(TypeError, match=r"does not take the keywords.*unexpected"):
+    with pytest.raises(TypeError, match=r"keywords do not fit net.*unexpected"):
         make()
+
+
+def test_a_keyword_error_names_the_keywords_and_the_build_call():
+    """A typo names the keywords of the term and of the net; a missing net
+    keyword says that it is missing.
+    """
+
+    class Wide(nn.Module):
+        def __init__(self, n_in, n_out, *, width):
+            super().__init__()
+
+    build = r"tramdag builds net\(n_in, n_out, \*\*net_kwargs\)"
+    with pytest.raises(
+        TypeError,
+        match=r"CS takes net, input_transform; net takes "
+        r"units, activation, batch_norm; " + build,
+    ):
+        CS("a", input_tranform="minmax")
+    with pytest.raises(TypeError, match=r"missing .* 'width'.*net takes width"):
+        CS("a", net=Wide)
 
 
 def test_a_bare_net_name_names_a_tramdag_network():

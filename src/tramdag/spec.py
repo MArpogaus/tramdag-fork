@@ -90,6 +90,13 @@ def _import_class(
     return cls
 
 
+def _list_keywords(fn, skip: int) -> str:
+    """Name the keyword arguments of ``fn`` after its first ``skip`` parameters."""
+    params = list(inspect.signature(fn).parameters.values())[skip:]
+    kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    return ", ".join(p.name for p in params if p.kind in kinds) or "none"
+
+
 def _check_source_reader(name: str, term: Term, spec: dict) -> None:
     """Refuse a ``CI`` or ``CS`` that cannot read its source parents.
 
@@ -728,9 +735,11 @@ class Term:
             inspect.signature(self.net).bind(None, None, **self.net_kwargs)
         except TypeError as err:
             raise TypeError(
-                f"{self.name}(...): net {_format_import_path(self.net)} does not "
-                f"take the keywords {self.net_kwargs!r}: {err}; each keyword that "
-                f"is no option of {self.name} goes to net"
+                f"{self.name}(...): the keywords do not fit net "
+                f"{_format_import_path(self.net)}: {err}; {self.name} takes "
+                f"{_list_keywords(type(self), 0)}; net takes "
+                f"{_list_keywords(self.net, 2)}; tramdag builds "
+                "net(n_in, n_out, **net_kwargs)"
             ) from err
         self.input_transform = _validate_input_transform(self, input_transform)
 
@@ -826,11 +835,9 @@ class Intercept(Term):
 
     Notes
     -----
-    Each keyword that is no option of the term goes to ``net``, and the term
-    checks it against the signature of ``net``. So a misspelt option, such as
-    a transform keyword outside ``transform_kwargs``, is a ``TypeError`` at
-    once, unless ``net`` takes ``**kwargs``. ``module`` is a function, so
-    ``staticmethod`` stops it from binding as a method.
+    The network guide (docs/networks.md) says how the term checks the
+    network keywords. ``module`` is a function, so ``staticmethod`` stops it
+    from binding as a method.
 
     Raises
     ------
