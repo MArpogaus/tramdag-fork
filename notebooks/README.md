@@ -11,7 +11,7 @@ The notebooks are [jupytext](https://jupytext.readthedocs.io) percent-format
 | `fit_strategies_benchmark.py` | `fit` per node, in series and in processes, against `fit_jointly`, each with and without a plateau schedule: runtime, convergence, validation NLL and an intervention error |
 | `additive_vs_joint_ci.py` | joint against additive complex intercept, and per-parent effects from the additive one with `intercept_contributions` |
 | `varying_coefficients.py` | heterogeneous treatment effects: the `VC` head, `varying_coefficients`, the modifier scan and propensity centering, all scored against a known `beta(x)` |
-| `image_shift.py` | an `ImageSourceNode` of image IDs read by a `CNN` shift: the age coefficient, the per-image shifts by the swap difference and a counterfactual, each against the known truth |
+| `image_shift.py` | an `ImageSourceNode` of image IDs read by a `CNN` shift: the age coefficient, the per-image shifts by the swap difference, a source type of your own, save and load, chunked queries, a counterfactual and an image swap, each against the known truth |
 | `classical_fit_tram_dag.py` | `fit_classical` on all-`LS` models against `statsmodels` and R: logistic regression on `MASS::birthwt`, the same regression as a lone `Node`, and the warm start |
 
 `classical_fit_tram_dag.R` is the R half of `classical_fit_tram_dag.py`. It

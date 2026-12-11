@@ -182,10 +182,10 @@ for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for
 ordinal nodes. A counterfactual takes three steps: abduction, action and
 prediction [@pearl2009causality]. `abduct` gives the latents, `do=` sets the
-intervention, and `sample(u=..., do=...)` predicts. A flow with sources also
-passes the factual rows as `sample(u=..., do=..., sources=...)`. A
-counterfactual image takes a changed `sources` frame
-([what the model cannot do](#what-the-model-cannot-do)).
+intervention, and `sample(u=..., do=...)` predicts. A flow with sources
+abducts from the factual rows and passes them again as
+`sample(u=..., do=..., sources=...)`. A counterfactual image takes a
+changed `sources` frame ([what the model cannot do](#what-the-model-cannot-do)).
 
 ## What the model cannot do
 

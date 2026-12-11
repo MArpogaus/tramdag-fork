@@ -17,7 +17,7 @@ tensors, so it serializes and compares without torch.
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term or source writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`). |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term or source writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a source that omits an option of its `__init__`. |
 
 ## `sources.py`: the given inputs
 

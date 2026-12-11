@@ -133,7 +133,9 @@ one of two paths. A shift is
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
   `check` and `edge_parents`. A term that reads parents through a network
-  names them in `network_parents`.
+  names them in `network_parents`. A term with `reads_sources = True` can
+  name a source as a parent. The reader rules read its `net` and
+  `input_transform` when it has them.
 
 An intercept is an `InterceptModule` subclass with
 `__init__(term, schema, n_params)` and `theta_value`, and a

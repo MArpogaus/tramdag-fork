@@ -86,7 +86,9 @@ the DAG, such as an image, that a network reads.
 - **Who reads it.** A `CI` or a `CS` names a source as a parent:
   `CS("img_id", net=CNN)`. The term needs its own `net=`, because the default
   `MLP` reads the parents only. `LS`, `VC`, an additive `CI` and a custom
-  term refuse a source; the term attribute `reads_sources` says so. At least
+  term refuse a source; the term attribute `reads_sources` says so. A custom
+  term with `reads_sources` can leave out `net` and `input_transform`; the
+  reader rules then skip them. At least
   one term reads each source. A source enters a node through one term, so a
   source in the `CI` and in a `CS` of one node raises.
 - **The column.** The source column holds one fixed integer ID per row over
@@ -98,11 +100,13 @@ the DAG, such as an image, that a network reads.
 - **`load`.** tramdag calls `load(x)` of the source on each batch. `x` is the
   source column, of shape `(n, 1)`, in the dtype and on the device of the
   model. `load` returns a tensor of shape `(n, ...)` on the device of `x`, for
-  example an image per row. Its dtype can differ from `x`: a CNN reads a
-  float image, and an `EmbeddingBag` reads int64 tokens. A float output
-  matches the dtype of the model. It is the input transform of
-  that column, so an `input_transform` entry for a source raises, and the
-  rules of [input transforms](#input-transforms) apply.
+  example an image per row. A float output must have the dtype of the model.
+  Another dtype is for output that is not float: an `EmbeddingBag` reads
+  int64 tokens. tramdag checks the row count and the float dtype, and names
+  the source when `load` raises or returns the wrong kind. The `load` is the
+  input transform of that column, so an `input_transform` entry for a source
+  raises. The frozen statistics, the query-time run and the pickling of
+  [input transforms](#input-transforms) apply.
 - **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
   reads the images of the IDs from one `.npy` array, opened memory-mapped
   at each call. New images go into that file under new IDs.
@@ -110,7 +114,8 @@ the DAG, such as an image, that a network reads.
   importable module and define `load`. The options are the keyword
   arguments of `__init__`, assigned to `self`. A source holds options only,
   such as a path, and reads its data at each `load` call, so it pickles
-  small. Plain values keep the spec safe for YAML, as for `net_kwargs`. A
+  small. Options are plain values, which keep the spec safe for YAML, as
+  for `net_kwargs`. Sequences come back as tuples. A
   path or text column needs such a source, whose `load` maps the IDs into a
   corpus. The class attribute `style` names a face key of
   [`plot_dag`][tramdag.plots.plot_dag]; the class name gives the plot label.
@@ -123,13 +128,15 @@ the DAG, such as an image, that a network reads.
 - **Checkpoints and YAML.** A spec writes a source as
   `{"kind": "source", "source": <class>, "options": {...}}`. The class is the
   name of a built-in class or the import path of any other. So a spec with
-  sources has a YAML form. `ImageSourceNode` holds the absolute `data_path`, so a
-  loaded checkpoint reads the images from that path. The flow holds the
-  sources, so `Node.save` refuses a node that reads one; save the flow.
+  sources has a YAML form. `ImageSourceNode` holds the absolute
+  `data_path`, so a loaded checkpoint reads the images from that path. The
+  flow holds the sources, so `Node.save` refuses a node that reads one; save
+  the flow.
 - **Plots.** `plot_dag` draws a source as a dashed box.
   [`to_matrix`][tramdag.flow.CausalFlowDAG.to_matrix] shows the nodes only.
 - **An example.** The [image notebook](../notebooks/image_shift.py) fits an
-  image shift through an `ImageSourceNode` and a `CNN`.
+  image shift through an `ImageSourceNode` and a `CNN`, adds a source of
+  your own, and runs an image swap.
 
 ## Input transforms
 
@@ -139,8 +146,8 @@ the DAG, such as an image, that a network reads.
   one transform per parent, as a mapping from parent name to transform. A
   parent that the mapping does not name stays raw. A key that is not a
   network input of the term raises a `ValueError` at construction. A source
-  takes no transform: its `load` is its transform. So a term that reads
-  sources only refuses the plain form.
+  takes no transform: its `load` is its transform. So a term whose parents
+  are all sources takes no `input_transform`.
 - **Ordinal inputs.** An ordinal parent enters one-hot and takes no
   transform. The mapping ignores its key, as the plain form ignores it.
 - **The statistics.** The first fit freezes the statistics of each input
@@ -161,11 +168,9 @@ the DAG, such as an image, that a network reads.
 
 ## Limits
 
-- **Memory.** The validation and every query run one batch over all rows,
-  with no data loader and no prefetch
-  ([fitting.md](fitting.md#memory-and-disk)). With large inputs such as
-  images, `load` gives the images of all rows at once. Pass a smaller
-  `validation_data` and split a query by rows.
+- **Memory.** With large inputs such as images, `load` gives the images of
+  all rows at once ([fitting.md](fitting.md#memory-and-disk)). Pass a
+  smaller `validation_data` and split a query by rows.
 - **Dropout.** A seeded fit repeats the dropout masks on the CPU only
   ([code-map.md](code-map.md#flowpy-the-model)).
 - **Batch norm.** A fit updates the batch statistics; the freeze in a user
