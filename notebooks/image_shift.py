@@ -30,6 +30,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import torch
 
 from tramdag import (
     CNN,
@@ -38,6 +39,7 @@ from tramdag import (
     CausalFlowDAG,
     ContinuousNode,
     ImageSourceNode,
+    SourceNode,
     plot_dag,
     plot_marginals,
 )
@@ -149,6 +151,33 @@ ax.set(xlabel=r"$g(k) - g(0)$", ylabel="swap difference", title="image shifts")
 plt.show()
 
 # %% [markdown]
+# ## A source of your own
+#
+# A new source type subclasses `SourceNode` and defines `load`. This one reads
+# the same file and scales each image. The options are the keyword arguments
+# of `__init__`, assigned to `self`. Put the class in an importable module, so
+# that a checkpoint can load it in another process.
+
+
+# %%
+class ScaledImageSourceNode(SourceNode):
+    """Give the images of the IDs, times a scale."""
+
+    def __init__(self, data_path, scale=2.0):
+        self.data_path, self.scale = str(data_path), scale
+
+    def load(self, x):
+        """Read the images of the IDs in ``x`` from the file."""
+        ids = x.view(-1).long().cpu().numpy()
+        images = np.load(self.data_path, mmap_mode="r")[ids]
+        return self.scale * torch.as_tensor(images, device=x.device, dtype=x.dtype)
+
+
+ids = torch.arange(3.0).view(-1, 1)
+scaled = ScaledImageSourceNode(folder / "images.npy")
+assert torch.equal(scaled.load(ids), 2 * flow.sources["img_id"].load(ids))
+
+# %% [markdown]
 # ## Save and load
 #
 # The checkpoint holds the source with its absolute path and the class `CNN`
@@ -187,6 +216,27 @@ cf = flow.sample(u=flow.abduct(factual), do={"age": 70.0}, sources=factual)
 cf_true = factual["y"] + BETA * (factual["age"] - 70.0)
 print(f"mean counterfactual error {np.abs(cf['y'] - cf_true).mean():.3f}")
 assert np.abs(cf["y"] - cf_true).mean() < 0.15
+
+# %% [markdown]
+# ## An image swap
+#
+# The swap changes the image of a row and keeps its latent $\varepsilon$:
+# what would $y$ have been with another image? The latents come from the
+# factual rows, and `sources` carries the swapped frame. The data-generating
+# counterfactual is $y + g(k) - g(k')$ for the image $k$ replaced by $k'$.
+#
+# Abducting from the swapped frame gives the factual outcome back, because
+# the swapped frame holds the factual `y` next to the new image.
+
+# %%
+swapped = factual.assign(img_id=(factual["img_id"] + 1) % N_IMAGES)
+swap = flow.sample(u=flow.abduct(factual), sources=swapped)
+swap_true = factual["y"] + g_true[factual["img_id"]] - g_true[swapped["img_id"]]
+print(f"mean swap error {np.abs(swap['y'] - swap_true).mean():.3f}")
+assert np.abs(swap["y"] - swap_true).mean() < 0.15
+
+back = flow.sample(u=flow.abduct(swapped), sources=swapped)
+assert np.allclose(back["y"], factual["y"], atol=1e-3)
 
 # %% [markdown]
 # ## Marginals
