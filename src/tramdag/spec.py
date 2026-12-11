@@ -63,8 +63,8 @@ def _import_class(value: type | str, base: type, what: str) -> type:
     ValueError
         If the name does not import.
     TypeError
-        If ``value`` is not a ``base`` subclass, such as an instance or a
-        function.
+        If ``value`` is not a ``base`` subclass, such as an instance, a
+        function or ``base`` itself.
     """
     cls = value
     if isinstance(value, str):
@@ -82,7 +82,7 @@ def _import_class(value: type | str, base: type, what: str) -> type:
             raise ValueError(
                 f"unknown {what} {value!r} does not import: {err!r}; {hint}"
             ) from err
-    if not (isinstance(cls, type) and issubclass(cls, base)):
+    if not (isinstance(cls, type) and issubclass(cls, base)) or cls is base:
         raise TypeError(
             f"{what} takes a {_format_import_path(base)} subclass or its import "
             f"path, got {value!r}"

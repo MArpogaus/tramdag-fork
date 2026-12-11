@@ -206,6 +206,7 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
         (lambda n_in, n_out: None, TypeError, "net takes a .*Module subclass"),
         (dict, TypeError, "net takes a .*Module subclass"),
         ("builtins.range", TypeError, "Module subclass .*got 'builtins.range'"),
+        ("Module", TypeError, "Module subclass .*got 'Module'"),
         ("MLP", ValueError, "net 'MLP' does not import.*tramdag.networks.MLP"),
         ("tramdag.networks.Nope", ValueError, "does not import.*Nope"),
     ],
