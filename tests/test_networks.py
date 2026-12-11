@@ -40,7 +40,9 @@ def test_cnn_recovers_a_known_image_shift(tmp_path):
     flow.fit(
         _image_data(3000, 1, g), epochs=150, batch_size=500, learning_rate=1e-2, seed=0
     )
-    rows = pd.DataFrame({"age": 60.0, "y": 0.0, "img_id": np.arange(30)})
+    age = float(flow.ls_coefficients()["y"]["age"][0])
+    assert abs(age - 0.05) < 0.01
+    rows = pd.DataFrame({"age": 0.0, "y": 0.0, "img_id": np.arange(30)})
     u = flow.abduct(rows)["y"].to_numpy()
     g_hat, truth = u - u[0], g - g[0]
     assert np.abs(g_hat - truth).max() < 0.5
@@ -227,7 +229,7 @@ def test_a_vc_with_a_user_net_starts_at_beta0(init):
 # %% private functions -----------------------------------------------------------------
 def _image_data(n, seed, g):
     r = np.random.default_rng(seed)
-    age = r.normal(60.0, 10.0, n)
+    age = r.normal(0.0, 10.0, n)
     img_id = r.integers(len(g), size=n)
     y = r.logistic(size=n) - 0.05 * age - g[img_id]
     return pd.DataFrame({"age": age, "img_id": img_id, "y": y})
