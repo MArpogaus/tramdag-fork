@@ -614,6 +614,9 @@ class Term:
     context : tuple[str, ...]
         The source parents, which the flow moves out of ``parents`` on its
         copy of the term; empty in a written spec.
+    classical : bool
+        Whether the exact classical fit (``fit_classical``) handles the
+        term. ``LS`` and the simple intercept say yes.
     net_preset : dict | None
         The ``MLP`` keyword arguments of a term with a network, which the
         network keywords update; ``None`` for a term without a network.
@@ -625,6 +628,7 @@ class Term:
     """
 
     reads_sources = False
+    classical = False
     context: tuple[str, ...] = ()
     net_preset: ClassVar[dict | None] = None
     net: type | None = None
@@ -666,11 +670,6 @@ class Term:
         kwargs = dict(options)
         kwargs |= kwargs.pop("net_kwargs", None) or {}
         return cls(*parents, **kwargs)
-
-    @property
-    def classical(self) -> bool:
-        """Say whether the exact classical fit (``fit_classical``) handles this term."""
-        return False
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
         """Check the term against the spec it sits in; nothing to check here.
@@ -926,16 +925,12 @@ class LinearShift(Term):
 
     name = "LS"
     module = LinearShiftModule
+    classical = True
 
     def __init__(self, *parents: str):
         super().__init__(*parents)
         if len(self.parents) != 1:
             raise ValueError("LS() takes exactly one parent")
-
-    @property
-    def classical(self) -> bool:
-        """Say yes: an LS is a classical coefficient."""
-        return True
 
 
 class ComplexShift(Term):
