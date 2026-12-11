@@ -125,6 +125,56 @@ def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == spec
 
 
+def test_network_keywords_merge_over_the_preset_as_in_the_wire_form():
+    """``CS("a", units=[16])`` keeps the rest of the preset and builds the
+    state dict of the wire entry that holds ``net_kwargs``.
+    """
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=[16]))}
+    assert spec["y"].terms[1].net_kwargs == {
+        "units": (16,),
+        "activation": "relu",
+        "batch_norm": False,
+    }
+    wire = spec_to_dict(spec)
+    wire["y"]["terms"][1]["options"] = {"net_kwargs": {"units": [16]}}
+    assert spec_from_dict(wire) == spec
+    want = CausalFlowDAG(spec, seed=0).state_dict()
+    got = CausalFlowDAG(spec_from_dict(wire), seed=0).state_dict()
+    assert want.keys() == got.keys()
+    assert all(torch.equal(want[k], got[k]) for k in want)
+
+
+def test_a_wire_entry_with_top_level_network_keywords_loads():
+    """An entry that writes ``units`` next to the term options loads, and the
+    strict mode still asks for ``net``.
+    """
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=[16]))}
+    wire = spec_to_dict(spec)
+    wire["y"]["terms"][1]["options"] = {"units": [16]}
+    assert spec_from_dict(wire) == spec
+    with pytest.raises(ValueError, match="omits option 'net'"):
+        spec_from_dict(wire, strict=True)
+
+
+def test_a_network_keyword_reaches_a_user_class():
+    assert CS("a", net=CNN, channels=(8, 16)).net_kwargs == {"channels": (8, 16)}
+    assert CS("a", net=_ResMLP, anything=1).net_kwargs == {"anything": 1}
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: I(n_coeffs=31),
+        lambda: CS("a", input_tranform="minmax"),
+        lambda: VC("a", t="b", unit=(4,)),
+        lambda: CS("a", net=CNN, kernel=3),
+    ],
+)
+def test_a_keyword_the_net_does_not_take_raises_at_once(make):
+    with pytest.raises(TypeError, match=r"does not take the keywords.*unexpected"):
+        make()
+
+
 def test_a_tabular_user_network_fits():
     """A user network with its own keyword arguments fits as any term."""
     rng = np.random.default_rng(0)
@@ -141,7 +191,7 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
     rng = np.random.default_rng(1)
     df = pd.DataFrame({"x": rng.normal(size=50), "y": rng.normal(size=50)})
     ls = CausalFlowDAG({"x": ContinuousNode(), "y": ContinuousNode(LS("x"))}, seed=0)
-    cs_term = CS("x", net=nn.Linear, net_kwargs={"bias": False})
+    cs_term = CS("x", net=nn.Linear, bias=False)
     cs = CausalFlowDAG({"x": ContinuousNode(), "y": ContinuousNode(cs_term)}, seed=0)
     cs.load_state_dict(
         {k.replace("fc.", "net."): v for k, v in ls.state_dict().items()}
@@ -243,7 +293,9 @@ def _user_spec():
             + CS(
                 "a",
                 net=_ResMLP,
-                net_kwargs={"depth": 2, "widths": [[4, 4], [3]], "act": "tanh"},
+                depth=2,
+                widths=[[4, 4], [3]],
+                act="tanh",
             )
         ),
     }

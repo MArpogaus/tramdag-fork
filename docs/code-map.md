@@ -179,7 +179,7 @@ defaults. This list keeps the reasons.
   classes of the PyTorch reference, for parity. The `VC` head has no
   counterpart there. `"sigmoid"` and `"tanh"` are the paper's activations.
 - **`batch_norm` is off in every preset**, because neither reference uses
-  it. `net_kwargs={"batch_norm": True}` turns it on. It then needs more than
+  it. The term keyword `batch_norm=True` turns it on. It then needs more than
   one row per batch, and inference needs `eval()` mode. `fit` and `load`
   leave the flow there. Batch statistics update during a fit, so a user
   network that must freeze them does so itself.

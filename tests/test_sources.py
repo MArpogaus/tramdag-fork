@@ -119,7 +119,7 @@ def test_a_source_ci_twin_matches_the_root_node_with_ci():
     node = CausalFlowDAG(
         {
             "c": ContinuousNode(),
-            "y": OrdinalNode(3, CI("c", net_kwargs={"units": (4,)})),
+            "y": OrdinalNode(3, CI("c", units=(4,))),
         },
         seed=0,
     )

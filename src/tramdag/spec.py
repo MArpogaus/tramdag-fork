@@ -24,6 +24,7 @@ the notation of the docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
+import inspect
 import sys
 from graphlib import CycleError, TopologicalSorter
 from typing import ClassVar
@@ -614,8 +615,8 @@ class Term:
         The source parents, which the flow moves out of ``parents`` on its
         copy of the term; empty in a written spec.
     net_preset : dict | None
-        The ``MLP`` keyword arguments of a term with a network, which
-        ``net_kwargs`` update; ``None`` for a term without a network.
+        The ``MLP`` keyword arguments of a term with a network, which the
+        network keywords update; ``None`` for a term without a network.
     net : type | None
         The network class; ``None`` for a term without a network.
     input_transform : str | callable | dict | None
@@ -661,8 +662,10 @@ class Term:
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
-        """Rebuild a term from its serialized parents and options."""
-        return cls(*parents, **options)
+        """Rebuild a term from its parents and options; ``net_kwargs`` spread out."""
+        kwargs = dict(options)
+        kwargs |= kwargs.pop("net_kwargs", None) or {}
+        return cls(*parents, **kwargs)
 
     @property
     def classical(self) -> bool:
@@ -703,17 +706,26 @@ class Term:
         return [(p, self.name, joint) for p in self.parents]
 
     def _assign_network(
-        self, net: type | str, net_kwargs: dict | None, input_transform: object
+        self, net: type | str, net_kwargs: dict, input_transform: object
     ) -> None:
         """Assign ``net``, ``net_kwargs`` and ``input_transform``, in this order.
 
         ``net`` is a class or its import path. For ``MLP`` the keyword
         arguments merge over ``net_preset``; any other class keeps them as
-        written. Lists become tuples at any depth.
+        written. Lists become tuples at any depth. A ``TypeError`` says when
+        the signature of ``net`` does not take ``net(n_in, n_out, **net_kwargs)``.
         """
         self.net = _import_class(net, nn.Module, "net")
-        kwargs = _convert_sequences(dict(net_kwargs or {}), tuple)
+        kwargs = _convert_sequences(net_kwargs, tuple)
         self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
+        try:
+            inspect.signature(self.net).bind(None, None, **self.net_kwargs)
+        except TypeError as err:
+            raise TypeError(
+                f"{self.name}(...): net {_format_import_path(self.net)} does not "
+                f"take the keywords {self.net_kwargs!r}: {err}; each keyword that "
+                f"is no option of {self.name} goes to net"
+            ) from err
         self.input_transform = _validate_input_transform(self, input_transform)
 
     def __eq__(self, other):
@@ -790,10 +802,6 @@ class Intercept(Term):
         [`MLP`][tramdag.networks.MLP]. tramdag builds it as
         ``net(n_in, n_out, **net_kwargs)``; the network guide
         (docs/networks.md) holds the contract.
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (8, 8), "activation": "relu",
-        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
         ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``
         applied to every continuous network input, or a mapping
@@ -803,12 +811,20 @@ class Intercept(Term):
         ``load`` is its transform. ``None``, the default, applies no
         transform. The network guide (docs/networks.md) holds the contract
         of a callable.
+    **net_kwargs
+        The keyword arguments of ``net``, which the term stores as
+        ``net_kwargs``. For ``MLP`` they merge over ``net_preset``,
+        ``{"units": (8, 8), "activation": "relu", "batch_norm": False}``;
+        any other class gets them as written. The network guide
+        (docs/networks.md) holds the rules.
 
     Notes
     -----
-    The transform class takes its keywords only through ``transform_kwargs``,
-    so a misspelt option is a ``TypeError`` at once. ``module`` is a function,
-    so ``staticmethod`` stops it from binding as a method.
+    Each keyword that is no option of the term goes to ``net``, and the term
+    checks it against the signature of ``net``. So a misspelt option, such as
+    a transform keyword outside ``transform_kwargs``, is a ``TypeError`` at
+    once, unless ``net`` takes ``**kwargs``. ``module`` is a function, so
+    ``staticmethod`` stops it from binding as a method.
 
     Raises
     ------
@@ -818,7 +834,8 @@ class Intercept(Term):
         interaction to disallow needs two), or a ``net`` path does not
         import.
     TypeError
-        If ``net`` is no ``nn.Module`` class.
+        If ``net`` is no ``nn.Module`` class, or its signature does not take
+        the network keywords.
     """
 
     name = "I"
@@ -836,8 +853,8 @@ class Intercept(Term):
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         super().__init__(*parents)
         self.transform = transform
@@ -935,20 +952,20 @@ class ComplexShift(Term):
     ----------------
     net : type | str, optional
         As for [`Intercept`][].
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (64, 128, 64), "activation":
-        "relu", "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
         As for [`Intercept`][], over the parents. ``None``, the default,
         applies no transform.
+    **net_kwargs
+        As for [`Intercept`][]. The ``MLP`` preset is ``{"units": (64, 128,
+        64), "activation": "relu", "batch_norm": False}``.
 
     Raises
     ------
     ValueError
         If no parent is given, or a ``net`` path does not import.
     TypeError
-        If ``net`` is no ``nn.Module`` class.
+        If ``net`` is no ``nn.Module`` class, or its signature does not take
+        the network keywords.
     """
 
     name = "CS"
@@ -964,8 +981,8 @@ class ComplexShift(Term):
         self,
         *parents: str,
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         super().__init__(*parents)
         if not self.parents:
@@ -1009,13 +1026,12 @@ class VaryingCoefficient(Term):
     net : type | str, optional
         As for [`Intercept`][], the network of $b_\Theta$. It needs a
         ``zero_output()`` method; ``MLP`` has one.
-    net_kwargs : dict | None, optional
-        The keyword arguments of ``net``. For ``MLP`` they merge over the
-        preset ``{"units": (16,), "activation": "relu",
-        "batch_norm": False}``; any other class gets them as written.
     input_transform : str | callable | dict | None, optional
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
+    **net_kwargs
+        As for [`Intercept`][]. The ``MLP`` preset is ``{"units": (16,),
+        "activation": "relu", "batch_norm": False}``.
 
     Raises
     ------
@@ -1023,8 +1039,9 @@ class VaryingCoefficient(Term):
         If ``t`` is also a modifier, ``penalty`` is negative, or a ``net``
         path does not import.
     TypeError
-        If ``propensity`` is neither a string nor None, or ``net`` is no
-        ``nn.Module`` class.
+        If ``propensity`` is neither a string nor None, ``net`` is no
+        ``nn.Module`` class, or its signature does not take the network
+        keywords.
     """
 
     name = "VC"
@@ -1042,8 +1059,8 @@ class VaryingCoefficient(Term):
         penalty: float = 1.0,
         propensity: str | None = None,
         net: type | str = MLP,
-        net_kwargs: dict | None = None,
         input_transform: object = None,
+        **net_kwargs,
     ):
         if penalty < 0:
             raise ValueError(f"VC(): penalty must be >= 0, got {penalty!r}")
@@ -1066,7 +1083,7 @@ class VaryingCoefficient(Term):
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
         """Rebuild from the serialized parents: the treatment comes first."""
-        return cls(*parents[1:], t=parents[0], **options)
+        return super().from_serialized(parents[1:], {**options, "t": parents[0]})
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
         """Check the treatment and the centering against the spec.

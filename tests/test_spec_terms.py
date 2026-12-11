@@ -191,8 +191,8 @@ def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
             3,
             [
                 I(),
-                CS("sex", net_kwargs={"units": (4,)}),
-                VC("sex", t="t", net_kwargs={"units": (4,)}),
+                CS("sex", units=(4,)),
+                VC("sex", t="t", units=(4,)),
             ],
         ),
     }

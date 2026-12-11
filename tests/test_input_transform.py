@@ -18,10 +18,8 @@ from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode
 # %% global variables ------------------------------------------------------------------
 SPEC = {
     "x1": ContinuousNode(),
-    "x2": ContinuousNode(CI("x1", net_kwargs={"units": [4]}, input_transform="minmax")),
-    "x3": ContinuousNode(
-        CS("x1", net_kwargs={"units": [4]}, input_transform="minmax") + LS("x2")
-    ),
+    "x2": ContinuousNode(CI("x1", units=[4], input_transform="minmax")),
+    "x3": ContinuousNode(CS("x1", units=[4], input_transform="minmax") + LS("x2")),
 }
 
 
@@ -78,9 +76,7 @@ def test_standardize_freezes_train_mean_and_std():
     df = _frame()
     spec = {
         "x1": ContinuousNode(),
-        "x2": ContinuousNode(
-            CI("x1", net_kwargs={"units": [4]}, input_transform="standardize")
-        ),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform="standardize")),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
@@ -98,7 +94,7 @@ def test_callable_gets_the_frozen_train_column():
         "x2": ContinuousNode(
             CI(
                 "x1",
-                net_kwargs={"units": [4]},
+                units=[4],
                 input_transform=lambda x, train: x / train.std(),
             )
         ),
@@ -116,9 +112,7 @@ def test_save_rejects_a_lambda_and_accepts_a_module_function(tmp_path):
     df = _frame()
     lam = {
         "x1": ContinuousNode(),
-        "x2": ContinuousNode(
-            CI("x1", net_kwargs={"units": [4]}, input_transform=lambda x, t: x)
-        ),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=lambda x, t: x)),
     }
     flow = CausalFlowDAG(lam, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
@@ -127,9 +121,7 @@ def test_save_rejects_a_lambda_and_accepts_a_module_function(tmp_path):
 
     ok = {
         "x1": ContinuousNode(),
-        "x2": ContinuousNode(
-            CI("x1", net_kwargs={"units": [4]}, input_transform=_halve)
-        ),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=_halve)),
     }
     flow = CausalFlowDAG(ok, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
@@ -188,11 +180,11 @@ def test_read_outs_use_the_transformed_inputs():
             CI(
                 "x1",
                 "x2",
-                net_kwargs={"units": [4]},
+                units=[4],
                 allow_interaction=False,
                 input_transform="minmax",
             )
-            + VC("x1", t="t", net_kwargs={"units": [4]}, input_transform="minmax")
+            + VC("x1", t="t", units=[4], input_transform="minmax")
         ),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -213,9 +205,7 @@ def test_read_outs_use_the_transformed_inputs():
 def test_ordinal_parent_passes_through_one_hot():
     spec = {
         "k": OrdinalNode(3),
-        "y": ContinuousNode(
-            CS("k", net_kwargs={"units": [4]}, input_transform="minmax")
-        ),
+        "y": ContinuousNode(CS("k", units=[4], input_transform="minmax")),
     }
     df = pd.DataFrame({"k": [0, 1, 2, 1], "y": [0.1, 0.5, -0.3, 0.2]})
     flow = CausalFlowDAG(spec, seed=0)
@@ -245,9 +235,9 @@ def _age_frame(scale, n=300, seed=0):
 @pytest.mark.parametrize(
     "term",
     [
-        CI("age", net_kwargs={"units": [4]}),
-        CS("age", net_kwargs={"units": [4]}),
-        VC("age", t="t", net_kwargs={"units": [4]}),
+        CI("age", units=[4]),
+        CS("age", units=[4]),
+        VC("age", t="t", units=[4]),
     ],
 )
 def test_calibrate_warns_about_a_large_unscaled_parent(term):
@@ -262,7 +252,7 @@ def test_calibrate_warns_about_a_large_unscaled_parent(term):
 def _unscaled_flow():
     spec = {
         "age": ContinuousNode(),
-        "y": ContinuousNode(CS("age", net_kwargs={"units": [4]})),
+        "y": ContinuousNode(CS("age", units=[4])),
     }
     return CausalFlowDAG(spec, seed=0), _age_frame(True)
 
@@ -293,12 +283,10 @@ def test_calibrate_is_silent_with_a_transform_or_a_small_parent(recwarn):
     big = _age_frame(True)
     spec = {
         "age": ContinuousNode(),
-        "y": ContinuousNode(
-            CS("age", net_kwargs={"units": [4]}, input_transform="standardize")
-        ),
+        "y": ContinuousNode(CS("age", units=[4], input_transform="standardize")),
     }
     CausalFlowDAG(spec, seed=0)._calibrate(big)
-    spec["y"] = ContinuousNode(CS("age", net_kwargs={"units": [4]}))
+    spec["y"] = ContinuousNode(CS("age", units=[4]))
     CausalFlowDAG(spec, seed=0)._calibrate(_age_frame(False))
     spec["y"] = ContinuousNode(LS("age"))
     CausalFlowDAG(spec, seed=0)._calibrate(big)
@@ -314,7 +302,7 @@ def test_a_mapping_gives_each_input_its_own_transform():
         "x1",
         "x2",
         "x3",
-        net_kwargs={"units": [4]},
+        units=[4],
         input_transform={"x3": "minmax", "x2": "standardize", "x1": "minmax"},
     )
     spec = {
