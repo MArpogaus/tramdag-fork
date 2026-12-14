@@ -23,7 +23,6 @@ docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
-import sys
 from graphlib import CycleError, TopologicalSorter
 
 from torch import nn
@@ -108,36 +107,6 @@ def _import_class(
     return cls
 
 
-def _check_source_reader(name: str, term: Term, spec: dict) -> None:
-    """Refuse a ``CI`` or ``CS`` that cannot read its source parents.
-
-    Raises
-    ------
-    ValueError
-        If the default ``MLP``, which reads node parents only, meets a
-        source. If ``input_transform`` names a source. If a term of sources
-        only carries the plain ``input_transform``.
-    """
-    read = [p for p in term.parents if spec[p].kind == "source"]
-    if read and term.net is MLP:
-        raise ValueError(
-            f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
-            "needs its own net=; the default MLP reads the node parents only"
-        )
-    value = term.input_transform
-    if isinstance(value, dict) and (named := [p for p in read if p in value]):
-        raise ValueError(
-            f"node {name!r}: input_transform names the source {named[0]!r}; the "
-            "load() of the source is its transform"
-        )
-    if read and len(read) == len(term.parents) and value:
-        raise ValueError(
-            f"node {name!r}: {term.name}({', '.join(read)}) reads sources only "
-            "and takes no input_transform; the load() of a source is its "
-            "transform"
-        )
-
-
 def _convert_sequences(value, seq: type):
     """Give ``value`` with every list and tuple as ``seq``, at any depth."""
     if isinstance(value, (list, tuple)):
@@ -148,10 +117,8 @@ def _convert_sequences(value, seq: type):
 
 
 def _format_class_name(cls: type, name: str, home: str) -> str:
-    """Give ``name`` when the module ``home`` holds ``cls`` under it, else its path."""
-    if getattr(sys.modules[home], name, None) is cls:
-        return name
-    return _format_import_path(cls)
+    """Give ``name`` for a class of the module ``home``, else its import path."""
+    return name if cls.__module__ == home else _format_import_path(cls)
 
 
 def _serialize_source(node: SourceNode) -> dict:
@@ -183,15 +150,6 @@ def _serialize_term(term: Term) -> dict:
         "parents": list(parents),
         "options": _convert_sequences(options, list),
     }
-
-
-def _check_written_options(
-    name: str, ordinal: bool, schema: dict, wire: dict, term: Term
-) -> None:
-    """Raise if the wire entry of ``term`` omits one of its acting options."""
-    for k in term.acting_options(ordinal, schema):
-        if k not in wire["options"]:
-            raise ValueError(f"node {name!r}: term {wire['term']!r} omits option {k!r}")
 
 
 def _validate_input_transform(term: Term, value):
@@ -227,29 +185,12 @@ def _validate_input_transform(term: Term, value):
     return dict(value)
 
 
-def _check_term(value) -> Term:
-    """Take one entry of a formula to a [`Term`][].
-
-    Raises
-    ------
-    TypeError
-        If the entry is not a term.
-    """
-    if isinstance(value, Term):
-        return value
-    raise TypeError(
-        "a transformation is built from terms (I/LS/CS/VC), got "
-        f"{type(value).__name__}. A '+' sum is already a flat list, so do "
-        "not nest one inside another list: write a sum."
-    )
-
-
 def _normalize_terms(value):
     """Flatten a node's formula into its canonical term list.
 
     Accepted: ``None`` (a root node), one term, a ``+`` sum, or a list of
-    terms. A ``+`` sum is already flat, so
-    a list of lists is a mistake rather than a shape to flatten.
+    terms. A ``+`` sum is already flat, so a list of lists is a mistake
+    rather than a shape to flatten.
 
     The canonical form starts with the intercept: a formula written
     without one gets ``I()`` prepended, so ``terms[0]`` is always the
@@ -258,8 +199,13 @@ def _normalize_terms(value):
     """
     if value is None:
         return [Intercept()]
-    written = value if isinstance(value, (list, tuple)) else [value]
-    items = [_check_term(e) for e in written]
+    items = list(value) if isinstance(value, (list, tuple)) else [value]
+    if wrong := [item for item in items if not isinstance(item, Term)]:
+        raise TypeError(
+            "a transformation is built from terms (I/LS/CS/VC), got "
+            f"{type(wrong[0]).__name__}. A '+' sum is already a flat list, so do "
+            "not nest one inside another list: write a sum."
+        )
     intercept_at = [i for i, t in enumerate(items) if isinstance(t, Intercept)]
     if len(intercept_at) > 1:
         parented = [t for t in items if isinstance(t, Intercept) and t.parents]
@@ -285,20 +231,42 @@ def _normalize_terms(value):
 
 
 def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> None:
-    """Refuse an unknown parent or a source the term cannot read.
+    """Refuse an unknown parent, or a source the term cannot read.
 
-    A term that reads sources then runs the reader rules.
+    Raises
+    ------
+    ValueError
+        If a parent is unknown, or a term reads a source that it cannot read:
+        the term reads no sources, it has the default ``MLP``, which reads
+        node parents only, its ``input_transform`` names a source, or it reads
+        sources only and carries the plain ``input_transform``.
     """
     for p in term.parents:
         if p not in spec:
             raise ValueError(f"node {name!r}: unknown parent {p!r}")
-        if spec[p].kind == "source" and not term.reads_sources:
-            raise ValueError(
-                f"node {name!r}: {term.name} cannot read the source {p!r}; "
-                "only a joint CI and a CS read sources"
-            )
-    if term.reads_sources:
-        _check_source_reader(name, term, spec)
+    read = [p for p in term.parents if spec[p].kind == "source"]
+    if read and not term.reads_sources:
+        raise ValueError(
+            f"node {name!r}: {term.name} cannot read the source {read[0]!r}; "
+            "only a joint CI and a CS read sources"
+        )
+    if read and term.net is MLP:
+        raise ValueError(
+            f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
+            "needs its own net=; the default MLP reads the node parents only"
+        )
+    value = term.input_transform
+    if isinstance(value, dict) and (named := [p for p in read if p in value]):
+        raise ValueError(
+            f"node {name!r}: input_transform names the source {named[0]!r}; the "
+            "load() of the source is its transform"
+        )
+    if read and len(read) == len(term.parents) and value:
+        raise ValueError(
+            f"node {name!r}: {term.name}({', '.join(read)}) reads sources only "
+            "and takes no input_transform; the load() of a source is its "
+            "transform"
+        )
 
 
 def _check_node(name: str, node: NodeSpec, spec: dict[str, NodeSpec]) -> None:
@@ -361,6 +329,20 @@ def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
         order.extend(ready)
         sorter.done(*ready)
     return order
+
+
+def _deserialize_term(
+    name: str, entry: dict, ordinal: bool, schema: dict, strict: bool
+) -> Term:
+    """Rebuild one term; ``strict`` refuses an omitted acting option."""
+    cls = _import_class(entry["term"], Term, "term")
+    term = cls.from_serialized(tuple(entry["parents"]), entry["options"])
+    acting = term.acting_options(ordinal, schema)
+    if strict and (gap := [k for k in acting if k not in entry["options"]]):
+        raise ValueError(
+            f"node {name!r}: term {entry['term']!r} omits option {gap[0]!r}"
+        )
+    return term
 
 
 def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
@@ -431,11 +413,7 @@ def node_parents(node: NodeSpec) -> list[str]:
         The parent names, ordered by first appearance, without
         duplicates.
     """
-    seen: dict[str, None] = {}
-    for term in node.terms:
-        for p in term.parents:
-            seen.setdefault(p, None)
-    return list(seen)
+    return list(dict.fromkeys(p for term in node.terms for p in term.parents))
 
 
 def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
@@ -563,19 +541,14 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         if entry["kind"] == "source":
             spec[name] = _deserialize_source(name, entry, strict)
             continue
-        terms = []
-        for t in entry["terms"]:
-            cls = _import_class(t["term"], Term, "term")
-            term = cls.from_serialized(tuple(t["parents"]), t["options"])
-            if strict:
-                _check_written_options(
-                    name, entry["kind"] == "ordinal", schema, t, term
-                )
-            terms.append(term)
+        ordinal = entry["kind"] == "ordinal"
+        terms = [
+            _deserialize_term(name, t, ordinal, schema, strict) for t in entry["terms"]
+        ]
         if entry["kind"] == "continuous":
             spec[name] = ContinuousNode(terms)
         elif entry["kind"] == "ordinal":
-            spec[name] = OrdinalNode(int(entry["levels"]), terms)
+            spec[name] = OrdinalNode(entry["levels"], terms)
         else:
             raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
     return spec
@@ -684,7 +657,7 @@ class Term:
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
         """Rebuild a term from its parents and options; ``net_kwargs`` spread out."""
         kwargs = dict(options)
-        kwargs |= kwargs.pop("net_kwargs", None) or {}
+        kwargs |= kwargs.pop("net_kwargs", {})
         return cls(*parents, **kwargs)
 
     def check(self, name: str, spec: dict[str, NodeSpec]) -> None:
@@ -807,11 +780,6 @@ class Intercept(Term):
     **net_kwargs
         The keyword arguments of ``net``, which the term stores as
         ``net_kwargs``. The network checks them when the flow builds it.
-
-    Notes
-    -----
-    ``module`` is a function, so ``staticmethod`` stops it from binding as a
-    method.
 
     Raises
     ------
@@ -1035,15 +1003,15 @@ class VaryingCoefficient(Term):
                 f"{propensity!r}. Cross-fit the propensities outside, merge them "
                 "as a column and pass propensity='<column>'."
             )
+        if t in modifiers:
+            raise ValueError(
+                f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
+            )
         super().__init__(
             t, *modifiers, net=net, input_transform=input_transform, **net_kwargs
         )
         self.penalty = float(penalty)
         self.propensity = propensity
-        if t in modifiers:
-            raise ValueError(
-                f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
-            )
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
@@ -1062,23 +1030,25 @@ class VaryingCoefficient(Term):
         """
         t = self.parents[0]
         t_node = spec[t]
-        if self.propensity and self.propensity in spec:
-            raise ValueError(
-                f"node {name!r}: the propensity column {self.propensity!r} "
-                "collides with a node name"
-            )
         if t_node.kind == "ordinal" and t_node.levels != 2:
             raise ValueError(
                 f"node {name!r}: VC treatment {t!r} is ordinal with "
                 f"{t_node.levels} levels. Only a 2-level (binary) ordinal "
                 "treatment is supported."
             )
-        if self.propensity and t_node.kind != "ordinal":
+        if not self.propensity:
+            return
+        if self.propensity in spec:
+            raise ValueError(
+                f"node {name!r}: the propensity column {self.propensity!r} "
+                "collides with a node name"
+            )
+        if t_node.kind != "ordinal":
             raise ValueError(
                 f"node {name!r}: VC(propensity=...) needs a binary ordinal "
                 f"treatment, and {t!r} is continuous"
             )
-        if self.propensity and any(
+        if any(
             isinstance(term, VaryingCoefficient) and term.propensity
             for term in t_node.terms
         ):
