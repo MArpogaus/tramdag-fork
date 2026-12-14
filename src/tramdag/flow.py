@@ -264,17 +264,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         return next(self.parameters()).dtype
 
     def _tensorize(
-        self,
-        df: pd.DataFrame,
-        cols: list[str] | tuple[str, ...] | None = None,
-        *,
-        levels: bool = True,
+        self, df: pd.DataFrame, cols: list[str] | tuple[str, ...] | None = None
     ) -> dict[str, Tensor]:
         """DataFrame columns -> one ``(n,)`` tensor each, in the model dtype.
 
         ``cols=None`` takes every node, in topological order, and then the
-        sources. ``levels=False`` skips the ordinal level check, for a
-        frame of *latents* whose columns carry node names but real values.
+        sources.
 
         Raises
         ------
@@ -289,12 +284,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         cols = [*self.order, *self.sources] if cols is None else cols
         ordinal = {n: nd.levels for n, nd in self.nodes.items() if nd.kind == "ordinal"}
         return tensorize(
-            df,
-            cols,
-            ordinal if levels else {},
-            self._dtype,
-            self.device,
-            tuple(self.sources),
+            df, cols, ordinal, self._dtype, self.device, tuple(self.sources)
         )
 
     def _to_frame(self, values: dict[str, Tensor], index=None) -> pd.DataFrame:
@@ -623,7 +613,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             raise ValueError("sample() needs n, u or sources")
         values = {} if sources is None else self._tensorize(sources, list(self.sources))
         if u is not None:
-            return n, rows.index, values, self._tensorize(u, self.order, levels=False)
+            u_vals = tensorize(u, self.order, {}, self._dtype, self.device)
+            return n, rows.index, values, u_vals
         gen = self._make_generator(seed)
         u_vals = {
             name: sample_logistic((n,), device=self.device, generator=gen)
