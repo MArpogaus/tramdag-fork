@@ -153,7 +153,7 @@ def _serialize_term(term: Term) -> dict:
     names it that way. A term of this module is written by its name; any
     other class by its import path, ``module.ClassName``.
     """
-    options = term.options()
+    options = dict(vars(term))
     parents = options.pop("parents")
     net = options.get("net")
     if isinstance(net, type):
@@ -586,7 +586,7 @@ class Term:
 
     A term is exactly its ``__dict__``: the parents the base assigns and the
     options each subclass assigns from its own signature. That is what makes
-    [`options`][], equality and serialization one line each.
+    the repr, equality and serialization one line each.
 
     Attributes
     ----------
@@ -650,10 +650,6 @@ class Term:
         self.net_kwargs = _convert_sequences(net_kwargs, tuple)
         self.input_transform = _validate_input_transform(self, input_transform)
 
-    def options(self) -> dict:
-        """Give everything the term carries, by name, the parents included."""
-        return dict(vars(self))
-
     def acting_options(
         self, ordinal: bool, schema: dict[str, str | int]
     ) -> tuple[str, ...]:
@@ -668,7 +664,7 @@ class Term:
         drop = {"parents", "input_transform"}
         if any(schema.get(p) == "continuous" for p in self.network_parents):
             drop.remove("input_transform")
-        return tuple(k for k in self.options() if k not in drop)
+        return tuple(k for k in vars(self) if k not in drop)
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
@@ -722,10 +718,10 @@ class Term:
         """Name everything the term carries, the parents included.
 
         The one ``__repr__`` of the term classes: each entry of
-        [`options`][] reads as ``name=value``, so a term with a
+        ``vars()`` reads as ``name=value``, so a term with a
         keyword-only parent (a ``VC`` treatment) needs no spelling of its own.
         """
-        args = [f"{k}={v!r}" for k, v in self.options().items()]
+        args = [f"{k}={v!r}" for k, v in vars(self).items()]
         return f"{self.name}({', '.join(args)})"
 
     def __add__(self, other: Term) -> list[Term]:

@@ -81,7 +81,6 @@ classDiagram
         net / input_transform: None by default
         cells()
         classical
-        options()
         from_serialized(): spreads net_kwargs into keywords
     }
     Term <|-- Intercept : I
