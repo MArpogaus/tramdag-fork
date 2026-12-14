@@ -68,7 +68,8 @@ classDiagram
         module: class attribute, the module class
         parents
         __init__(*parents, net=None, input_transform=None, **net_kwargs):
-            the parents, and the network of a term that gives net
+            the parents, and the network of a term that gives net;
+            without net it refuses network keywords
         options: each subclass's keyword arguments, assigned to self
         __repr__(): the only one, every entry as name=value
         check(name, spec)

@@ -172,7 +172,7 @@ def test_strict_spec_loading_names_the_omitted_option():
 def test_strict_spec_loading_skips_options_that_cannot_act():
     """A parentless or ordinal intercept needs no network or transform options."""
     d = spec_to_dict({"A": ContinuousNode(), "Y": OrdinalNode(3, [CI("A")])})
-    del d["A"]["terms"][0]["options"]["net_kwargs"]
+    assert "net_kwargs" not in d["A"]["terms"][0]["options"]
     del d["Y"]["terms"][0]["options"]["transform"]
     spec_from_dict(d, strict=True)
 

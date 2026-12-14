@@ -637,6 +637,14 @@ class Term:
     ):
         self.parents = tuple(parents)
         if net is None:
+            given = list(net_kwargs)
+            if input_transform is not None:
+                given.append("input_transform")
+            if given:
+                raise TypeError(
+                    f"{self.name}({', '.join(map(repr, self.parents))}) has no "
+                    f"network and takes no network keywords, got {given!r}"
+                )
             return
         self.net = _import_class(net, nn.Module, "net", MLP.__module__)
         self.net_kwargs = _convert_sequences(net_kwargs, tuple)
@@ -798,13 +806,13 @@ class Intercept(Term):
     Raises
     ------
     ValueError
-        If a term without parents carries ``input_transform``,
-        ``allow_interaction=False`` comes with fewer than two parents (an
+        If ``allow_interaction=False`` comes with fewer than two parents (an
         interaction to disallow needs two), or a ``net`` path does not
         import.
     TypeError
         If ``net`` is no ``nn.Module`` class, or a term without parents gets
-        network keywords.
+        network keywords or ``input_transform``. Without parents the term has
+        no network and ignores ``net``.
     """
 
     name = "I"
@@ -821,22 +829,14 @@ class Intercept(Term):
         **net_kwargs,
     ):
         super().__init__(
-            *parents, net=net, input_transform=input_transform, **net_kwargs
+            *parents,
+            net=net if parents else None,
+            input_transform=input_transform,
+            **net_kwargs,
         )
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        if not self.parents and self.input_transform is not None:
-            raise ValueError(
-                "a simple intercept has no network inputs; input_transform= "
-                "belongs on CI/CS/VC terms"
-            )
-        if not self.parents and self.net_kwargs:
-            raise TypeError(
-                "a simple intercept has no network and takes no network "
-                f"keywords, got {sorted(self.net_kwargs)}; the transform "
-                "takes its options as transform_kwargs="
-            )
         if not self.allow_interaction and len(self.parents) < 2:
             raise ValueError(
                 "allow_interaction=False makes a MULTI-parent intercept additive; "
