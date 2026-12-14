@@ -389,12 +389,12 @@ def test_a_load_may_return_integer_tokens():
     assert np.isfinite(CausalFlowDAG(spec, seed=0).log_prob(_frame())).all()
 
 
-def test_a_source_without_a_required_option_names_the_node():
+def test_a_source_without_a_required_option_raises_a_type_error():
     spec = {"c": ImageSourceNode("img.npy"), "y": ContinuousNode(CS("c", net=CNN))}
     wire = spec_to_dict(spec)
     del wire["c"]["options"]["data_path"]
     for strict in (False, True):
-        with pytest.raises(ValueError, match=r"node 'c': source .*data_path"):
+        with pytest.raises(TypeError, match="data_path"):
             spec_from_dict(wire, strict=strict)
 
 

@@ -345,12 +345,9 @@ def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
 
 def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
     """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
-    cls = _import_class(who := entry["source"], SourceNode, "source")
+    who = entry["source"]
     options = _convert_sequences(entry["options"], tuple)
-    try:
-        source = cls(**options)
-    except TypeError as err:
-        raise ValueError(f"node {name!r}: source {who!r}: {err}") from err
+    source = _import_class(who, SourceNode, "source")(**options)
     if strict and (gap := vars(source).keys() - options.keys()):
         raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
     return source
@@ -513,10 +510,10 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
 def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     """Rebuild a spec from its serialized form.
 
-    Each term is rebuilt through its class, so a wrong arity fails as the
-    term's own ``ValueError`` and a misspelled key as Python's own
-    ``TypeError``; for a source, as a ``ValueError`` naming the node. An option
-    the entry does not mention takes its default, unless ``strict`` is set.
+    Each term and source is rebuilt through its class, so a wrong arity
+    fails as the term's own ``ValueError`` and a misspelled or missing key as
+    Python's own ``TypeError``. An option the entry does not mention takes its
+    default, unless ``strict`` is set.
 
     Parameters
     ----------
@@ -536,11 +533,10 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     ------
     ValueError
         If the entry names a term or source that does not import, a term's
-        checks or a source's ``__init__`` refuse it, or ``strict`` finds an
-        omitted option.
+        checks refuse it, or ``strict`` finds an omitted option.
     TypeError
-        If the entry names a class that is no term or source, or a term does
-        not take an option the entry names.
+        If the entry names a class that is no term or source, or the class
+        does not take the options the entry names.
     """
     schema = {
         n: "continuous" if e["kind"] == "continuous" else e.get("levels")
