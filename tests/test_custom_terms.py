@@ -235,7 +235,6 @@ class _ScaledIntercept(InterceptModule):
         super().__init__()
         self.theta = nn.Parameter(torch.zeros(n_params))
         self.scale = term.scale
-        self.groups, self.ci_parents = [], []
 
     def theta_value(self, node, feats, n):
         return (self.scale * self.theta).unsqueeze(0).expand(n, -1)

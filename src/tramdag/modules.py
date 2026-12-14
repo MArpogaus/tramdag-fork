@@ -25,6 +25,7 @@ by default a [`MLP`][tramdag.networks.MLP], and runs it through
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -347,13 +348,17 @@ class InterceptModule(TermModule, ABC):
     A node has exactly one intercept term (normalization guarantees
     ``node.terms[0]``); it produces the transform parameters ``theta``.
     ``groups`` carries the parent groups (empty for a simple intercept,
-    one tuple for a joint net, one per parent for an additive one) and
-    ``ci_parents`` their flat order. [`intercept_module`][] picks the class
-    for an ``I`` term; each class constructs from ``(term, schema, n_params)``.
+    one tuple for a joint net, one per parent for an additive one).
+    [`intercept_module`][] picks the class for an ``I`` term; each class
+    constructs from ``(term, schema, n_params)``.
     """
 
-    groups: list[tuple[str, ...]]
-    ci_parents: list[str]
+    groups: Sequence[tuple[str, ...]] = ()
+
+    @property
+    def ci_parents(self) -> list[str]:
+        """The parents of the groups, in their flat order."""
+        return [p for g in self.groups for p in g]
 
     def calibrate_intercept(self, train_df: pd.DataFrame, own, ut) -> None:
         """Freeze the input stats and set the transform's domain, once.
@@ -408,7 +413,6 @@ class SimpleInterceptModule(InterceptModule):
     def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
         super().__init__()
         self.theta = nn.Parameter(torch.zeros(n_params))
-        self.groups, self.ci_parents = [], []
 
     def forward(self, n: int) -> Tensor:
         """Broadcast the parameters over a batch of ``n`` rows, shape ``(n, P)``."""
@@ -450,7 +454,6 @@ class ComplexInterceptModule(InterceptModule):
         self.n_params = n_params
         self.net = _build_network(term, schema, term.parents, n_params)
         self.groups = [tuple(term.parents)]
-        self.ci_parents = list(term.parents)
         self._attach_inputs(term, schema, term.parents)
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
@@ -486,7 +489,6 @@ class AdditiveInterceptModule(InterceptModule):
         super().__init__()
         self.n_params = n_params
         self.groups = [(p,) for p in term.parents]
-        self.ci_parents = list(term.parents)
         self.nets = nn.ModuleList(
             _build_network(term, schema, grp, n_params) for grp in self.groups
         )
