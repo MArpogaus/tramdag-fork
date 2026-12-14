@@ -38,7 +38,6 @@ from .networks import MLP
 from .sources import SourceNode
 
 # %% global variables ------------------------------------------------------------------
-DEFAULT_TRANSFORM = "bernstein"
 INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
@@ -1126,9 +1125,16 @@ class ContinuousNode(NodeSpec):
 
     def __init__(self, terms=None):
         self.terms = _normalize_terms(terms)
-        intercept = self.terms[0]
-        self.transform = intercept.transform or DEFAULT_TRANSFORM
-        self.transform_kwargs = dict(intercept.transform_kwargs)
+
+    @property
+    def transform(self) -> str:
+        """The monotone transform; ``"bernstein"`` if the intercept names none."""
+        return self.terms[0].transform or "bernstein"
+
+    @property
+    def transform_kwargs(self) -> dict:
+        """The keyword arguments of the transform, as the intercept holds them."""
+        return self.terms[0].transform_kwargs
 
     def __repr__(self):
         """Show the terms and the transform."""
