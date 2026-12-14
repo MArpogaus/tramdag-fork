@@ -592,10 +592,8 @@ class ComplexShiftModule(ShiftModule):
 class VaryingCoefficientModule(ShiftModule):
     r"""``VC``: $\beta(\text{mod})\, x_t$ with $\beta(x) = \beta_0 + b_\Theta(x)$.
 
-    The weights of $b_\Theta$ carry the L2 ``penalty`` (``l2``; ``fit`` adds
-    ``penalty * l2() / n`` to the node's mean NLL, which equals adding
-    ``penalty * l2()`` to the summed NLL); $\beta_0$ is not penalized. The
-    output layer starts at zero, so $\beta(x) = \beta_0$ at construction.
+    The weights of $b_\Theta$ carry the L2 ``penalty``; $\beta_0$ is not
+    penalized. The output layer starts at zero, so $\beta(x) = \beta_0$ at construction.
     Without modifiers there is no network and the term is ``LS(t)``. After
     the fit, ``recenter`` moves the training-mean of ``b_theta`` into
     ``beta0`` through the ``center`` buffer, a reparameterization that leaves
@@ -646,15 +644,6 @@ class VaryingCoefficientModule(ShiftModule):
         modifier features or ``None`` without modifiers.
         """
         return self.beta(mod_feats, t.shape[0]) * t.squeeze(-1)
-
-    def l2(self) -> Tensor:
-        """Sum the squared ``b_theta`` weights, the penalized quantity.
-
-        ``beta0`` is never included; 0 without modifiers.
-        """
-        if self.net is None:
-            return torch.zeros((), device=self.beta0.device, dtype=self.beta0.dtype)
-        return sum(p.pow(2).sum() for p in self.net.parameters())
 
     @torch.no_grad()
     def recenter(self, mod_feats: Tensor | None) -> None:
@@ -710,7 +699,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if self.net is None or self.penalty == 0:
             return None
-        return self.penalty * self.l2()
+        return self.penalty * sum(p.pow(2).sum() for p in self.net.parameters())
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         r"""Give $\beta_0$ as ``"linear"`` and $b_\Theta$ as ``"networks"``."""
