@@ -38,7 +38,28 @@ from .networks import MLP
 from .sources import SourceNode
 
 # %% global variables ------------------------------------------------------------------
-INPUT_TRANSFORMS = ("minmax", "standardize")
+__all__ = [
+    "CI",
+    "CS",
+    "LS",
+    "SI",
+    "VC",
+    "ComplexShift",
+    "ContinuousNode",
+    "I",
+    "Intercept",
+    "LinearShift",
+    "NodeSpec",
+    "OrdinalNode",
+    "Term",
+    "VaryingCoefficient",
+    "node_parents",
+    "spec_from_dict",
+    "spec_to_dict",
+    "validate_and_sort",
+]
+
+_INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
@@ -191,12 +212,12 @@ def _validate_input_transform(term: Term, value):
         "fn(x, train) or a mapping of these, got"
     )
     if not isinstance(value, dict):
-        if value is not None and not (callable(value) or value in INPUT_TRANSFORMS):
+        if value is not None and not (callable(value) or value in _INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {value!r}")
         return value
     inputs = term.network_parents
     for key, entry in value.items():
-        if not (callable(entry) or entry in INPUT_TRANSFORMS):
+        if not (callable(entry) or entry in _INPUT_TRANSFORMS):
             raise ValueError(f"{expected} {entry!r} for {key!r}")
         if key not in inputs:
             raise ValueError(
