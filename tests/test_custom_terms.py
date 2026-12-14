@@ -148,11 +148,9 @@ def test_custom_network_term_passes_its_network_to_the_base():
 # %% private classes -------------------------------------------------------------------
 class _ScaledLS(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.scale = term.scale
         self.w = nn.Parameter(torch.zeros(()))
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.scale * self.w * feats[self.parents[0]][:, 0]
@@ -197,11 +195,9 @@ class CTXOPT(Term):
 
 class _PenShift(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.w = nn.Parameter(torch.zeros(()))
         self.calls = 0
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.w * feats[self.parents[0]][:, 0]
@@ -220,10 +216,8 @@ class PEN(Term):
 
 class _DropShift(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.net = nn.Sequential(nn.Linear(1, 8), nn.Dropout(0.5), nn.Linear(8, 1))
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.net(feats[self.parents[0]]).squeeze(-1)

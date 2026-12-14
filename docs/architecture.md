@@ -97,7 +97,8 @@ classDiagram
         side columns: _list_side_columns(), _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
-        __init__(term, schema): builds the net, sets key and parents
+        __init__(term): sets parents
+        key: parents and sources, joined by +
         order
         shift_value(node, feats)
         post_init()
@@ -132,9 +133,9 @@ A new network needs no new term: a term takes any `nn.Module` class as
 `net=` ([networks.md](networks.md)). A new term behavior is two classes, on
 one of two paths. A shift is
 
-- a `ShiftModule` subclass with `__init__(term, schema)`, which builds the
-  network from the parent schema and sets `key` and `parents`. The subclass
-  defines `shift_value`;
+- a `ShiftModule` subclass with `__init__(term, schema)`, which calls
+  `super().__init__(term)` and builds the network from the parent schema.
+  The subclass defines `shift_value`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after

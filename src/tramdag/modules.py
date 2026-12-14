@@ -285,12 +285,11 @@ class TermModule(nn.Module):
 class ShiftModule(TermModule, ABC):
     """A shift term's behavior hooks, on top of its network.
 
-    ``__init__(term, schema)`` builds the network from the term's options and the
-    parents' widths in the schema, and sets ``key`` (the node's ModuleDict key)
-    and ``parents`` (the term's written parents); a subclass may keep more
-    (``VaryingCoefficientModule`` keeps ``mods``/``t_is_ord``/``propensity_col``).
-    Layers are built in a fixed order under fixed attribute names, so
-    state-dict paths and the seeded RNG stream stay bit-stable.
+    A subclass's ``__init__(term, schema)`` calls ``super().__init__(term)``,
+    which sets ``parents``, and builds the network from the term's options and
+    the parents' widths in the schema. Layers are built in a fixed order under
+    fixed attribute names, so state-dict paths and the seeded RNG stream stay
+    bit-stable.
 
     ``scored`` is true when ``score_columns`` gives coefficients. ``order``
     sets the summing order of the shifts; VC comes last, which is the pinned
@@ -300,8 +299,14 @@ class ShiftModule(TermModule, ABC):
     scored = False
     order = 0
 
-    key: str
-    parents: tuple[str, ...]
+    def __init__(self, term: Term):
+        super().__init__()
+        self.parents = tuple(term.parents)
+
+    @property
+    def key(self) -> str:
+        """The node's ModuleDict key: the parents, then the sources, joined by +."""
+        return "+".join((*self.parents, *self.context))
 
     @abstractmethod
     def shift_value(self, node: Node, feats: dict) -> Tensor:
@@ -517,10 +522,8 @@ class LinearShiftModule(ShiftModule):
     scored = True
 
     def __init__(self, term: Term, schema: dict[str, str | int]):
-        super().__init__()
-        self.fc = nn.Linear(feat_width(schema, term.parents), 1, bias=False)
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
+        super().__init__(term)
+        self.fc = nn.Linear(feat_width(schema, self.parents), 1, bias=False)
 
     @property
     def weight(self) -> Tensor:
@@ -569,10 +572,8 @@ class ComplexShiftModule(ShiftModule):
     """
 
     def __init__(self, term: Term, schema: dict[str, str | int]):
-        super().__init__()
-        self.parents = tuple(term.parents)
+        super().__init__(term)
         self.net = _build_network(term, schema, self.parents, 1)
-        self.key = "+".join((*self.parents, *term.context))
         self._attach_inputs(term, schema, self.parents)
 
     def forward(self, x: Tensor, *context: Tensor) -> Tensor:
@@ -612,19 +613,22 @@ class VaryingCoefficientModule(ShiftModule):
     order = 1
 
     def __init__(self, term: Term, schema: dict[str, str | int]):
-        super().__init__()
-        t, mods = term.parents[0], tuple(term.parents[1:])
+        super().__init__(term)
+        t, mods = self.parents[0], self.parents[1:]
         self.penalty = float(term.penalty)
         self.beta0 = nn.Parameter(torch.zeros(()))
         self.register_buffer("center", torch.zeros(()))
         self.net = _build_network(term, schema, mods, 1) if mods else None
-        self.key = t
-        self.parents = tuple(term.parents)
         self.mods = mods
         self.t_is_ord = schema[t] != "continuous"
         self.propensity_col = term.propensity
         self._attach_inputs(term, schema, mods)
         self.post_init()
+
+    @property
+    def key(self) -> str:
+        """The node's ModuleDict key: the treatment."""
+        return self.parents[0]
 
     def beta(self, mod_feats: Tensor | None, n: int) -> Tensor:
         r"""Give the effect values $\beta(x)$, shape ``(n,)``.

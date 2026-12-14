@@ -601,9 +601,8 @@ class _BareShift(ShiftModule):
     """Give a zero shift for a custom term that reads a source."""
 
     def __init__(self, term, schema):
-        super().__init__()
-        self.parents, self.context = tuple(term.parents), term.context
-        self.key = "+".join((*self.parents, *self.context))
+        super().__init__(term)
+        self.context = term.context
 
     def shift_value(self, node, feats):
         """Give zeros, one per row."""
