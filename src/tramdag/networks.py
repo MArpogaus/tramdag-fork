@@ -35,14 +35,16 @@ class MLP(nn.Sequential):
         Input width.
     n_out : int
         Output width.
-    units : tuple[int, ...]
-        Hidden layer widths; empty for one linear layer.
-    activation : str
-        Key of ``ACTIVATIONS``.
-    batch_norm : bool
+    units : tuple[int, ...], optional
+        Hidden layer widths; empty for one linear layer. By default
+        ``(64, 128, 64)``.
+    activation : str, optional
+        Key of ``ACTIVATIONS``, by default ``"relu"``.
+    batch_norm : bool, optional
         Normalize each hidden layer before its activation. It needs more than
         one row per batch, and the fitted function depends on the training
-        batch statistics, so inference runs in ``eval()`` mode.
+        batch statistics, so inference runs in ``eval()`` mode. Off by
+        default.
 
     Raises
     ------
@@ -54,9 +56,9 @@ class MLP(nn.Sequential):
         self,
         n_in: int,
         n_out: int,
-        units: tuple[int, ...],
-        activation: str,
-        batch_norm: bool,
+        units: tuple[int, ...] = (64, 128, 64),
+        activation: str = "relu",
+        batch_norm: bool = False,
     ):
         if activation not in ACTIVATIONS:
             raise ValueError(

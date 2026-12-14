@@ -164,8 +164,7 @@ instead.
 
 ## Decisions behind the training defaults
 
-The signatures and the `net_preset` class attributes of the terms hold the
-defaults. This list keeps the reasons.
+The signatures of the terms and of `MLP` hold the defaults. This list keeps the reasons.
 
 - **Weight initialization is `CausalFlowDAG(init=)`.** Initialization happens
   at construction, so the constructor seed makes the initial weights
@@ -175,10 +174,11 @@ defaults. This list keeps the reasons.
   [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
   layers `init=` re-draws.
   `zero_shift_networks=True` starts every `CS` shift at 0.
-- **The `units` and `activation` of the `MLP` presets** follow the default
-  classes of the PyTorch reference, for parity. The `VC` head has no
-  counterpart there. `"sigmoid"` and `"tanh"` are the paper's activations.
-- **`batch_norm` is off in every preset**, because neither reference uses
+- **One `MLP` default for every term.** `units=(64, 128, 64)` and
+  `activation="relu"` follow the shift network of the PyTorch reference. A
+  term that needs another size writes `units`. `"sigmoid"` and `"tanh"` are
+  the paper's activations.
+- **`batch_norm` is off by default**, because neither reference uses
   it. The term keyword `batch_norm=True` turns it on. It then needs more than
   one row per batch, and inference needs `eval()` mode. `fit` and `load`
   leave the flow there. Batch statistics update during a fit, so a user

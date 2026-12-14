@@ -302,8 +302,9 @@ def test_wrong_term_option_errors_instead_of_defaulting():
     The options are the constructor's keyword arguments, so argument binding
     is the check and the refusal is Python's own TypeError.
     """
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", penalty=1.0))}
     with pytest.raises(TypeError, match="unexpected keyword argument 'penalty'"):
-        CS("a", penalty=1.0)
+        CausalFlowDAG(spec, seed=0)
     with pytest.raises(AttributeError):
         _ = LS("x").penalty
     d = {

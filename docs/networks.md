@@ -51,26 +51,18 @@ the DAG, such as an image, that a network reads.
   an option of the term to the network, as in `CS("a", units=(16,))`. The
   term stores them as the mapping `net_kwargs`, and a checkpoint and a YAML
   file write that mapping.
-- **The `MLP` preset.** For `MLP`, the keywords merge over the preset of the
-  term, its class attribute `net_preset`. Each preset sets `units`,
-  `activation` and `batch_norm`.
-  [code-map.md](code-map.md#decisions-behind-the-training-defaults) holds the
-  reasons. A term that sets only `units` keeps the other two entries of the
-  preset.
-- **Any other class.** It gets the keywords as written. An experiment config
-  writes every option of its network, because the spec does not write the
-  own defaults of the class. [`spec_to_dict`][tramdag.spec.spec_to_dict]
-  holds that fact.
+- **Defaults.** The network's own defaults apply to every keyword that the
+  term does not give. The spec does not write them, so an experiment config
+  writes every option of its network
+  ([`spec_to_dict`][tramdag.spec.spec_to_dict]).
 - **Tuples.** Lists become tuples at any depth, also for a user network. The
   network gets a tuple where the spec has a list.
 - **Plain values.** Numbers, strings, booleans, lists and mappings keep the
   spec safe for YAML. A class or a function in `net_kwargs` serializes
   through pickle only.
-- **A wrong keyword.** The term checks the keywords against the signature
-  of `net` when tramdag builds the term, and raises a `TypeError`. A
-  misspelt term option, such as `CS("a", input_transfrom="standardize")`,
-  fails there too. A class that takes `**kwargs` accepts every keyword, so
-  for it the check finds nothing.
+- **A wrong keyword.** The network raises Python's own `TypeError` when the
+  flow builds it. A misspelt term option, such as
+  `CS("a", input_transfrom="standardize")`, fails there too.
 - **A name clash.** A keyword that names an option of the same term, such
   as `transform` on `I` or `penalty` on `VC`, sets that option without a
   warning. It cannot reach the network, so give the network class another

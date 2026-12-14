@@ -154,8 +154,9 @@ def test_ordinal_node_refuses_a_transform():
 
 
 def test_a_misspelt_intercept_option_is_a_type_error():
+    spec = {"a": ContinuousNode(), "y": ContinuousNode(CI("a", activaton="tanh"))}
     with pytest.raises(TypeError, match="activaton"):
-        CI("a", activaton="tanh")
+        CausalFlowDAG(spec, seed=0)
 
 
 def test_strict_spec_loading_names_the_omitted_option():
@@ -176,18 +177,14 @@ def test_strict_spec_loading_skips_options_that_cannot_act():
     spec_from_dict(d, strict=True)
 
 
-def test_spec_to_dict_writes_the_mlp_options_inside_net_kwargs():
-    """``spec_to_dict`` writes ``units``, ``activation`` and ``batch_norm``
-    inside ``net_kwargs`` of ``CS("a")``, next to the path of ``net``.
+def test_spec_to_dict_writes_the_network_keywords_inside_net_kwargs():
+    """``spec_to_dict`` writes the given network keywords inside
+    ``net_kwargs``, next to the path of ``net``.
     """
-    d = spec_to_dict({"a": ContinuousNode(), "y": ContinuousNode(CS("a"))})
+    d = spec_to_dict({"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=(8,)))})
     options = d["y"]["terms"][1]["options"]
     assert options["net"] == "tramdag.networks.MLP"
-    assert options["net_kwargs"] == {
-        "units": [64, 128, 64],
-        "activation": "relu",
-        "batch_norm": False,
-    }
+    assert options["net_kwargs"] == {"units": [8]}
 
 
 def test_strict_spec_loading_skips_input_transform_without_continuous_parent():

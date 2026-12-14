@@ -155,7 +155,7 @@ parent exceed 10 in magnitude.
 
 **`net=` and the network keywords on `I`, `CS`, `VC`** choose the term's
 network class and its options. [networks.md](networks.md#network-keywords)
-holds the contract and the `MLP` presets.
+holds the contract and the defaults.
 
 ## Ordinal nodes
 

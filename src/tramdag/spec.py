@@ -23,10 +23,8 @@ docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
-import inspect
 import sys
 from graphlib import CycleError, TopologicalSorter
-from typing import ClassVar
 
 from torch import nn
 
@@ -88,13 +86,6 @@ def _import_class(
             f"path, got {value!r}"
         )
     return cls
-
-
-def _format_keywords(fn, skip: int) -> str:
-    """Name the keyword arguments of ``fn`` after its first ``skip`` parameters."""
-    params = list(inspect.signature(fn).parameters.values())[skip:]
-    kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    return ", ".join(p.name for p in params if p.kind in kinds) or "none"
 
 
 def _check_source_reader(name: str, term: Term, spec: dict) -> None:
@@ -491,10 +482,8 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     Such a class must be defined at module level; one defined in ``__main__``
     (a script, a notebook cell) loads in the same process only.
 
-    ``net_kwargs`` is written as the term holds it: for ``MLP`` the preset
-    merged with the given options, for any other class only the options
-    given. The own defaults of such a class are not written, so a change of
-    them changes a loaded model.
+    ``net_kwargs`` is written as given. The defaults of ``net`` are not
+    written, so a change of them changes a loaded model.
 
     Parameters
     ----------
@@ -616,11 +605,11 @@ class Term:
     classical : bool
         Whether the exact classical fit (``fit_classical``) handles the
         term. ``LS`` and the simple intercept say yes.
-    net_preset : dict | None
-        The ``MLP`` keyword arguments of a term with a network, which the
-        network keywords update; ``None`` for a term without a network.
     net : type | None
         The network class; ``None`` for a term without a network.
+    net_kwargs : dict
+        The keyword arguments of ``net``, as written; absent for a term
+        without a network.
     input_transform : str | callable | dict | None
         The transform of the network inputs; ``None`` for a term without a
         network.
@@ -629,7 +618,6 @@ class Term:
     reads_sources = False
     classical = False
     context: tuple[str, ...] = ()
-    net_preset: ClassVar[dict | None] = None
     net: type | None = None
     input_transform: object = None
 
@@ -640,8 +628,19 @@ class Term:
             if attr not in cls.__dict__:
                 raise TypeError(f"{cls.__name__}: a Term subclass sets `{attr} = ...`")
 
-    def __init__(self, *parents: str):
+    def __init__(
+        self,
+        *parents: str,
+        net: type | str | None = None,
+        input_transform: object = None,
+        **net_kwargs,
+    ):
         self.parents = tuple(parents)
+        if net is None:
+            return
+        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
+        self.net_kwargs = _convert_sequences(net_kwargs, tuple)
+        self.input_transform = _validate_input_transform(self, input_transform)
 
     def options(self) -> dict:
         """Give everything the term carries, by name, the parents included."""
@@ -686,11 +685,11 @@ class Term:
     def network_parents(self) -> tuple[str, ...]:
         """The parents the term reads through a network.
 
-        Every parent for a term with a ``net_preset``, none for a plain term.
+        Every parent for a term with a ``net``, none for a plain term.
         The acting options, the scaling warning of the calibration and the
         ``input_transform`` checks read this.
         """
-        return self.parents if self.net_preset is not None else ()
+        return self.parents if self.net is not None else ()
 
     def cells(self) -> list[tuple[str, str, bool]]:
         """Give the term's adjacency cells as ``(parent, tag, joint)`` triples.
@@ -702,46 +701,6 @@ class Term:
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
-
-    def assign_network(
-        self, net: type | str, net_kwargs: dict, input_transform: object
-    ) -> None:
-        """Assign ``net``, ``net_kwargs`` and ``input_transform``, in this order.
-
-        A term with a network calls this in its ``__init__``, after
-        ``super().__init__(*parents)``. ``net`` is a class or its import path,
-        built as ``net(n_in, n_out, **net_kwargs)``. For ``MLP`` the keywords
-        merge over ``net_preset``; any other class keeps them as written.
-        Lists become tuples at any depth.
-
-        Raises
-        ------
-        TypeError
-            If the class sets no ``net_preset``, ``net`` is no ``nn.Module``
-            class, or ``net`` does not take the keywords.
-        ValueError
-            If a ``net`` path or ``input_transform`` is not valid.
-        """
-        if self.net_preset is None:
-            raise TypeError(
-                f"{self.name}(...): a term with a network sets the class "
-                "attribute net_preset, the MLP keywords of its default net, "
-                "or {} for none"
-            )
-        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
-        kwargs = _convert_sequences(net_kwargs, tuple)
-        self.net_kwargs = self.net_preset | kwargs if self.net is MLP else kwargs
-        try:
-            inspect.signature(self.net).bind(None, None, **self.net_kwargs)
-        except TypeError as err:
-            raise TypeError(
-                f"{self.name}(...): the keywords do not fit net "
-                f"{_format_import_path(self.net)}: {err}; {self.name} takes "
-                f"{_format_keywords(type(self), 0)}; net takes "
-                f"{_format_keywords(self.net, 2)}; tramdag builds "
-                "net(n_in, n_out, **net_kwargs)"
-            ) from err
-        self.input_transform = _validate_input_transform(self, input_transform)
 
     def __eq__(self, other):
         """Compare the class and everything the term carries."""
@@ -829,15 +788,12 @@ class Intercept(Term):
         of a callable.
     **net_kwargs
         The keyword arguments of ``net``, which the term stores as
-        ``net_kwargs``. For ``MLP`` they merge over the class attribute
-        ``net_preset``; any other class gets them as written. The network guide
-        (docs/networks.md) holds the rules.
+        ``net_kwargs``. The network checks them when the flow builds it.
 
     Notes
     -----
-    The network guide (docs/networks.md) says how the term checks the
-    network keywords. ``module`` is a function, so ``staticmethod`` stops it
-    from binding as a method.
+    ``module`` is a function, so ``staticmethod`` stops it from binding as a
+    method.
 
     Raises
     ------
@@ -847,17 +803,12 @@ class Intercept(Term):
         interaction to disallow needs two), or a ``net`` path does not
         import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, or its signature does not take
-        the network keywords.
+        If ``net`` is no ``nn.Module`` class, or a term without parents gets
+        network keywords.
     """
 
     name = "I"
     module = staticmethod(intercept_module)
-    net_preset: ClassVar[dict] = {
-        "units": (8, 8),
-        "activation": "relu",
-        "batch_norm": False,
-    }
 
     def __init__(
         self,
@@ -869,15 +820,22 @@ class Intercept(Term):
         input_transform: object = None,
         **net_kwargs,
     ):
-        super().__init__(*parents)
+        super().__init__(
+            *parents, net=net, input_transform=input_transform, **net_kwargs
+        )
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
-        self.assign_network(net, net_kwargs, input_transform)
         if not self.parents and self.input_transform is not None:
             raise ValueError(
                 "a simple intercept has no network inputs; input_transform= "
                 "belongs on CI/CS/VC terms"
+            )
+        if not self.parents and self.net_kwargs:
+            raise TypeError(
+                "a simple intercept has no network and takes no network "
+                f"keywords, got {sorted(self.net_kwargs)}; the transform "
+                "takes its options as transform_kwargs="
             )
         if not self.allow_interaction and len(self.parents) < 2:
             raise ValueError(
@@ -965,25 +923,19 @@ class ComplexShift(Term):
         As for [`Intercept`][], over the parents. ``None``, the default,
         applies no transform.
     **net_kwargs
-        As for [`Intercept`][], over the ``net_preset`` of ``CS``.
+        As for [`Intercept`][].
 
     Raises
     ------
     ValueError
         If no parent is given, or a ``net`` path does not import.
     TypeError
-        If ``net`` is no ``nn.Module`` class, or its signature does not take
-        the network keywords.
+        If ``net`` is no ``nn.Module`` class.
     """
 
     name = "CS"
     module = ComplexShiftModule
     reads_sources = True
-    net_preset: ClassVar[dict] = {
-        "units": (64, 128, 64),
-        "activation": "relu",
-        "batch_norm": False,
-    }
 
     def __init__(
         self,
@@ -992,10 +944,11 @@ class ComplexShift(Term):
         input_transform: object = None,
         **net_kwargs,
     ):
-        super().__init__(*parents)
+        super().__init__(
+            *parents, net=net, input_transform=input_transform, **net_kwargs
+        )
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
-        self.assign_network(net, net_kwargs, input_transform)
 
 
 class VaryingCoefficient(Term):
@@ -1038,7 +991,7 @@ class VaryingCoefficient(Term):
         As for [`Intercept`][], over the modifiers. ``None``, the default,
         applies no transform.
     **net_kwargs
-        As for [`Intercept`][], over the ``net_preset`` of ``VC``.
+        As for [`Intercept`][].
 
     Raises
     ------
@@ -1046,18 +999,12 @@ class VaryingCoefficient(Term):
         If ``t`` is also a modifier, ``penalty`` is negative, or a ``net``
         path does not import.
     TypeError
-        If ``propensity`` is neither a string nor None, ``net`` is no
-        ``nn.Module`` class, or its signature does not take the network
-        keywords.
+        If ``propensity`` is neither a string nor None, or ``net`` is no
+        ``nn.Module`` class.
     """
 
     name = "VC"
     module = VaryingCoefficientModule
-    net_preset: ClassVar[dict] = {
-        "units": (16,),
-        "activation": "relu",
-        "batch_norm": False,
-    }
 
     def __init__(
         self,
@@ -1078,10 +1025,11 @@ class VaryingCoefficient(Term):
                 f"{propensity!r}. Cross-fit the propensities outside, merge them "
                 "as a column and pass propensity='<column>'."
             )
-        super().__init__(t, *modifiers)
+        super().__init__(
+            t, *modifiers, net=net, input_transform=input_transform, **net_kwargs
+        )
         self.penalty = float(penalty)
         self.propensity = propensity
-        self.assign_network(net, net_kwargs, input_transform)
         if t in modifiers:
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"

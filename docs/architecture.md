@@ -67,17 +67,17 @@ classDiagram
         name: class attribute, the wire key
         module: class attribute, the module class
         parents
-        __init__(*parents): the base assigns the parents
+        __init__(*parents, net=None, input_transform=None, **net_kwargs):
+            the parents, and the network of a term that gives net
         options: each subclass's keyword arguments, assigned to self
         __repr__(): the only one, every entry as name=value
         check(name, spec)
         edge_parents
-        network_parents: all parents if the term has a net_preset
+        network_parents: all parents if the term has a net
         acting_options(ordinal, schema)
         reads_sources
         context: the resolved source parents
-        net_preset / net / input_transform: None by default
-        assign_network(net, net_kwargs, input_transform)
+        net / input_transform: None by default
         cells()
         classical
         options()
@@ -139,13 +139,11 @@ one of two paths. A shift is
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
-  `check` and `edge_parents`. A term with a network sets `net_preset`, the
-  `MLP` keyword arguments of its default net, or `{}` for none. It takes the
-  network keywords as `**net_kwargs` and calls
-  `assign_network(net, net_kwargs, input_transform)` in its `__init__`. It
-  then reads every parent through the network (`network_parents`), unless it
-  overrides that. A term with `reads_sources = True` can name a source as a
-  parent.
+  `check` and `edge_parents`. A term with a network takes `net`,
+  `input_transform` and the network keywords as `**net_kwargs`, and passes
+  them to `super().__init__`. It then reads every parent through the network
+  (`network_parents`), unless it overrides that. A term with
+  `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
 `__init__(term, schema, n_params)` and `theta_value`, and a

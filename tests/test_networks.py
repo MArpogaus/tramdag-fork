@@ -125,16 +125,12 @@ def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == spec
 
 
-def test_network_keywords_merge_over_the_preset_as_in_the_wire_form():
-    """``CS("a", units=[16])`` keeps the rest of the preset and builds the
-    state dict of the wire entry that holds ``net_kwargs``.
+def test_network_keywords_are_kept_as_written_as_in_the_wire_form():
+    """``CS("a", units=[16])`` stores only ``units`` and builds the state dict
+    of the wire entry that holds ``net_kwargs``.
     """
     spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", units=[16]))}
-    assert spec["y"].terms[1].net_kwargs == {
-        "units": (16,),
-        "activation": "relu",
-        "batch_norm": False,
-    }
+    assert spec["y"].terms[1].net_kwargs == {"units": (16,)}
     wire = spec_to_dict(spec)
     wire["y"]["terms"][1]["options"] = {"net_kwargs": {"units": [16]}}
     assert spec_from_dict(wire) == spec
@@ -161,38 +157,28 @@ def test_a_network_keyword_reaches_a_user_class():
     assert CS("a", net=_ResMLP, anything=1).net_kwargs == {"anything": 1}
 
 
+def test_a_simple_intercept_refuses_network_keywords():
+    with pytest.raises(TypeError, match=r"simple intercept.*\['n_coeffs'\]"):
+        I(n_coeffs=31)
+
+
 @pytest.mark.parametrize(
-    "make",
+    "terms",
     [
-        lambda: I(n_coeffs=31),
-        lambda: CS("a", input_tranform="minmax"),
-        lambda: VC("a", t="b", unit=(4,)),
-        lambda: CS("a", net=CNN, kernel=3),
+        lambda: [CI("a", input_tranform="minmax")],
+        lambda: [I(), CS("a", input_tranform="minmax")],
+        lambda: [I(), VC("a", t="b", unit=(4,))],
+        lambda: [I(), CS("a", net=CNN, kernel=3)],
     ],
 )
-def test_a_keyword_the_net_does_not_take_raises_at_once(make):
-    with pytest.raises(TypeError, match=r"keywords do not fit net.*unexpected"):
-        make()
-
-
-def test_a_keyword_error_names_the_keywords_and_the_build_call():
-    """A typo names the keywords of the term and of the net; a missing net
-    keyword says that it is missing.
-    """
-
-    class Wide(nn.Module):
-        def __init__(self, n_in, n_out, *, width):
-            super().__init__()
-
-    build = r"tramdag builds net\(n_in, n_out, \*\*net_kwargs\)"
-    with pytest.raises(
-        TypeError,
-        match=r"CS takes net, input_transform; net takes "
-        r"units, activation, batch_norm; " + build,
-    ):
-        CS("a", input_tranform="minmax")
-    with pytest.raises(TypeError, match=r"missing .* 'width'.*net takes width"):
-        CS("a", net=Wide)
+def test_a_keyword_the_net_does_not_take_raises_when_the_flow_builds_it(terms):
+    spec = {
+        "a": ContinuousNode(),
+        "b": ContinuousNode(),
+        "y": ContinuousNode(terms()),
+    }
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        CausalFlowDAG(spec, seed=0)
 
 
 def test_a_bare_net_name_names_a_tramdag_network():

@@ -10,7 +10,6 @@ own import path, so loading a custom spec imports it from there.
 """
 
 # %% imports ---------------------------------------------------------------------------
-from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -138,16 +137,12 @@ def test_seeded_fit_repeats_a_dropout_term(ls_chain):
             assert torch.equal(v, states[1][k]), k
 
 
-def test_custom_network_term_assigns_its_network_through_the_contract():
-    """A custom term with a network calls ``assign_network``; a term class
-    without ``net_preset`` hears what to set.
-    """
+def test_custom_network_term_passes_its_network_to_the_base():
+    """A custom term with a network passes it to ``Term.__init__``."""
     term = NETCS("x1", units=(2,))
-    assert term.net_kwargs == {"units": (2,), "activation": "relu", "batch_norm": False}
+    assert term.net_kwargs == {"units": (2,)}
     flow = CausalFlowDAG(_two_node(term), seed=0)
     assert isinstance(flow.nodes["x2"].shifts["x1"].net, MLP)
-    with pytest.raises(TypeError, match="sets the class attribute net_preset"):
-        NOPRESET("x1")
 
 
 # %% private classes -------------------------------------------------------------------
@@ -268,20 +263,8 @@ class NETCS(Term):
 
     name = "NETCS"
     module = ComplexShiftModule
-    net_preset: ClassVar[dict] = {
-        "units": (4,),
-        "activation": "relu",
-        "batch_norm": False,
-    }
 
     def __init__(self, *parents, net=MLP, input_transform=None, **net_kwargs):
-        super().__init__(*parents)
-        self.assign_network(net, net_kwargs, input_transform)
-
-
-class NOPRESET(NETCS):
-    """A custom term with a network that forgets its ``net_preset``."""
-
-    name = "NOPRESET"
-    module = ComplexShiftModule
-    net_preset = None
+        super().__init__(
+            *parents, net=net, input_transform=input_transform, **net_kwargs
+        )
