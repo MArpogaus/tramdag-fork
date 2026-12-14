@@ -1,9 +1,9 @@
 """The shipped network classes of the term networks: ``MLP`` and ``CNN``.
 
-A term that takes a network builds it as ``net(n_in, n_out, **net_kwargs)``.
 ``MLP`` is the class every built-in term builds by default. ``CNN`` reads the
 parents and one image source. ``ACTIVATIONS`` maps the activation names that
-``MLP`` takes to their ``torch.nn`` classes.
+``MLP`` takes to their ``torch.nn`` classes. The network guide
+(docs/networks.md) holds the network contract.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -24,10 +24,7 @@ class MLP(nn.Sequential):
 
     Each hidden layer of ``units`` is followed by ``activation``. With
     ``batch_norm`` a ``BatchNorm1d`` sits between each hidden layer and its
-    activation. The output layer has no bias; for the intercept network that
-    is deviation D3 in docs/paper-replication.md. The layers are built in this
-    fixed order, so the state-dict paths (``net.0.weight``) and the seeded RNG
-    stream stay stable.
+    activation. The output layer has no bias.
 
     Parameters
     ----------
