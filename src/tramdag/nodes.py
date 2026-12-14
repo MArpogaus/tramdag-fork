@@ -74,6 +74,30 @@ def _find_unscaled_parents(
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 
+def _read_numeric_column(df: pd.DataFrame, c: str, context) -> np.ndarray:
+    """Give the column ``c`` as a float64 array, or name it when it is not numeric."""
+    try:
+        return np.ascontiguousarray(df[c].to_numpy(dtype=float))
+    except (TypeError, ValueError) as err:
+        hint = "; give each row one fixed integer ID" if c in context else ""
+        raise ValueError(f"column {c!r} is not numeric: {err}{hint}") from err
+
+
+def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
+    """Refuse a source that is not a non-negative integer the model dtype holds."""
+    bad = (values != np.round(values)) | (values < 0)
+    if bad.any():
+        raise ValueError(
+            f"column {c!r} must hold non-negative integer IDs, got {values[bad][0]}"
+        )
+    if (column.double().cpu().numpy() != values).any():
+        limit = int(2 / torch.finfo(column.dtype).eps)
+        raise ValueError(
+            f"column {c!r} holds integers that {column.dtype} cannot hold "
+            f"exactly; use IDs below {limit}"
+        )
+
+
 # %% public functions ------------------------------------------------------------------
 def encode(values: Tensor, entry: str | int) -> Tensor:
     """Encode one column as a parent feature.
@@ -118,30 +142,6 @@ def check_level_values(name: str, values, levels: int) -> None:
             f"node {name!r}: an ordinal column holds the level indices "
             f"0..{levels - 1}, got values in [{v.min()}, {v.max()}]"
             f"{' (non-integer)' if fractional else ''}"
-        )
-
-
-def _read_numeric_column(df: pd.DataFrame, c: str, context) -> np.ndarray:
-    """Give the column ``c`` as a float64 array, or name it when it is not numeric."""
-    try:
-        return np.ascontiguousarray(df[c].to_numpy(dtype=float))
-    except (TypeError, ValueError) as err:
-        hint = "; give each row one fixed integer ID" if c in context else ""
-        raise ValueError(f"column {c!r} is not numeric: {err}{hint}") from err
-
-
-def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
-    """Refuse a source that is not a non-negative integer the model dtype holds."""
-    bad = (values != np.round(values)) | (values < 0)
-    if bad.any():
-        raise ValueError(
-            f"column {c!r} must hold non-negative integer IDs, got {values[bad][0]}"
-        )
-    if (column.double().cpu().numpy() != values).any():
-        limit = int(2 / torch.finfo(column.dtype).eps)
-        raise ValueError(
-            f"column {c!r} holds integers that {column.dtype} cannot hold "
-            f"exactly; use IDs below {limit}"
         )
 
 
