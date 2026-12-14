@@ -282,7 +282,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             silence, or fail inside ``one_hot`` without naming the node.
         """
         cols = [*self.order, *self.sources] if cols is None else cols
-        ordinal = {n: nd.levels for n, nd in self.nodes.items() if nd.kind == "ordinal"}
+        ordinal = {
+            n: nd.entry for n, nd in self.nodes.items() if nd.entry != "continuous"
+        }
         return tensorize(
             df, cols, ordinal, self._dtype, self.device, tuple(self.sources)
         )
@@ -315,8 +317,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     f"do cannot set the source {name!r}; change its column in "
                     "the sources frame instead"
                 )
-            if self._find_node(name).kind == "ordinal":
-                check_level_values(name, [value], self.spec[name].levels)
+            nd = self._find_node(name)
+            if nd.kind == "ordinal":
+                check_level_values(name, [value], nd.entry)
 
     def _encode_features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
         return {

@@ -313,6 +313,8 @@ class Node(NodeFitMixin, nn.Module):
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
     context : tuple[str, ...]
         The sources that the node's terms read, in term order.
+    entry : str | int
+        The node's schema entry: ``"continuous"`` or its level count.
     """
 
     def __init__(
@@ -337,9 +339,8 @@ class Node(NodeFitMixin, nn.Module):
                 n_params = self.ut.n_params
             else:
                 self.ut = None
-                self.levels = node_spec.levels
                 n_params = node_spec.levels - 1
-            self.encoding = schema_entry(node_spec)
+            self.entry = schema_entry(node_spec)
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
             self.shifts = nn.ModuleDict()
             for term in terms[1:]:
@@ -370,7 +371,7 @@ class Node(NodeFitMixin, nn.Module):
         A continuous parent stays raw, shape ``(n, 1)``; an ordinal parent is
         one-hot encoded, shape ``(n, levels)``.
         """
-        return encode(values, self.encoding)
+        return encode(values, self.entry)
 
     def features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
         """Encode this node's parents out of a raw tensor dict."""
@@ -392,7 +393,7 @@ class Node(NodeFitMixin, nn.Module):
             index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
-        entries = self.schema | {self.name: self.encoding}
+        entries = self.schema | {self.name: self.entry}
         levels = {c: e for c, e in entries.items() if e != "continuous"}
         p = next(self.parameters())
         return tensorize(df, cols, levels, p.dtype, p.device, self.context)
@@ -496,7 +497,7 @@ class Node(NodeFitMixin, nn.Module):
         nothing to set). Only a free intercept applies it.
         """
         if self.kind == "ordinal":
-            counts = np.bincount(column.astype(np.int64), minlength=self.levels)
+            counts = np.bincount(column.astype(np.int64), minlength=self.entry)
             return ordinal_marginal_init_theta(counts)
         return self.ut.marginal_init_theta(column)
 
