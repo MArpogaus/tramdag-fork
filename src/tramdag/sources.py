@@ -72,11 +72,6 @@ class SourceNode:
         """
         raise NotImplementedError
 
-    @property
-    def label(self) -> str:
-        """The plot label: the class name without ``SourceNode``, then ``· given``."""
-        return f"{type(self).__name__.removesuffix('SourceNode').lower()} · given"
-
     def __eq__(self, other):
         """Compare the class and the options."""
         return type(self) is type(other) and vars(self) == vars(other)
