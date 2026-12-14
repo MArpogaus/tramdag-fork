@@ -29,7 +29,7 @@ finite. As a floor on the latent-scale gap between two neighbouring cutpoints or
 Bernstein control points, it keeps the sequence strictly increasing. The softplus
 inverse needs this.
 
-``_U_EPS`` is the clamp margin of the uniform draw in ``StandardLogistic``. The
+``_U_EPS`` is the clamp margin of the uniform draw in ``sample_logistic``. The
 value ``1e-7`` keeps ``u`` off 0 and 1 at float32 resolution. It caps $|z|$ at about
 16.1, which is past any latent that a fitted shift reaches.
 """
@@ -54,7 +54,8 @@ __all__ = [
     "AffineUT",
     "BernsteinUT",
     "SplineUT",
-    "StandardLogistic",
+    "logistic_icdf",
+    "logistic_log_prob",
     "make_univariate_transform",
     "ordinal_abduct",
     "ordinal_bounds",
@@ -63,6 +64,7 @@ __all__ = [
     "ordinal_marginal_init_theta",
     "ordinal_pmf",
     "ordinal_sample",
+    "sample_logistic",
 ]
 
 BOUND = 5.0
@@ -301,7 +303,40 @@ def ordinal_abduct(
     u = u_lo + (u_hi - u_lo) * torch.rand(
         lower.shape, device=lower.device, generator=generator
     )
-    return StandardLogistic.icdf(u)
+    return logistic_icdf(u)
+
+
+def logistic_log_prob(z: Tensor) -> Tensor:
+    """Give the log density of the standard logistic at ``z``, same shape."""
+    return -z - 2.0 * torch.nn.functional.softplus(-z)
+
+
+def logistic_icdf(u: Tensor) -> Tensor:
+    """Give the standard logistic quantile at probability ``u``, same shape.
+
+    ``u`` is clamped off 0 and 1 by ``_U_EPS``.
+    """
+    return torch.logit(u, eps=_U_EPS)
+
+
+def sample_logistic(shape, device=None, generator=None) -> Tensor:
+    """Draw standard logistic samples of the given ``shape``.
+
+    Parameters
+    ----------
+    shape : tuple[int, ...]
+        Shape of the sample tensor.
+    device : torch.device | str | None, optional
+        Target device, by default ``None``.
+    generator : torch.Generator | None, optional
+        Random source for a reproducible draw, by default ``None``.
+
+    Returns
+    -------
+    Tensor
+        The samples.
+    """
+    return logistic_icdf(torch.rand(shape, device=device, generator=generator))
 
 
 def make_univariate_transform(name: str, **kwargs) -> _ScaledUT:
@@ -456,63 +491,6 @@ class _ScaledUT(torch.nn.Module, ABC):
 
 
 # %% public classes --------------------------------------------------------------------
-class StandardLogistic:
-    """Standard logistic base distribution (the TRAM latent)."""
-
-    @staticmethod
-    def log_prob(z: Tensor) -> Tensor:
-        """Give the log density at ``z``.
-
-        Parameters
-        ----------
-        z : Tensor
-            Evaluation points.
-
-        Returns
-        -------
-        Tensor
-            The log density, same shape as ``z``.
-        """
-        return -z - 2.0 * torch.nn.functional.softplus(-z)
-
-    @staticmethod
-    def sample(shape, device=None, generator=None) -> Tensor:
-        """Draw samples of the given ``shape``.
-
-        Parameters
-        ----------
-        shape : tuple[int, ...]
-            Shape of the sample tensor.
-        device : torch.device | str | None, optional
-            Target device, by default ``None``.
-        generator : torch.Generator | None, optional
-            Random source for a reproducible draw, by default ``None``.
-
-        Returns
-        -------
-        Tensor
-            The samples.
-        """
-        u = torch.rand(shape, device=device, generator=generator)
-        return StandardLogistic.icdf(u)
-
-    @staticmethod
-    def icdf(u: Tensor) -> Tensor:
-        """Give the quantile at probability ``u``.
-
-        Parameters
-        ----------
-        u : Tensor
-            Probabilities in (0, 1). Clamped off 0 and 1 by ``_U_EPS``.
-
-        Returns
-        -------
-        Tensor
-            The quantiles, same shape as ``u``.
-        """
-        return torch.logit(u, eps=_U_EPS)
-
-
 class BernsteinUT(_ScaledUT):
     """TRAM-style Bernstein polynomial transform (zuko ``BernsteinTransform``).
 

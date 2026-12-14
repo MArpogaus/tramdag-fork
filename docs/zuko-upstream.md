@@ -62,8 +62,8 @@ zuko's docstring says that θ has shape `(*, M-2)` for a degree-M polynomial.
 ## 5. `Logistic` in `zuko.distributions`
 
 Neither zuko nor torch ships a Logistic distribution. tramdag therefore
-hand-rolls `StandardLogistic`, with `log_prob`, `sample` and
-`icdf`. Logistic latents are standard in TRAM-DAGs and in discrete
+hand-rolls it as the functions `logistic_log_prob`, `sample_logistic` and
+`logistic_icdf`. Logistic latents are standard in TRAM-DAGs and in discrete
 flows, and zuko has a precedent in `GeneralizedNormal`. But zuko can point at
 `TransformedUniform(SigmoidTransform().inv)` instead. tramdag keeps its
 `_U_EPS` clamp locally in both cases. This candidate has the lowest value of

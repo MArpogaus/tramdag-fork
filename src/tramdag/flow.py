@@ -43,8 +43,8 @@ from .spec import (
     validate_and_sort,
 )
 from .transforms import (
-    StandardLogistic,
     ordinal_pmf,
+    sample_logistic,
 )
 
 # %% global variables ------------------------------------------------------------------
@@ -626,7 +626,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             return n, rows.index, values, self._tensorize(u, self.order, levels=False)
         gen = self._make_generator(seed)
         u_vals = {
-            name: StandardLogistic.sample((n,), device=self.device, generator=gen)
+            name: sample_logistic((n,), device=self.device, generator=gen)
             for name in self.order
         }
         return n, None if rows is None else rows.index, values, u_vals

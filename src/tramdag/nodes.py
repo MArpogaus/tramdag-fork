@@ -35,7 +35,7 @@ from .spec import (
     spec_to_dict,
 )
 from .transforms import (
-    StandardLogistic,
+    logistic_log_prob,
     make_univariate_transform,
     ordinal_abduct,
     ordinal_log_prob,
@@ -472,7 +472,7 @@ class Node(NodeFitMixin, nn.Module):
         """
         if self.kind == "continuous":
             u0, ladj = self.ut.forward(theta, x)
-            return StandardLogistic.log_prob(u0 + shift) + ladj
+            return logistic_log_prob(u0 + shift) + ladj
         return ordinal_log_prob(theta, shift, x)
 
     def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:

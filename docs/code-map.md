@@ -32,7 +32,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`StandardLogistic`][tramdag.transforms.StandardLogistic] | The TRAM base distribution. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
+| [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
 | [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs-on-a-term)). |
 | [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |

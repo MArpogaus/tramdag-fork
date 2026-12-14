@@ -27,7 +27,7 @@ from tramdag.transforms import (
     AffineUT,
     BernsteinUT,
     SplineUT,
-    StandardLogistic,
+    logistic_log_prob,
     ordinal_cutpoints,
     ordinal_log_prob,
     ordinal_pmf,
@@ -231,7 +231,7 @@ def test_affine_zero_theta_is_the_logistic_density():
         flow.nodes["x"].intercept.theta.zero_()
     xmin, xmax = (float(v) for v in (flow.nodes["x"].ut.xmin, flow.nodes["x"].ut.xmax))
     z = (df["x"].to_numpy() - xmin) / (xmax - xmin) * 2 * BOUND - BOUND
-    expected = StandardLogistic.log_prob(torch.tensor(z, dtype=torch.float32))
+    expected = logistic_log_prob(torch.tensor(z, dtype=torch.float32))
     expected = expected + np.log(2 * BOUND / (xmax - xmin))
     np.testing.assert_allclose(flow.log_prob(df), expected.numpy(), atol=1e-5)
     q = df["x"].quantile([0.05, 0.95])
