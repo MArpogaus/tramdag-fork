@@ -26,6 +26,7 @@ from .nodes import (
     Node,
     check_columns,
     check_level_values,
+    encode,
     read_checkpoint,
     schema_entry,
     seeded,
@@ -323,7 +324,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
     def _encode_features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
         return {
-            name: self.nodes[name].encode(v)
+            name: encode(v, self.nodes[name].entry)
             for name, v in values.items()
             if name in self.nodes
         }

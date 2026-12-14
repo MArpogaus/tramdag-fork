@@ -102,7 +102,7 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 [`Node`][tramdag.nodes.Node] is one sub-model per variable, a TRAM regression
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
-methods `log_prob`, `sample`, `abduct`, `marginal_theta` and `encode`
+methods `log_prob`, `sample`, `abduct` and `marginal_theta`
 ([architecture.md](architecture.md#node-kinds)). The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint IO) serve
 both the node and the flow.

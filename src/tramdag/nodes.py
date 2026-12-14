@@ -269,9 +269,9 @@ class Node(NodeFitMixin, nn.Module):
 
     It is an intercept plus additive shift terms. The intercept produces the
     transform parameters $\vartheta$. The shift terms add up on the latent
-    scale. The node-kind maths lives in the five methods ``log_prob``,
-    ``sample``, ``abduct``, ``marginal_theta`` and ``encode``, in the module
-    function ``encode`` and in the score derivative of ``scores``. The
+    scale. The node-kind maths lives in the four methods ``log_prob``,
+    ``sample``, ``abduct`` and ``marginal_theta``, in the module function
+    ``encode`` and in the score derivative of ``scores``. The
     rest of the package reads ``kind`` or the schema entry to check, convert
     or display values.
 
@@ -364,14 +364,6 @@ class Node(NodeFitMixin, nn.Module):
         """The sources that the node's terms read, in term order."""
         cols = [c for m in self._list_term_modules() for c in m.context]
         return tuple(dict.fromkeys(cols))
-
-    def encode(self, values: Tensor) -> Tensor:
-        """Encode this node's values for use as a parent feature.
-
-        A continuous parent stays raw, shape ``(n, 1)``; an ordinal parent is
-        one-hot encoded, shape ``(n, levels)``.
-        """
-        return encode(values, self.entry)
 
     def features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
         """Encode this node's parents out of a raw tensor dict."""
