@@ -382,12 +382,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
     def _evaluate_conditional(
         self, df: pd.DataFrame, node: str, do: dict[str, float] | None
-    ) -> tuple[Node, Tensor, Tensor, int]:
+    ) -> tuple[Tensor, Tensor]:
         """Evaluate one node's conditional at the rows of ``df``.
 
         ``do`` overrides columns before the parents are read, which is what
-        makes [`pmf`][] and [`density`][] interventional. Gives the node,
-        its transform parameters, its shift and the row count.
+        makes [`pmf`][] and [`density`][] interventional. Gives the node's
+        transform parameters and its shift.
         """
         nd = self._find_node(node)
         do = do or {}
@@ -403,8 +403,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         df = df.assign(**do)
         n = len(df)
         values = self._tensorize(df, columns)
-        theta, shift = self._evaluate_theta_shift(nd, nd.features(values), values, n)
-        return nd, theta, shift, n
+        return self._evaluate_theta_shift(nd, nd.features(values), values, n)
 
     def _calibrate(
         self,
@@ -690,7 +689,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             raise ValueError(
                 f"pmf() requires an ordinal node, {node!r} is continuous; use density()"
             )
-        _, theta, shift, _ = self._evaluate_conditional(df, node, do)
+        theta, shift = self._evaluate_conditional(df, node, do)
         return ordinal_pmf(theta, shift).cpu().numpy()
 
     @torch.no_grad()
@@ -734,11 +733,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         KeyError
             If ``node`` or a ``do`` key is not a node.
         """
-        if self._find_node(node).kind != "continuous":
+        nd = self._find_node(node)
+        if nd.kind != "continuous":
             raise ValueError(
                 f"density() requires a continuous node, {node!r} is ordinal; use pmf()"
             )
-        nd, theta, shift, n = self._evaluate_conditional(df, node, do)
+        theta, shift = self._evaluate_conditional(df, node, do)
+        n = len(df)
         y = torch.tensor(np.array(grid), dtype=self._dtype, device=self.device)
         m = y.numel()
         log_p = nd.log_prob(
