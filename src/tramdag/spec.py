@@ -661,10 +661,12 @@ class Term:
         network parent is continuous. A subclass overrides this to drop the
         other options that cannot act on it.
         """
-        drop = {"parents", "input_transform"}
-        if any(schema.get(p) == "continuous" for p in self.network_parents):
-            drop.remove("input_transform")
-        return tuple(k for k in vars(self) if k not in drop)
+        scaled = any(schema.get(p) == "continuous" for p in self.network_parents)
+        return tuple(
+            k
+            for k in vars(self)
+            if k != "parents" and (scaled or k != "input_transform")
+        )
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
@@ -845,16 +847,16 @@ class Intercept(Term):
     ) -> tuple[str, ...]:
         """Give the options that act on this intercept.
 
-        An ordinal intercept is the cutpoint vector and takes no transform.
-        An intercept without parents has no network. ``allow_interaction``
+        The rule of the base holds, and two more: an ordinal intercept is
+        the cutpoint vector and takes no transform, and ``allow_interaction``
         acts with two parents or more.
         """
-        names = [] if ordinal else ["transform", "transform_kwargs"]
-        if self.network_parents:
-            names += ["net", "net_kwargs", "input_transform"]
-        if len(self.parents) > 1:
-            names.append("allow_interaction")
-        return tuple(names)
+        drop = {"transform", "transform_kwargs"} if ordinal else set()
+        if len(self.parents) < 2:
+            drop.add("allow_interaction")
+        return tuple(
+            k for k in super().acting_options(ordinal, schema) if k not in drop
+        )
 
     @property
     def reads_sources(self) -> bool:

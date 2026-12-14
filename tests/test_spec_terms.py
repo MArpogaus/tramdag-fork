@@ -177,6 +177,13 @@ def test_strict_spec_loading_skips_options_that_cannot_act():
     spec_from_dict(d, strict=True)
 
 
+def test_strict_spec_loading_skips_input_transform_of_an_intercept_on_ordinals():
+    """A ``CI`` over ordinal parents only needs no ``input_transform``."""
+    d = spec_to_dict({"A": OrdinalNode(3), "Y": ContinuousNode([CI("A")])})
+    del d["Y"]["terms"][0]["options"]["input_transform"]
+    assert spec_from_dict(d, strict=True)["Y"].terms[0] == CI("A")
+
+
 def test_spec_to_dict_writes_the_network_keywords_inside_net_kwargs():
     """``spec_to_dict`` writes the given network keywords inside
     ``net_kwargs``, next to the path of ``net``.
