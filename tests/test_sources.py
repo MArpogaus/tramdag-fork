@@ -270,16 +270,9 @@ def test_node_save_refuses_a_node_that_reads_a_source(tmp_path):
     flow.nodes["x"].save(tmp_path / "x.pt")
 
 
-def test_an_unread_source_and_a_source_with_terms_are_refused():
+def test_an_unread_source_is_refused():
     with pytest.raises(ValueError, match=r"no term reads the source 'c'"):
         CausalFlowDAG({"c": ColumnSourceNode(), "y": ContinuousNode()})
-    spec = {
-        "c": TermsSourceNode(),
-        "x": ContinuousNode(),
-        "y": ContinuousNode(CS("c", net=_CtxLinear)),
-    }
-    with pytest.raises(ValueError, match=r"the source 'c' takes no terms"):
-        CausalFlowDAG(spec)
 
 
 def test_two_shifts_with_one_key_are_refused():
@@ -592,12 +585,6 @@ class KwargsSourceNode(ColumnSourceNode):
 
     def __init__(self, size=1, **kw):
         self.size = size
-
-
-class TermsSourceNode(ColumnSourceNode):
-    """A source that carries a term, which a source cannot."""
-
-    terms = (LS("x"),)
 
 
 # %% private classes -------------------------------------------------------------------

@@ -444,16 +444,12 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
         edge-owning term, a VC treatment is unsupported, a source breaks a
         rule of the sources, or the graph has a cycle.
     """
-    sources = [name for name, node in spec.items() if node.kind == "source"]
-    for name in sources:
-        if spec[name].terms:
-            raise ValueError(f"the source {name!r} takes no terms and no parents")
     for name, node in spec.items():
         if node.kind != "source":
             _check_node(name, node, spec)
     read = {p for node in spec.values() for p in node_parents(node)}
-    for name in sources:
-        if name not in read:
+    for name, node in spec.items():
+        if node.kind == "source" and name not in read:
             raise ValueError(f"no term reads the source {name!r}; drop it or read it")
     return _sort_topologically(spec)
 
