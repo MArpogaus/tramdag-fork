@@ -163,8 +163,8 @@ plt.show()
 # %%
 spec = {
     "x1": ContinuousNode(),
-    "x2": ContinuousNode(I("x1")),
-    "x3": ContinuousNode(I("x1", "x2")),
+    "x2": ContinuousNode(I("x1", units=(8, 8))),
+    "x3": ContinuousNode(I("x1", "x2", units=(8, 8))),
 }
 plot_dag(spec)
 plt.show()
