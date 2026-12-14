@@ -18,25 +18,11 @@ __all__ = ["Callback", "EarlyStopping"]
 # %% private functions -----------------------------------------------------------------
 def _list_nodes(target) -> list:
     """Give the nodes that a callback hooks: the node, or a flow's nodes."""
-    return list(getattr(target, "nodes", {"": target}).values())
+    from .flow import CausalFlowDAG
 
-
-def _sum_validation_nll(target, cb: Callback) -> float:
-    """Give the current epoch's validation NLL, summed over the hooked nodes.
-
-    A stale entry from an earlier validated fit does not count: each node's
-    last entry must belong to its last train epoch.
-    """
-    total = 0.0
-    for nd in _list_nodes(target):
-        val_epoch = nd.history.get("val_epoch", [])
-        if not val_epoch or val_epoch[-1] != len(nd.history["train"]):
-            raise RuntimeError(
-                f"{type(cb).__name__} reads node.history['val']; pass "
-                "validation_data= or validation_split= to the fit call"
-            )
-        total += nd.history["val"][-1]
-    return total
+    if isinstance(target, CausalFlowDAG):
+        return list(target.nodes.values())
+    return [target]
 
 
 # %% public classes --------------------------------------------------------------------
@@ -155,9 +141,26 @@ class EarlyStopping(Callback):
         """Start fresh: neither patience nor the snapshot carries over."""
         self._reset()
 
+    def _read_validation_nll(self, model) -> float:
+        """Give the current epoch's validation NLL, summed over the hooked nodes.
+
+        A stale entry from an earlier validated fit does not count: each node's
+        last entry must belong to its last train epoch.
+        """
+        total = 0.0
+        for nd in _list_nodes(model):
+            val_epoch = nd.history.get("val_epoch", [])
+            if not val_epoch or val_epoch[-1] != len(nd.history["train"]):
+                raise RuntimeError(
+                    f"{type(self).__name__} reads node.history['val']; pass "
+                    "validation_data= or validation_split= to the fit call"
+                )
+            total += nd.history["val"][-1]
+        return total
+
     def on_epoch_end(self, model, epoch: int, optimizer) -> bool:
         """Snapshot on improvement; ``True`` once the best is ``patience`` old."""
-        nll = _sum_validation_nll(model, self)
+        nll = self._read_validation_nll(model)
         if self.smoothing and self._average is not None:
             nll = self.smoothing * self._average + (1 - self.smoothing) * nll
         self._average = nll
