@@ -49,7 +49,8 @@ def test_fit_improves_and_records_train_nll(ls_chain):
 
 def test_callbacks_all_run_and_any_stops(ls_chain):
     """Every callback runs even on the stop epoch (no short-circuit); a
-    Callback instance gets all three hooks, a bare callable is on_epoch_end.
+    Callback gets all three hooks, and one that defines only on_epoch_end
+    gets that hook.
     """
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
