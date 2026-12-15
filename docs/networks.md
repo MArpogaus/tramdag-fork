@@ -143,6 +143,28 @@ the DAG, such as an image, that a network reads.
   image shift through a `load_npy` source and a `CNN`, adds a loader of
   your own, and runs an image swap.
 
+## An image pipeline
+
+- **Prepare once.** Resize, crop and normalize the images once, before the
+  fit, and store the result in the model dtype. A `load` then only reads,
+  and no epoch repeats the work.
+- **One array, memory-mapped.** Images of one shape go into one `.npy`
+  array of shape `(n_images, ...)`, in the order of their IDs.
+  [`load_npy`][tramdag.sources.load_npy] reads the rows of a batch from
+  it, memory-mapped, so the memory holds one batch of images.
+- **One file per ID.** Images of different sizes, or a set too large for one
+  array, go into one file per ID. A loader of your own reads the files of
+  the IDs and gives one tensor of one shape, for example
+  `partial(load_files, folder)` with `load_files(folder, ids)`.
+- **Workers.** A loader that reads from disk keeps the fit waiting. With
+  `fit(num_workers=)`, other processes load the next batches
+  ([fitting.md](fitting.md#path-a-stochastic-optimization-with-fit)). On
+  Linux they fork, so the loader needs no pickling. Where processes spawn,
+  the loader must pickle: a module-level function or a `partial` of one.
+- **A frozen encoder.** The cheap route runs a pretrained encoder once over
+  all images, stores the embeddings in one array, and reads them with
+  `load_npy` into a small network.
+
 ## Input scaling
 
 - **On the node.** `ContinuousNode(input_scale=)` sets how every network

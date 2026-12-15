@@ -172,6 +172,21 @@ scaled = SourceNode(partial(load_scaled, folder / "images.npy", 2.0))
 assert torch.equal(scaled.load(ids), 2 * flow.sources["img_id"].load(ids))
 
 # %% [markdown]
+# ## Loading in workers
+#
+# `num_workers=` loads the images of the next batches in other processes. The
+# batches follow the seeded shuffle, so the weights do not depend on it. Here
+# the loader only reads a small file, so the workers save no time.
+
+# %%
+fits = []
+for workers in (0, 2):
+    twin = CausalFlowDAG(spec, seed=0)
+    twin.fit(train, epochs=2, batch_size=500, seed=0, num_workers=workers)
+    fits.append(twin.state_dict())
+assert all(torch.equal(v, fits[1][k]) for k, v in fits[0].items())
+
+# %% [markdown]
 # ## Save and load
 #
 # The checkpoint holds the loader of `load_npy` with its absolute path and the
