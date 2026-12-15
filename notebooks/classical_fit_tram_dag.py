@@ -167,7 +167,7 @@ res_bw = smf.logit("low ~ age + lwt + smoke", data=bw).fit(disp=False)
 
 w = flow_bw.ls_coefficients()["low"]
 with torch.no_grad():
-    theta_0 = float(ordinal_cutpoints(flow_bw.nodes["low"].intercept(1))[0, 1])
+    theta_0 = float(ordinal_cutpoints(flow_bw.nodes["low"].intercept({}, 1))[0, 1])
 
 rows_bw = [
     (
