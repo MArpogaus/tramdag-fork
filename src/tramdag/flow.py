@@ -19,7 +19,7 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import TermModule
+from .modules import LinearShiftModule
 from .networks import MLP
 from .nodes import (
     Node,
@@ -63,6 +63,17 @@ def _init_linear(m: nn.Linear, init: str) -> None:
             nn.init.normal_(m.bias, std=0.05)
 
 
+def _list_drawn_layers(node: Node) -> list[nn.Linear]:
+    """List the linear layers that ``init=`` re-draws: every ``MLP``'s and ``LS``'s."""
+    return [
+        layer
+        for m in node.modules()
+        if isinstance(m, MLP | LinearShiftModule)
+        for layer in m.modules()
+        if isinstance(layer, nn.Linear)
+    ]
+
+
 def _resolve_source_parents(term: Term, sources: dict[str, SourceNode]) -> Term:
     """Give the term with its source parents moved into its context path.
 
@@ -101,17 +112,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Weight initialization of the linear layers that tramdag builds:
         ``"torch"`` (default, ``nn.Linear``'s Kaiming-uniform),
         ``"glorot"`` (glorot-uniform weights, zero biases) or ``"normal"``
-        (N(0, 0.05^2) weights and biases). The rule: a linear layer is
-        re-drawn when its direct parent is an [`MLP`][tramdag.networks.MLP]
-        or a term module. So the LS weight, every layer of an ``MLP`` (also
-        an ``MLP`` inside a user network), ``CS(net=nn.Linear)`` and a user
-        class that subclasses ``nn.Linear`` are re-drawn. Every other layer
-        of a user network keeps its weights, so its pretrained weights
-        survive. The ``nn.Linear`` of an additive CI sits in its
-        ``ModuleList`` and keeps its weights too. A custom term's layers
-        inside its own ``nn.Sequential`` or ``nn.ModuleList`` keep torch's
-        init. A VC head's output layer stays zero either way. Stored in the
-        checkpoint.
+        (N(0, 0.05^2) weights and biases). It re-draws the layers of every
+        [`MLP`][tramdag.networks.MLP], also of an ``MLP`` inside a user
+        network, and the ``LS`` weight. Every other layer keeps torch's init
+        or its pretrained weights. A VC head's output layer stays zero either
+        way. Stored in the checkpoint.
     zero_shift_networks : bool, optional
         Call ``zero_shift()`` of every shift term after ``init``, by default
         ``False``. A ``CS`` then calls ``zero_output()`` of its network, so
@@ -205,13 +210,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         with seeded(seed, name):
             node = Node(name, node_spec, self._build_schema(name))
             if self.init != "torch":
-                mods = dict(node.named_modules())
-                for path, m in mods.items():
-                    owner = mods[path.rpartition(".")[0]]
-                    if isinstance(m, nn.Linear) and isinstance(
-                        owner, (MLP, TermModule)
-                    ):
-                        _init_linear(m, self.init)
+                for layer in _list_drawn_layers(node):
+                    _init_linear(layer, self.init)
                 for m in node.shifts.values():
                     m.post_init()
         if zero_shift_networks:

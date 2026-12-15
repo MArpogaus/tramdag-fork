@@ -275,8 +275,21 @@ def test_zero_shift_networks_needs_zero_output_on_a_cs_net():
 
 
 @pytest.mark.parametrize("init", ["glorot", "normal"])
+def test_init_redraws_the_mlp_layers_and_keeps_a_user_linear(init):
+    spec = {
+        "a": ContinuousNode(),
+        "b": ContinuousNode(),
+        "y": ContinuousNode(CS("a", net=nn.Linear) + CS("b")),
+    }
+    plain = CausalFlowDAG(spec, seed=0).nodes["y"].shifts
+    drawn = CausalFlowDAG(spec, seed=0, init=init).nodes["y"].shifts
+    assert torch.equal(drawn["a"].net.weight, plain["a"].net.weight)
+    assert not torch.equal(drawn["b"].net[0].weight, plain["b"].net[0].weight)
+
+
+@pytest.mark.parametrize("init", ["glorot", "normal"])
 def test_a_vc_with_a_user_net_starts_at_beta0(init):
-    """``post_init`` re-zeroes a user head that ``init`` re-drew."""
+    """A user head with ``zero_output`` starts at zero under every ``init``."""
     spec = {
         "m": ContinuousNode(),
         "t": ContinuousNode(),
@@ -343,7 +356,7 @@ class _WideZero(_Wide):
 
 
 class _ZeroLinear(nn.Linear):
-    """A user head that ``init=`` re-draws, because it is an ``nn.Linear``."""
+    """A user head that is an ``nn.Linear`` with ``zero_output``."""
 
     def __init__(self, n_in, n_out):
         super().__init__(n_in, n_out, bias=False)
