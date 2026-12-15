@@ -136,19 +136,17 @@ def _record_history(nodes: list, train: dict, val: dict | None) -> None:
             nd.history["val_epoch"].append(len(nd.history["train"]))
 
 
-def _pick_node_value(arg: str, value, name: str):
+def _pick_node_value(value, name: str):
     """Give a per-node argument: ``value[name]`` for a dict, else ``value``.
 
-    A dict without the node gives None, the argument's default. ``epochs`` has
-    no default, so there the lookup raises.
+    A dict without the node gives None, so the node fit takes its default. A
+    ``defaultdict`` gives its own fallback.
     """
     if not isinstance(value, dict):
         return value
     try:
         return value[name]
     except KeyError:
-        if arg == "epochs":
-            raise KeyError(f"epochs= has no entry for node {name!r}") from None
         return None
 
 
@@ -164,8 +162,10 @@ def _build_node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dic
         if unknown:
             raise KeyError(f"{arg}= names no node of the flow: {unknown!r}")
     jobs = {}
+    epochs = per_node["epochs"]
     for name in order:
-        kwargs = {k: _pick_node_value(k, v, name) for k, v in per_node.items()}
+        kwargs = {k: _pick_node_value(v, name) for k, v in per_node.items()}
+        kwargs["epochs"] = epochs[name] if isinstance(epochs, dict) else epochs
         check_learning_rate(kwargs["learning_rate"], kwargs["optimizer"])
         jobs[name] = {k: v for k, v in kwargs.items() if v is not None} | shared
     return jobs
@@ -278,12 +278,10 @@ def train_loop(
     names it in the progress line. ``validate`` gives the validation NLL per
     node, or None without validation. Each node's history gets its own
     entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
-    torch's global stream for the loop. The stream key is ``fit/<label>``
-    when one node fits on its own, else ``fit/joint``.
+    torch's global stream for the loop, keyed ``fit/<label>``.
     """
     generator = None if seed is None else torch.Generator().manual_seed(seed)
-    stream = f"fit/{label}" if target is nodes[0] else "fit/joint"
-    with seeded(seed, stream):
+    with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
         for nd in nodes:
             nd.history.pop("best_epoch", None)
@@ -296,6 +294,7 @@ def train_loop(
             val = validate()
             _record_history(nodes, train, val)
             stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+            stop = any(stops)
             for nd in nodes:
                 nd.history["lr"].append(_read_learning_rates(opt))
             _log_epoch(
@@ -305,9 +304,9 @@ def train_loop(
                 epoch,
                 epochs,
                 verbose,
-                stopped=any(stops),
+                stopped=stop,
             )
-            if any(stops):
+            if stop:
                 break
         for cb in cbs:
             cb.on_fit_end(target, opt)
@@ -495,8 +494,8 @@ class FitMixin:
 
         ``epochs``, ``learning_rate``, ``optimizer`` and ``callbacks`` each
         take one value for every node or a dict keyed by node name. The node
-        gets ``value[name]``. A missing key gives the argument's default
-        (None), so a ``collections.defaultdict`` gives its own fallback.
+        gets ``value[name]``. A missing key gives the default of ``Node.fit``,
+        and a ``collections.defaultdict`` gives its own fallback.
         ``epochs`` has no default, so a missing key raises. A key that names
         no node raises too.
 
@@ -744,7 +743,7 @@ class FitMixin:
         opt = make_optimizer(self, optimizer, learning_rate)
         train_loop(
             self,
-            "flow",
+            "joint",
             nodes,
             values,
             lambda: None if validation_data is None else self.nll(validation_data),

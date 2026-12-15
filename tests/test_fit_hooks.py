@@ -134,7 +134,7 @@ def test_a_defaultdict_gives_its_own_fallback(ls_chain):
 def test_an_epochs_dict_without_a_node_fails_before_any_node_fits(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
-    with pytest.raises(KeyError, match="no entry for node 'x2'"):
+    with pytest.raises(KeyError, match="'x2'"):
         flow.fit(df, epochs={"x1": 2})
     assert not any(bool(nd.calibrated) for nd in flow.nodes.values())
 
