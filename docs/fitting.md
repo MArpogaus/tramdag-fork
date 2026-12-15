@@ -75,9 +75,11 @@ the final weights unless a callback restores others. The
   Every node freezes its data-dependent state there: the intercept its
   `range_q` quantiles and an `input_scale=` its statistics. A loaded
   checkpoint is never recalibrated.
-- **Sources.** Each batch loads each source once, for all the terms and
-  nodes that read it. `num_workers=` loads the sources of the next batches in
-  that many processes, `prefetch_factor=` batches ahead each. A
+- **Sources.** Each batch loads each source once for all the terms of a
+  node. `fit` runs one loop per node, so each node that reads a source loads
+  it; `fit_jointly` loads it once for all nodes. `num_workers=` loads the
+  sources of the next batches in that many processes, `prefetch_factor=`
+  batches ahead each. A
   `torch.utils.data.DataLoader` runs them over the batches of the seeded
   shuffle, so the weights do not depend on it. The workers start again in
   each epoch. The validation loads in the fitting process. The default 0

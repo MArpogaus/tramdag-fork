@@ -14,6 +14,7 @@ import pickle
 import re
 import time
 from functools import partial
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -674,6 +675,22 @@ def test_a_lambda_loader_cannot_be_saved(tmp_path):
     with pytest.raises(ValueError, match=r"does not serialize.*source load"):
         CausalFlowDAG(spec, seed=0).save(tmp_path / "m.pt")
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == good.spec
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["m.pt"]
+
+
+def test_a_failed_write_keeps_the_checkpoint(tmp_path, monkeypatch):
+    good = CausalFlowDAG({"x": ContinuousNode()}, seed=0)
+    good.save(tmp_path / "m.pt")
+    before = (tmp_path / "m.pt").read_bytes()
+
+    def refuse(self, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(OSError, match="disk full"):
+        good.save(tmp_path / "m.pt")
+    assert (tmp_path / "m.pt").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["m.pt"]
 
 
 def test_a_source_flow_fits_samples_and_round_trips_a_checkpoint(tmp_path):

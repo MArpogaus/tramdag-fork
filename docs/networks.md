@@ -179,9 +179,9 @@ the DAG, such as an image, that a network reads.
   checks no source.
 - **A node alone.** A node reads its parents as the flow's parent nodes
   represent them. A lone `Node` has no parent nodes and reads its parents
-  raw or one-hot. So `Node.save` refuses a node with a scaled parent, as it
-  refuses a node that reads a source; save the flow. A node that reads a
-  scaled parent fits only after a calibration of that parent: fit the flow,
+  raw or one-hot. So `Node.save` refuses a node whose network reads a scaled
+  parent, as it refuses a node that reads a source; save the flow. Such a
+  node fits only after a calibration of that parent: fit the flow,
   or call `calibrate` of the parent first.
 - **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of
   shape `(n, 1)`, in the dtype and on the device of the model. `train` is

@@ -191,8 +191,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     """Save ``payload`` plus a ``meta`` block with ``torch.save``.
 
     ``meta`` holds the tramdag version, the save time and the device. The
-    payload pickles in memory first, so a failed save leaves the file at
-    ``path`` as it was.
+    payload pickles in memory, goes to a file next to ``path`` and then
+    replaces ``path``, so a failed save leaves the file at ``path`` as it
+    was.
 
     Raises
     ------
@@ -219,7 +220,12 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
             "load must be picklable, a module-level function, a partial of one "
             "or an instance of a module-level class; define it at module level"
         ) from err
-    path.write_bytes(buffer.getvalue())
+    staging = path.with_name(f".{path.name}.tmp")
+    try:
+        staging.write_bytes(buffer.getvalue())
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 # %% private classes -------------------------------------------------------------------
@@ -416,6 +422,14 @@ class Node(nn.Module):
             for p in self.network_parents
         }
 
+    def _map_scaled_parents(self) -> dict[str, Node]:
+        """Give the parent nodes with an ``input_scale`` that a network reads."""
+        return {
+            p: self.parent_nodes[p]
+            for p in self.network_parents
+            if p in self.parent_nodes and self.parent_nodes[p].input_scale is not None
+        }
+
     def _map_sources(self) -> dict[str, SourceNode]:
         """Give the sources that the node's terms read, by name."""
         return {c: s for m in self._list_term_modules() for c, s in m.context.items()}
@@ -479,7 +493,7 @@ class Node(nn.Module):
         ``0.0`` is the min/max) onto the transform's pre-scaled domain. A node
         with an ``input_scale`` then freezes its statistics from its own
         column (minmax lo/hi, standardize mean/std, a callable's training
-        column). A node that reads a parent with an ``input_scale`` needs
+        column). A node whose network reads a parent with an ``input_scale`` needs
         that parent calibrated first; the flow calibrates in topological
         order.
 
@@ -528,9 +542,7 @@ class Node(nn.Module):
             return self
         self.tensorize(train_df)
         stale = [
-            p
-            for p, nd in self.parent_nodes.items()
-            if nd.input_scale is not None and not bool(nd.calibrated)
+            p for p, nd in self._map_scaled_parents().items() if not bool(nd.calibrated)
         ]
         if stale:
             raise ValueError(
@@ -1096,9 +1108,7 @@ class Node(nn.Module):
             If the node reads sources or a parent with an ``input_scale``:
             its flow holds them, so save the flow.
         """
-        scaled = [
-            p for p, nd in self.parent_nodes.items() if nd.input_scale is not None
-        ]
+        scaled = list(self._map_scaled_parents())
         for what, names in (("sources", self.context), ("scaled parents", scaled)):
             if names:
                 raise ValueError(

@@ -447,3 +447,15 @@ def test_a_parent_that_only_an_ls_reads_runs_no_scale():
     flow.log_prob(df)
     flow.sample(5, seed=0)
     assert calls == []
+
+
+def test_a_parent_that_only_an_ls_reads_needs_no_frozen_scale(tmp_path):
+    """The guards of calibration and save look at the network parents only."""
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(input_scale="standardize"),
+        "x2": ContinuousNode(LS("x1")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.nodes["x2"].fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
+    flow.nodes["x2"].save(tmp_path / "x2.pt")

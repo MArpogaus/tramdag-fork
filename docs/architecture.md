@@ -160,7 +160,8 @@ The hooks of a term module read `feats`, the term's view of a batch.
 `Node.term_inputs` builds it from two dicts. `values` holds the raw columns
 of the batch. `reps` holds the representation of each parent
 (`Node.represent`) and the `load` of each source. The batch assembly
-(`fitting.assemble_inputs`) computes `reps` once for all terms and nodes.
+(`fitting.assemble_inputs`) computes `reps` once per batch for all terms
+of a node, and for all nodes in `fit_jointly` and in a query.
 The view holds `reps` and the term's side columns. It also holds the raw
 encoding of each of the term's `raw_parents`: the parent of an `LS` and the
 treatment of a `VC`.
