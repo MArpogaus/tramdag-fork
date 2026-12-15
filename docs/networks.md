@@ -174,9 +174,9 @@ the DAG, such as an image, that a network reads.
 
 ## Limits
 
-- **Memory.** With large inputs such as images, `load` gives the images of
-  all rows at once ([fitting.md](fitting.md#memory-and-disk)). Pass a
-  smaller `validation_data` and split a query by rows.
+- **Memory.** `load` gives the images of one batch at a time: a batch of
+  the fit, a chunk of its validation or a chunk of a query. Pass a query
+  `batch_size=` for a large frame ([fitting.md](fitting.md#memory-and-disk)).
 - **Dropout.** A seeded fit repeats the dropout masks on the CPU only
   ([code-map.md](code-map.md#flowpy-the-model)).
 - **Batch norm.** A fit updates the batch statistics; the freeze in a user

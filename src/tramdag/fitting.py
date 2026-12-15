@@ -130,6 +130,16 @@ def _fit_epoch(
     return {k: v / trained for k, v in acc.items()}
 
 
+def _join_chunks(parts: list):
+    """Join the results of the chunks in row order, at any depth."""
+    first = parts[0]
+    if isinstance(first, dict):
+        return {k: _join_chunks([p[k] for p in parts]) for k in first}
+    if isinstance(first, tuple):
+        return tuple(_join_chunks(list(t)) for t in zip(*parts, strict=True))
+    return torch.cat(parts)
+
+
 def _record_history(nodes: list, train: dict, val: dict | None) -> None:
     """Append one epoch's train and validation NLL to each node's history.
 
@@ -240,6 +250,28 @@ def represent(
         k: load_source(k, source, values[k].view(-1, 1))
         for k, source in sources.items()
     }
+
+
+def map_chunks(
+    fn: Callable[[dict[str, Tensor], int], object],
+    values: dict[str, Tensor],
+    n: int,
+    batch_size: int | None,
+):
+    """Run ``fn(values, rows)`` on chunks of ``batch_size`` rows; join the results.
+
+    ``batch_size=None`` is one chunk of all ``n`` rows. ``fn`` gets the
+    columns of the chunk and its row count, and gives a tensor, or a tuple or
+    dict of such results, each tensor with one row per row of the chunk. The
+    result joins them in row order, so a row-wise ``fn`` gives the result of
+    one chunk.
+    """
+    step = batch_size or max(n, 1)
+    parts = [
+        fn({k: v[i : i + step] for k, v in values.items()}, min(step, n - i))
+        for i in range(0, max(n, 1), step)
+    ]
+    return _join_chunks(parts)
 
 
 def check_learning_rate(learning_rate, optimizer) -> None:
@@ -581,7 +613,8 @@ class FitMixin:
             node. The default (None) is 1e-2. A node cannot get both a
             ``learning_rate`` and an ``optimizer``.
         batch_size : int, optional
-            Rows per gradient step, by default 512.
+            Rows per gradient step and per chunk of the validation, by
+            default 512.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None.
@@ -682,7 +715,7 @@ class FitMixin:
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
             jobs[name]["validation_data"] = self._replace_side_columns(
-                name, validation_data
+                name, validation_data, batch_size
             )
         self._fit_nodes(train_df, {n: jobs[n] for n in later}, n_jobs)
         return self.eval()
@@ -719,14 +752,23 @@ class FitMixin:
             self.nodes[name].history = history
             self.nodes[name].eval()
 
-    def _replace_side_columns(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
-        """Give a copy of ``df`` with the node's side columns at their live values."""
+    def _replace_side_columns(
+        self, name: str, df: pd.DataFrame, batch_size: int | None
+    ) -> pd.DataFrame:
+        """Give a copy of ``df`` with the node's side columns at their live values.
+
+        The live values run in chunks of ``batch_size`` rows.
+        """
         nd = self.nodes[name]
         cols = [*nd.parents, *self._list_query_columns(nd)]
-        values = self._tensorize(df, cols)
-        reps = self._represent(values, cols)
-        live = self._gather_side_columns(nd, values, reps, len(df))
-        return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
+
+        def rows(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
+            reps = self._represent(chunk, cols)
+            live = self._gather_side_columns(nd, chunk, reps, m)
+            return {c: live[c] for c in nd._list_side_columns()}
+
+        live = map_chunks(rows, self._tensorize(df, cols), len(df), batch_size)
+        return df.assign(**{c: v.cpu().numpy() for c, v in live.items()})
 
     def fit_jointly(
         self,
@@ -765,7 +807,8 @@ class FitMixin:
         learning_rate : float, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit].
         batch_size : int, optional
-            Rows per gradient step, by default 512.
+            Rows per gradient step and per chunk of the validation, by
+            default 512.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None. A centered
@@ -823,7 +866,11 @@ class FitMixin:
             values,
             {name: nd.represent for name, nd in zip(self.order, nodes, strict=True)},
             self.sources,
-            lambda: None if validation_data is None else self.nll(validation_data),
+            lambda: (
+                None
+                if validation_data is None
+                else self.nll(validation_data, batch_size=batch_size)
+            ),
             opt,
             callbacks,
             epochs=epochs,

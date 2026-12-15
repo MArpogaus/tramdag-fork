@@ -193,10 +193,20 @@ the `beta0` of a `VC` ([varying-coefficients.md](varying-coefficients.md)).
 ## Memory and disk
 
 Neither path writes to disk. The parameters, the optimizer state and the
-`history` dicts live in RAM. The validation and every query run one batch over
-all rows. `log_prob`, `pmf`, `density` and a continuous `abduct` give the same
-rows when split by rows. Per node, the `nll` of all rows is the row-weighted
-mean of the `nll` of each chunk. A seeded `sample` and an ordinal `abduct` give
-other draws. A fit with less memory takes a smaller `validation_data`. The only
-disk access is the explicit `save()` and `load()`. `fit(n_jobs=N)` forks `N`
-copy-on-write copies of the flow and the training frame.
+`history` dicts live in RAM, and so do the columns of the training frame. A
+source holds IDs only, and its `load` gives the network inputs of one batch at
+a time ([networks.md](networks.md#sources)).
+
+- **Validation.** The validation runs in chunks of the fit's `batch_size`
+  rows. The NLL is the mean over all the rows.
+- **Queries.** `log_prob`, `nll`, `sample`, `abduct`, `pmf`, `density`,
+  `varying_coefficients`, `intercept_contributions`, `scores`,
+  `effect_modifier_scan` and `Node.nll` take `batch_size=`. `None`, the
+  default, runs all rows at once. A chunk gives the rows of one chunk, up to
+  the float rounding of a matrix product, which depends on its row count.
+  `sample` draws all latents first, and `abduct` draws its ordinal latents
+  after the chunks, so a seeded draw does not depend on `batch_size`.
+- **Disk.** The only disk access of tramdag is the explicit `save()` and
+  `load()`; the `load` of a source reads what it reads.
+- **Processes.** `fit(n_jobs=N)` forks `N` copy-on-write copies of the flow
+  and the training frame.

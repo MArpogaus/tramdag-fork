@@ -30,6 +30,7 @@ from .fitting import (
     check_learning_rate,
     compute_newton_step,
     make_optimizer,
+    map_chunks,
     polish_with_newton,
     represent,
     run_lbfgs,
@@ -702,14 +703,22 @@ class Node(nn.Module):
         return self.log_prob(theta, shift, values[self.name])
 
     @torch.no_grad()
-    def nll(self, df: pd.DataFrame) -> float:
+    def nll(self, df: pd.DataFrame, *, batch_size: int | None = None) -> float:
         """Give the node's mean negative log-likelihood over the rows of ``df``.
 
         ``df`` holds the node's column, its parents' columns, its sources and
-        its side columns (a centered VC's propensity).
+        its side columns (a centered VC's propensity). ``batch_size`` rows
+        run at a time; ``None``, the default, runs all rows at once. The mean
+        runs over the joined rows.
         """
         values = self.tensorize(df, self._list_fit_columns())
-        return float(-self.row_log_prob(values).mean())
+        return self._mean_nll(values, batch_size)
+
+    def _mean_nll(self, values: dict[str, Tensor], batch_size: int | None) -> float:
+        """Give the mean NLL over the rows of ``values``, in chunks of rows."""
+        n = len(values[self.name])
+        rows = map_chunks(lambda v, _: self.row_log_prob(v), values, n, batch_size)
+        return float(-rows.mean())
 
     def fit(
         self,
@@ -757,8 +766,8 @@ class Node(nn.Module):
             Adam step size of the default optimizer. The default (None) is
             1e-2. Exclusive with ``optimizer``.
         batch_size : int, optional
-            Rows per gradient step, by default 512. ``len(train_df)`` is one
-            full-batch step per epoch.
+            Rows per gradient step and per chunk of the validation, by
+            default 512. ``len(train_df)`` is one full-batch step per epoch.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None. When given (or split off), ``fit`` appends the
@@ -843,7 +852,7 @@ class Node(nn.Module):
             if val_values is None:
                 return None
             with torch.no_grad():
-                return {self.name: float(-self.row_log_prob(val_values).mean())}
+                return {self.name: self._mean_nll(val_values, batch_size)}
 
         train_loop(
             self,

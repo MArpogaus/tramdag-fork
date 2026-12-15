@@ -8,6 +8,7 @@ then give the same numbers.
 
 # %% imports ---------------------------------------------------------------------------
 import copy
+import math
 import pickle
 import re
 from functools import partial
@@ -41,6 +42,8 @@ from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
 CALLS = []
+
+LIMIT = {"ids": math.inf}
 
 FITS = {
     "fit": lambda f, df: f.fit(df, epochs=3, batch_size=100, seed=0),
@@ -101,6 +104,53 @@ def _times(factor, ids):
     return ids * factor
 
 
+def _at_most(ids):
+    if len(ids) > LIMIT["ids"]:
+        raise RuntimeError(f"asked for {len(ids)} IDs at once")
+    return ids
+
+
+def _chunk_frame(n=300, seed=3):
+    rng = np.random.default_rng(seed)
+    c = rng.integers(0, 5, size=n).astype(float)
+    x = rng.normal(size=n)
+    t = (rng.logistic(size=n) < c - 2).astype(int)
+    y = x + t * (1 + x) + 0.3 * c + rng.logistic(size=n)
+    z = np.digitize(c + rng.logistic(size=n), [1.5, 3.5])
+    return pd.DataFrame({"c": c, "x": x, "t": t, "y": y, "z": z, "e": 0.5})
+
+
+def _chunk_flow():
+    spec = {
+        "c": SourceNode(_at_most),
+        "x": ContinuousNode(),
+        "t": OrdinalNode(2, CS("c", net=_CtxLinear)),
+        "y": ContinuousNode(
+            I("x", "c", net=_CatMLP) + VC("x", t="t", propensity="e", units=(4,))
+        ),
+        "z": OrdinalNode(3, CS("c", net=_CtxLinear) + LS("x")),
+    }
+    return CausalFlowDAG(spec, seed=0)
+
+
+def _run_queries(flow, df, batch_size):
+    kw = {"batch_size": batch_size}
+    grid = np.linspace(-2.0, 2.0, 7)
+    return {
+        "log_prob": flow.log_prob(df, **kw),
+        "nll": flow.nll(df, **kw),
+        "node.nll": flow.nodes["z"].nll(df, **kw),
+        "sample": flow.sample(seed=1, sources=df, **kw),
+        "abduct": flow.abduct(df, seed=2, **kw),
+        "pmf": flow.pmf(df, "z", **kw),
+        "density": flow.density(df, "y", grid, **kw),
+        "vc": flow.varying_coefficients(df, "y", **kw),
+        "ic": flow.intercept_contributions(df, "y", **kw),
+        "scores": flow.scores(df, "y", **kw),
+        "scan": flow.effect_modifier_scan(df, "y", t="t", candidates=["x"], **kw),
+    }
+
+
 # %% public functions ------------------------------------------------------------------
 @pytest.mark.parametrize("fit", list(FITS))
 def test_a_source_twin_matches_the_root_node_with_ls(fit):
@@ -154,6 +204,40 @@ def test_a_source_ci_twin_matches_the_root_node_with_ci():
     b = node.intercept_contributions(df, "y")
     assert np.array_equal(a["baseline"], b["baseline"])
     assert np.array_equal(a["contributions"]["c"], b["contributions"]["c"])
+
+
+@pytest.mark.parametrize("fit", ["fit", "fit_jointly"])
+def test_a_fit_with_validation_and_every_query_run_in_chunks(fit):
+    """A loader that refuses more than 50 IDs at once passes a fit with
+    validation and every query in chunks of 50 rows. The chunks give the
+    results of one chunk, up to the float32 rounding of a matrix product,
+    which depends on its row count; the seeded draws are the same.
+    """
+    df = _chunk_frame()
+    flow = _chunk_flow()
+    LIMIT["ids"] = 50
+    try:
+        getattr(flow, fit)(
+            df, epochs=2, batch_size=50, validation_data=df.iloc[:120], seed=0
+        )
+        chunked = _run_queries(flow, df, 50)
+    finally:
+        LIMIT["ids"] = math.inf
+    whole = _run_queries(flow, df, None)
+    for key in ("log_prob", "pmf", "density", "vc"):
+        np.testing.assert_allclose(chunked[key], whole[key], rtol=1e-6, atol=1e-6)
+    assert chunked["nll"] == pytest.approx(whole["nll"], rel=1e-6)
+    assert chunked["node.nll"] == pytest.approx(whole["node.nll"], rel=1e-6)
+    for key in ("sample", "abduct", "scores", "scan"):
+        pd.testing.assert_frame_equal(chunked[key], whole[key], rtol=1e-5)
+    pairs = [(chunked["ic"]["baseline"], whole["ic"]["baseline"])]
+    pairs += [
+        (chunked["ic"]["contributions"][k], v)
+        for k, v in whole["ic"]["contributions"].items()
+    ]
+    for got, want in pairs:
+        np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
+    assert len(flow.nodes["y"].history["val"]) == 2
 
 
 def test_a_source_read_by_two_nodes_loads_once_per_batch():

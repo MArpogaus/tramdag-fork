@@ -110,10 +110,9 @@ plt.show()
 # %% [markdown]
 # ## Fit
 #
-# The fit reads `img_id` from the training frame like any other column. The
-# validation and every query run one batch over all rows
-# ([`docs/fitting.md`](../docs/fitting.md)). With little memory, pass a
-# smaller `validation_data`, as here.
+# The fit reads `img_id` from the training frame like any other column. Each
+# batch loads its images once, and the validation runs in chunks of
+# `batch_size` rows ([`docs/fitting.md`](../docs/fitting.md)).
 
 # %%
 flow.fit(
@@ -121,7 +120,7 @@ flow.fit(
     epochs=300,
     batch_size=500,
     learning_rate=1e-2,
-    validation_data=val.iloc[:500],
+    validation_data=val,
     seed=0,
 )
 beta_hat = float(flow.ls_coefficients()["y"]["age"][0])
@@ -185,14 +184,14 @@ loaded = CausalFlowDAG.load(folder / "flow.pt")
 assert np.array_equal(loaded.log_prob(val), flow.log_prob(val))
 
 # %% [markdown]
-# ## Queries split by rows
+# ## Queries in chunks
 #
-# `log_prob`, `pmf`, `density` and a continuous `abduct` give the same rows
-# when split by rows, so a large query runs in chunks.
+# Every query takes `batch_size=`, so a large frame loads its images one chunk
+# at a time. The chunks give the rows of one chunk, up to float rounding.
 
 # %%
-chunks = [flow.log_prob(val.iloc[i : i + 250]) for i in range(0, len(val), 250)]
-assert np.allclose(np.concatenate(chunks), flow.log_prob(val))
+chunked = flow.log_prob(val, batch_size=250)
+assert np.allclose(chunked, flow.log_prob(val))
 
 # %% [markdown]
 # ## Sampling and a counterfactual
