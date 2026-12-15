@@ -325,12 +325,10 @@ class ShiftModule(TermModule, ABC):
     fixed attribute names, so state-dict paths and the seeded RNG stream stay
     bit-stable.
 
-    ``scored`` is true when ``score_columns`` gives coefficients. ``order``
-    sets the summing order of the shifts; VC comes last, which is the pinned
-    order.
+    ``order`` sets the summing order of the shifts: a lower ``order`` adds
+    first, and ``VC`` adds last.
     """
 
-    scored = False
     order = 0
 
     def __init__(self, term: Term):
@@ -524,8 +522,6 @@ class LinearShiftModule(ShiftModule):
         The parent schema, for the parent's feature width.
     """
 
-    scored = True
-
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__(term)
         self.fc = nn.Linear(feat_width(schema, self.parents), 1, bias=False)
@@ -607,7 +603,6 @@ class VaryingCoefficientModule(ShiftModule):
         treatment's kind.
     """
 
-    scored = True
     order = 1
 
     def __init__(self, term: Term, schema: dict[str, str | int]):

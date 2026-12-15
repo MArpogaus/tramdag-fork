@@ -103,13 +103,6 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
         If the node has no ``LS`` or ``VC`` term.
     """
     nd = flow._find_node(node)
-    scored = [m for m in nd.shifts.values() if m.scored]
-    if not scored:
-        raise ValueError(
-            f"node {node!r} has no LS or VC terms. Shift scores need "
-            "at least one interpretable shift coefficient."
-        )
-
     needed = [*nd.parents, node, *flow._list_query_side_columns(nd)]
     values = flow._tensorize(df, needed)
     feats = nd.features(values)
@@ -117,8 +110,13 @@ def node_scores(flow, df: pd.DataFrame, node: str) -> pd.DataFrame:
     dlds = _compute_dl_ds(nd, feats, values[node])
 
     cols: dict[str, np.ndarray] = {}
-    for m in scored:
+    for m in nd.shifts.values():
         cols.update(m.score_columns(feats, dlds))
+    if not cols:
+        raise ValueError(
+            f"node {node!r} has no LS or VC terms. Shift scores need "
+            "at least one interpretable shift coefficient."
+        )
     return pd.DataFrame(cols, index=df.index)
 
 
