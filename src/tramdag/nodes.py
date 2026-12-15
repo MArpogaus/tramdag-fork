@@ -357,12 +357,12 @@ class Node(NodeFitMixin, nn.Module):
     def calibrate(self, train_df: pd.DataFrame, *, marginal_init: bool = False) -> Node:
         r"""Take the data-dependent state from the training rows, once.
 
-        Every term calibrates itself: the intercept term maps the node's
-        train ``range_q``/``1 - range_q`` quantiles (a transform option, set in
+        Every term with an ``input_transform=`` freezes the statistics of each
+        transformed input (minmax lo/hi, standardize mean/std, a callable's
+        frozen train column). A continuous node then maps its train
+        ``range_q``/``1 - range_q`` quantiles (a transform option, set in
         ``transform_kwargs``, default 5%/95%; ``0.0`` is the min/max) onto the
-        transform's pre-scaled domain, and every term with an ``input_transform=``
-        freezes the statistics of each transformed input (minmax lo/hi,
-        standardize mean/std, a callable's frozen train column).
+        transform's pre-scaled domain.
 
         The first ``fit`` or ``fit_classical`` calls this when it has not run
         yet; a loaded node is already calibrated, and later fits on other rows
@@ -410,9 +410,18 @@ class Node(NodeFitMixin, nn.Module):
                 UserWarning,
                 stacklevel=stacklevel,
             )
-        self.intercept.calibrate_intercept(train_df, train_df[self.name], self.ut)
-        for m in self.shifts.values():
+        for m in self._list_term_modules():
             m.calibrate(train_df)
+        if self.ut is not None:
+            q = train_df[self.name].quantile([self.ut.range_q, 1.0 - self.ut.range_q])
+            if q.iloc[1] <= q.iloc[0]:
+                raise ValueError(
+                    f"node {self.name!r}: the {self.ut.range_q:.0%} and "
+                    f"{1 - self.ut.range_q:.0%} quantiles coincide at {q.iloc[0]}. "
+                    "A continuous node needs a spread of values; a level index "
+                    "needs OrdinalNode()."
+                )
+            self.ut.set_range(q.iloc[0], q.iloc[1])
         if marginal_init:
             theta = self.marginal_theta(train_df[self.name].to_numpy())
             if theta is not None:

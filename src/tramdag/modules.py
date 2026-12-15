@@ -286,9 +286,7 @@ class TermModule(nn.Module):
         The statistics take the dtype and the device of the transform's
         buffers, so a float64 model freezes float64 statistics.
         ``Node.calibrate`` calls this once per term; a term without
-        an ``input_transform`` has nothing to freeze. The intercept slot has a
-        second step on top of this one, see
-        [`calibrate_intercept`][tramdag.modules.InterceptModule.calibrate_intercept].
+        an ``input_transform`` has nothing to freeze.
         """
         tr = self.input_transform
         if tr is None:
@@ -394,28 +392,6 @@ class InterceptModule(TermModule, ABC):
     def ci_parents(self) -> list[str]:
         """The parents of the groups, in their flat order."""
         return [p for g in self.groups for p in g]
-
-    def calibrate_intercept(self, train_df: pd.DataFrame, own, ut) -> None:
-        """Freeze the input stats and set the transform's domain, once.
-
-        The intercept slot calibrates one thing more than every other term, so
-        it says so in its own name rather than widening ``calibrate``: ``own``
-        is the node's training column and ``ut`` its monotone transform
-        (``None`` for an ordinal node: cutpoints have no domain), whose
-        ``range_q``/``1 - range_q`` quantiles map onto the pre-scaled domain.
-        """
-        self.calibrate(train_df)
-        if ut is None:
-            return
-        q = own.quantile([ut.range_q, 1.0 - ut.range_q])
-        if q.iloc[1] <= q.iloc[0]:
-            raise ValueError(
-                f"node {own.name!r}: the {ut.range_q:.0%} and "
-                f"{1 - ut.range_q:.0%} quantiles coincide at {q.iloc[0]}. A "
-                "continuous node needs a spread of values; a level index "
-                "needs OrdinalNode()."
-            )
-        ut.set_range(q.iloc[0], q.iloc[1])
 
     @abstractmethod
     def forward(self, feats: dict, n: int) -> Tensor:

@@ -110,7 +110,6 @@ classDiagram
     class InterceptModule {
         __init__(term, schema, n_params): intercept_module picks the class
         groups, ci_parents: the flat groups
-        calibrate_intercept(train_df, own, ut)
         forward(feats, n): theta
         split_theta(feats, n): one part per network
         marginal_start(theta)
