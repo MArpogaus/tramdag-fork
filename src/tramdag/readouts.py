@@ -2,18 +2,22 @@
 
 Coefficients (`ls_coefficients`), effect curves (`shift_curve`,
 `varying_coefficients`), the intercept decomposition (`intercept_contributions`),
-the meta-adjacency view (`to_matrix`) and the classical design matrix
-(`design_matrix`).
+the meta-adjacency view (`to_matrix`), the classical design matrix
+(`design_matrix`), the scores (`scores`) and the effect-modifier scan
+(`effect_modifier_scan`).
 """
 
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pandas as pd
 import torch
 
 from .modules import VaryingCoefficientModule
+from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -311,3 +315,166 @@ class ReadoutsMixin:
                 for k in range(1 if drop_first else 0, arr.shape[1]):
                     cols[f"{p}[{k}]"] = arr[:, k]
         return pd.DataFrame(cols, index=df.index)
+
+    @torch.no_grad()
+    def scores(self, df: pd.DataFrame, node: str) -> pd.DataFrame:
+        r"""Give the scores $\psi_i = \partial \ell_i / \partial \beta$ per observation.
+
+        The scores cover every ``LS`` weight and the ``beta0`` of every ``VC``
+        term. ``CS`` terms carry no interpretable coefficient, so this method
+        skips them.
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Observations. Must contain the node, its parents, its sources, and
+            the propensity inputs of centered VC terms.
+        node : str
+            Name of the node whose coefficients are scored.
+
+        Returns
+        -------
+        pd.DataFrame
+            One column per coefficient, shape ``(n, k)``, indexed like ``df``.
+            A continuous ``LS`` parent gives one column, named after the
+            parent. An ordinal ``LS`` parent gives one column per one-hot
+            level, named ``"{parent}[{k}]"``; a row's score sits in the column
+            of its level and the other columns are 0. A ``VC`` term gives one
+            column named after its treatment, which holds the ``beta0`` score.
+            For a binary ordinal treatment that score belongs to the identified
+            contrast of level 1 against level 0. ``CS`` and ``CI`` terms give no
+            column.
+
+        Notes
+        -----
+        The scores are not free of ``y``, because the derivative of the log-likelihood
+        needs the node column ``x``. The scores also need the ``e_hat`` inputs of
+        centered terms.
+
+        Raises
+        ------
+        KeyError
+            If ``node`` is unknown, or if a needed column is missing from
+            ``df``.
+        ValueError
+            If the node has no ``LS`` or ``VC`` term.
+        """
+        nd = self._find_node(node)
+        needed = [*nd.parents, node, *self._list_query_side_columns(nd)]
+        values = self._tensorize(df, needed)
+        feats = nd.features(values)
+        feats |= self._gather_side_columns(nd, values, len(df))
+        dlds = compute_dl_ds(nd, feats, values[node])
+
+        cols: dict[str, np.ndarray] = {}
+        for m in nd.shifts.values():
+            cols.update(m.score_columns(feats, dlds))
+        if not cols:
+            raise ValueError(
+                f"node {node!r} has no LS or VC terms. Shift scores need "
+                "at least one interpretable shift coefficient."
+            )
+        return pd.DataFrame(cols, index=df.index)
+
+    @torch.no_grad()
+    def effect_modifier_scan(
+        self,
+        df: pd.DataFrame,
+        node: str,
+        *,
+        t: str,
+        candidates: list[str] | None = None,
+        column: str | None = None,
+    ) -> pd.DataFrame:
+        r"""Scan the ``t``-coefficient scores for effect-modifier drift.
+
+        This is the M-fluctuation test of Zeileis & Hornik (2007) on the raw
+        treatment score, without the decorrelation from the other coefficients.
+        For each candidate covariate the scan orders the treatment coefficient's
+        scores by it, forms the scaled cumulative sum
+        $B_j = \sum_{i \le j} \psi_{(i)} / (\mathrm{sd}(\psi)\sqrt{n})$ and reports
+        $\sup_j |B_j|$ with its Kolmogorov p-value and the 5% critical value.
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Observations, as for [`scores`][tramdag.flow.CausalFlowDAG.scores].
+        node : str
+            Name of the outcome node.
+        t : str
+            Name of the treatment. Its scores column is ``t`` itself for a
+            continuous ``LS`` parent or a VC term (the ``beta0`` score), and the
+            identified level-1 column
+            ``"{t}[1]"`` for a binary ordinal LS parent.
+        candidates : list[str] | None, optional
+            Candidate covariates. Defaults to every node that is not ``t``,
+            not ``node`` and not a descendant of ``t``: a modifier is fixed
+            before the treatment, and a descendant would pick up the effect
+            itself.
+        column : str | None, optional
+            Score column to scan, overriding the ``t``-derived choice. This is the
+            way to scan one level contrast of a multi-level ordinal
+            treatment (e.g. ``"t[2]"``), which has no single default column.
+
+        Returns
+        -------
+        pd.DataFrame
+            Indexed by candidate, sorted by ``stat`` descending, with columns
+            ``stat``, ``p_value``, ``crit_5pct`` and ``flag``
+            (``stat > crit_5pct``).
+
+        Raises
+        ------
+        KeyError
+            If no score column exists for ``t`` on ``node``.
+        ValueError
+            If the score column is constant.
+        """
+        psi_df = self.scores(df, node)
+        if column is not None:
+            if column not in psi_df.columns:
+                raise KeyError(
+                    f"no score column {column!r} on node {node!r} "
+                    f"(have {list(psi_df.columns)})"
+                )
+            col = column
+        elif t in psi_df.columns:
+            col = t
+        elif (
+            t in self.spec
+            and self.spec[t].kind == "ordinal"
+            and self.spec[t].levels == 2
+            and f"{t}[1]" in psi_df.columns
+        ):
+            col = f"{t}[1]"
+        else:
+            raise KeyError(
+                f"no score column for treatment {t!r} on node {node!r} "
+                f"(have {list(psi_df.columns)}). For a multi-level ordinal "
+                "treatment pass column= with the level contrast to scan."
+            )
+        psi = psi_df[col].to_numpy()
+        n = len(psi)
+        sd = psi.std()
+        if sd == 0:
+            raise ValueError(
+                f"score column {col!r} is constant; there is nothing to scan"
+            )
+
+        if candidates is None:
+            candidates = list_default_candidates(self, node, t)
+        rows = {}
+        for c in candidates:
+            order = np.argsort(df[c].to_numpy(), kind="stable")
+            b = np.cumsum(psi[order]) / (sd * math.sqrt(n))
+            stat = float(np.abs(b).max())
+            rows[c] = {
+                "stat": stat,
+                "p_value": sup_bb_pvalue(stat),
+                "crit_5pct": CRIT_5PCT,
+                "flag": stat > CRIT_5PCT,
+            }
+        out = pd.DataFrame.from_dict(
+            rows, orient="index", columns=["stat", "p_value", "crit_5pct", "flag"]
+        )
+        return out.sort_values("stat", ascending=False)

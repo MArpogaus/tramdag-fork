@@ -122,15 +122,18 @@ one loop; it shares `train_loop` with `Node.fit`. The mechanics are in
 ## `readouts.py`: `ReadoutsMixin`
 
 The read-out methods (`varying_coefficients`, `ls_coefficients`, `to_matrix`,
-`intercept_contributions`, `design_matrix`, `shift_curve`) live here
-once and are methods of the flow through the mixin.
-
-## `scores.py`: effect-modifier detection
-
-[`node_scores()`][tramdag.scores.node_scores] and
-[`effect_modifier_scan()`][tramdag.scores.effect_modifier_scan] are the
-analytic scores and the fluctuation scan ([scores.md](scores.md)). The
+`intercept_contributions`, `design_matrix`, `shift_curve`, `scores`,
+`effect_modifier_scan`) live here once and are methods of the flow through the
+mixin. [`scores()`][tramdag.flow.CausalFlowDAG.scores] and
+[`effect_modifier_scan()`][tramdag.flow.CausalFlowDAG.effect_modifier_scan]
+are the analytic scores and the fluctuation scan ([scores.md](scores.md)). The
 per-term score columns come from each term's `score_columns` hook.
+
+## `scores.py`: the score helpers
+
+The module holds the closed-form score derivative `compute_dl_ds`, the default
+candidates of the scan and [`sup_bb_pvalue()`][tramdag.scores.sup_bb_pvalue],
+the p-value of the scan statistic.
 
 ## `callbacks.py`: the shipped `fit` callbacks
 

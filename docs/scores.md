@@ -140,8 +140,8 @@ $\beta_0$.
 `df` and one column per interpretable shift coefficient of the node. A `CS`
 term has no single coefficient and so no column. The scores also serve
 influence analyses and robust standard errors. The
-[`effect_modifier_scan`][tramdag.scores.effect_modifier_scan] and
-[`node_scores`][tramdag.scores.node_scores] docstrings give the options and
+[`effect_modifier_scan`][tramdag.flow.CausalFlowDAG.effect_modifier_scan] and
+[`scores`][tramdag.flow.CausalFlowDAG.scores] docstrings give the options and
 the column names.
 
 ## How the code computes the scores

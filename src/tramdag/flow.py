@@ -17,7 +17,6 @@ import pandas as pd
 import torch
 from torch import Tensor, nn
 
-from . import scores
 from .fitting import FitMixin, seeded
 from .modules import LinearShiftModule
 from .networks import MLP
@@ -713,35 +712,6 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             theta.repeat_interleave(m, 0), shift.repeat_interleave(m), y.repeat(n)
         )
         return log_p.exp().view(n, m).cpu().numpy()
-
-    @torch.no_grad()
-    def scores(self, df: pd.DataFrame, node: str) -> pd.DataFrame:
-        r"""Give the scores $\psi_i = \partial \ell_i / \partial \beta$.
-
-        The method form of [`node_scores`][tramdag.scores.node_scores], which
-        documents the arguments and the column naming.
-        """
-        return scores.node_scores(self, df, node)
-
-    @torch.no_grad()
-    def effect_modifier_scan(
-        self,
-        df: pd.DataFrame,
-        node: str,
-        *,
-        t: str,
-        candidates: list[str] | None = None,
-        column: str | None = None,
-    ) -> pd.DataFrame:
-        """Rank candidate effect modifiers with a fluctuation scan.
-
-        The method form of
-        [`effect_modifier_scan`][tramdag.scores.effect_modifier_scan], which
-        documents the method, the arguments and the result columns.
-        """
-        return scores.effect_modifier_scan(
-            self, df, node, t=t, candidates=candidates, column=column
-        )
 
     def save(self, path: str | Path) -> None:
         """Write the model, its history and its provenance to a checkpoint.
