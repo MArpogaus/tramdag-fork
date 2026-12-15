@@ -19,7 +19,7 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ShiftModule, TermModule
+from .modules import TermModule
 from .networks import MLP
 from .nodes import (
     Node,
@@ -154,12 +154,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         self.sources = {n: e for n, e in self.spec.items() if e.kind == "source"}
         self.init = init
         self.nodes = nn.ModuleDict(
-            {name: self._build_node(name, seed) for name in self.order}
+            {
+                name: self._build_node(name, seed, zero_shift_networks)
+                for name in self.order
+            }
         )
-        if zero_shift_networks:
-            for m in self.modules():
-                if isinstance(m, ShiftModule):
-                    m.zero_shift()
         self.meta: dict = {}
         self.to(device)
 
@@ -190,12 +189,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         parents = [p for p in node_parents(self.spec[name]) if p not in self.sources]
         return {p: schema_entry(self.spec[p]) for p in parents}
 
-    def _build_node(self, name: str, seed: int | None) -> Node:
+    def _build_node(
+        self, name: str, seed: int | None, zero_shift_networks: bool
+    ) -> Node:
         """Build and initialize one node from ``(seed, name)``.
 
         The node gets the resolved spec, whose terms read their sources
         through the context path. Without a seed the node draws from torch's
-        global stream.
+        global stream. ``zero_shift_networks`` then starts every shift at 0.
         """
         node_spec = copy.copy(self.spec[name])
         node_spec.terms = [
@@ -211,9 +212,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                         owner, (MLP, TermModule)
                     ):
                         _init_linear(m, self.init)
-                for m in node.modules():
-                    if isinstance(m, ShiftModule):
-                        m.post_init()
+                for m in node.shifts.values():
+                    m.post_init()
+        if zero_shift_networks:
+            for m in node.shifts.values():
+                m.zero_shift()
         return node
 
     @property
