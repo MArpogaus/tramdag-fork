@@ -60,7 +60,7 @@ __all__ = [
     "validate_and_sort",
 ]
 
-_INPUT_TRANSFORMS = ("minmax", "standardize")
+_INPUT_SCALES = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
@@ -136,37 +136,21 @@ def _serialize_term(term: Term) -> dict:
     }
 
 
-def _validate_input_transform(term: Term, value):
-    """Give ``input_transform`` back, or refuse a value the term cannot apply.
-
-    The plain form is one transform for every continuous network input; the
-    mapping form names a transform per input, as ``{input: transform}``. A
-    mapping key must be an input that the term reads through its network.
+def _validate_input_scale(value):
+    """Give ``input_scale`` back, or refuse a value that is no input scale.
 
     Raises
     ------
     ValueError
-        If a transform is neither a known name nor a callable
-        ``fn(x, train)``, or a mapping key names no network input.
+        If ``value`` is neither ``None``, a known name nor a callable
+        ``fn(x, train)``.
     """
-    expected = (
-        "input_transform must be 'minmax', 'standardize', a callable "
-        "fn(x, train) or a mapping of these, got"
-    )
-    if not isinstance(value, dict):
-        if value is not None and not (callable(value) or value in _INPUT_TRANSFORMS):
-            raise ValueError(f"{expected} {value!r}")
+    if value is None or callable(value) or value in _INPUT_SCALES:
         return value
-    inputs = term.network_parents
-    for key, entry in value.items():
-        if not (callable(entry) or entry in _INPUT_TRANSFORMS):
-            raise ValueError(f"{expected} {entry!r} for {key!r}")
-        if key not in inputs:
-            raise ValueError(
-                f"{term.name}(...): input_transform names {key!r}, which the "
-                f"term does not read through its network; it reads {inputs!r}"
-            )
-    return dict(value)
+    raise ValueError(
+        "input_scale must be 'minmax', 'standardize', a callable fn(x, train) "
+        f"or None, got {value!r}"
+    )
 
 
 def _normalize_terms(value):
@@ -221,9 +205,8 @@ def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> Non
     ------
     ValueError
         If a parent is unknown, or a term reads a source that it cannot read:
-        the term reads no sources, it has the default ``MLP``, which reads
-        node parents only, its ``input_transform`` names a source, or it reads
-        sources only and carries the plain ``input_transform``.
+        the term reads no sources, or it has the default ``MLP``, which reads
+        node parents only.
     """
     for p in term.parents:
         if p not in spec:
@@ -238,18 +221,6 @@ def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> Non
         raise ValueError(
             f"node {name!r}: {term.name}(...) reads the source(s) {read!r} and "
             "needs its own net=; the default MLP reads the node parents only"
-        )
-    value = term.input_transform
-    if isinstance(value, dict) and (named := [p for p in read if p in value]):
-        raise ValueError(
-            f"node {name!r}: input_transform names the source {named[0]!r}; the "
-            "load() of the source is its transform"
-        )
-    if read and len(read) == len(term.parents) and value:
-        raise ValueError(
-            f"node {name!r}: {term.name}({', '.join(read)}) reads sources only "
-            "and takes no input_transform; the load() of a source is its "
-            "transform"
         )
 
 
@@ -315,18 +286,32 @@ def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
     return order
 
 
-def _deserialize_term(
-    name: str, entry: dict, ordinal: bool, schema: dict, strict: bool
-) -> Term:
+def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Term:
     """Rebuild one term; ``strict`` refuses an omitted acting option."""
     cls = _resolve_class(__name__, entry["term"], Term)
     term = cls.from_serialized(tuple(entry["parents"]), entry["options"])
-    acting = term.acting_options(ordinal, schema)
+    acting = term.acting_options(ordinal)
     if strict and (gap := [k for k in acting if k not in entry["options"]]):
         raise ValueError(
             f"node {name!r}: term {entry['term']!r} omits option {gap[0]!r}"
         )
     return term
+
+
+def _deserialize_node(name: str, entry: dict, terms: list, read: bool) -> NodeSpec:
+    """Rebuild one modelled node from its rebuilt terms.
+
+    ``read`` refuses a continuous entry that omits ``input_scale``.
+    """
+    if entry["kind"] == "continuous":
+        if read and "input_scale" not in entry:
+            raise ValueError(
+                f"node {name!r}: a network reads it, and it omits input_scale"
+            )
+        return ContinuousNode(terms, entry.get("input_scale"))
+    if entry["kind"] == "ordinal":
+        return OrdinalNode(entry["levels"], terms)
+    raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
 
 
 def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
@@ -447,8 +432,8 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
 
     The result is JSON- and YAML-safe (tuples become lists at any depth), so a
     spec round-trips through ``json``/YAML as well as through
-    ``torch.save``, except when a term carries a *callable*
-    ``input_transform``, which serializes only through pickle
+    ``torch.save``, except when a node carries a *callable*
+    ``input_scale``, which serializes only through pickle
     (``torch.save``); the network guide (docs/networks.md) holds the rule.
 
     A custom term is written as its import path, ``module.ClassName``, and
@@ -481,6 +466,8 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
         }
         if node.kind == "ordinal":
             d["levels"] = node.levels
+        else:
+            d["input_scale"] = node.input_scale
         out[name] = d
     return out
 
@@ -499,8 +486,9 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         The serialized spec, as produced by [`spec_to_dict`][].
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
-        [`acting_options`][tramdag.spec.Term.acting_options], or an option of
-        a source's ``__init__``. Default False.
+        [`acting_options`][tramdag.spec.Term.acting_options], a continuous
+        entry that a network reads and that omits ``input_scale``, or an
+        option of a source's ``__init__``. Default False.
 
     Returns
     -------
@@ -516,26 +504,21 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         If the entry names a class that is no term or source, or the class
         does not take the options the entry names.
     """
-    schema = {
-        n: "continuous" if e["kind"] == "continuous" else e.get("levels")
-        for n, e in d.items()
-    }
-    spec: dict[str, NodeSpec] = {}
-    for name, entry in d.items():
-        if entry["kind"] == "source":
-            spec[name] = _deserialize_source(name, entry, strict)
-            continue
-        ordinal = entry["kind"] == "ordinal"
-        terms = [
-            _deserialize_term(name, t, ordinal, schema, strict) for t in entry["terms"]
+    terms = {
+        name: [
+            _deserialize_term(name, t, entry["kind"] == "ordinal", strict)
+            for t in entry["terms"]
         ]
-        if entry["kind"] == "continuous":
-            spec[name] = ContinuousNode(terms)
-        elif entry["kind"] == "ordinal":
-            spec[name] = OrdinalNode(entry["levels"], terms)
-        else:
-            raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
-    return spec
+        for name, entry in d.items()
+        if entry["kind"] != "source"
+    }
+    read = {p for ts in terms.values() for t in ts for p in t.network_parents}
+    return {
+        name: _deserialize_source(name, entry, strict)
+        if entry["kind"] == "source"
+        else _deserialize_node(name, entry, terms[name], strict and name in read)
+        for name, entry in d.items()
+    }
 
 
 # %% public classes --------------------------------------------------------------------
@@ -579,16 +562,12 @@ class Term:
     net_kwargs : dict
         The keyword arguments of ``net``, as written; absent for a term
         without a network.
-    input_transform : str | callable | dict | None
-        The transform of the network inputs; ``None`` for a term without a
-        network.
     """
 
     reads_sources = False
     classical = False
     context: Mapping[str, SourceNode] = MappingProxyType({})
     net: type | None = None
-    input_transform: object = None
 
     def __init_subclass__(cls, **kwargs):
         """Refuse a term class without ``name`` (the wire key) or ``module``."""
@@ -597,42 +576,25 @@ class Term:
             if attr not in cls.__dict__:
                 raise TypeError(f"{cls.__name__}: a Term subclass sets `{attr} = ...`")
 
-    def __init__(
-        self,
-        *parents: str,
-        net: type | str | None = None,
-        input_transform: object = None,
-        **net_kwargs,
-    ):
+    def __init__(self, *parents: str, net: type | str | None = None, **net_kwargs):
         self.parents = tuple(parents)
         if net is not None:
             self.net = _resolve_class(MLP.__module__, net, nn.Module)
             self.net_kwargs = _convert_sequences(net_kwargs, tuple)
-            self.input_transform = _validate_input_transform(self, input_transform)
-        elif net_kwargs or input_transform is not None:
+        elif net_kwargs:
             raise TypeError(
                 f"the {self.name} term has no network here, so it takes no "
-                f"network keywords; got {sorted(net_kwargs)} and "
-                f"input_transform={input_transform!r}"
+                f"network keywords; got {sorted(net_kwargs)}"
             )
 
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
+    def acting_options(self, ordinal: bool) -> tuple[str, ...]:
         """Give the options that act on this term, the parents excluded.
 
         An option acts when setting it changes the model. ``ordinal`` says
-        whether the node is ordinal. ``schema`` maps each node name to
-        "continuous" or its level count. ``input_transform`` acts only when a
-        network parent is continuous. A subclass overrides this to drop the
-        other options that cannot act on it.
+        whether the node is ordinal. A subclass overrides this to drop the
+        options that cannot act on it.
         """
-        scaled = any(schema.get(p) == "continuous" for p in self.network_parents)
-        return tuple(
-            k
-            for k in vars(self)
-            if k != "parents" and (scaled or k != "input_transform")
-        )
+        return tuple(k for k in vars(self) if k != "parents")
 
     @classmethod
     def from_serialized(cls, parents: tuple[str, ...], options: dict) -> Term:
@@ -657,9 +619,10 @@ class Term:
     def network_parents(self) -> tuple[str, ...]:
         """The parents the term reads through a network.
 
-        Every parent for a term with a ``net``, none for a plain term.
-        The acting options, the scaling warning of the calibration and the
-        ``input_transform`` checks read this.
+        Every parent for a term with a ``net``, none for a plain term. The
+        networks read these parents as their nodes represent them; the term
+        reads every other parent raw or one-hot. The scaling warning of the
+        calibration and the strict loading of ``input_scale`` read this.
         """
         return self.parents if self.net is not None else ()
 
@@ -749,15 +712,6 @@ class Intercept(Term):
         a class in [`networks`][tramdag.networks]. tramdag builds it as
         ``net(n_in, n_out, **net_kwargs)``; the network guide
         (docs/networks.md) holds the contract.
-    input_transform : str | callable | dict | None, optional
-        ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``
-        applied to every continuous network input, or a mapping
-        ``{input: transform}`` with one transform per input. ``train`` is
-        that column's raw training data, frozen at calibration. A mapping key
-        that is an ordinal parent is ignored. A source takes no entry: its
-        ``load`` is its transform. ``None``, the default, applies no
-        transform. The network guide (docs/networks.md) holds the contract
-        of a callable.
     **net_kwargs
         The keyword arguments of ``net``, which the term stores as
         ``net_kwargs``. The network checks them when the flow builds it.
@@ -769,8 +723,8 @@ class Intercept(Term):
         interaction to disallow needs two).
     TypeError
         If ``net`` is no ``nn.Module`` class, or a term without parents gets
-        network keywords or ``input_transform``. Without parents the term has
-        no network and ignores ``net``.
+        network keywords. Without parents the term has no network and ignores
+        ``net``.
     """
 
     name = "I"
@@ -783,15 +737,9 @@ class Intercept(Term):
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
         net: type | str = MLP,
-        input_transform: object = None,
         **net_kwargs,
     ):
-        super().__init__(
-            *parents,
-            net=net if parents else None,
-            input_transform=input_transform,
-            **net_kwargs,
-        )
+        super().__init__(*parents, net=net if parents else None, **net_kwargs)
         self.transform = transform
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
@@ -802,9 +750,7 @@ class Intercept(Term):
                 "argument"
             )
 
-    def acting_options(
-        self, ordinal: bool, schema: dict[str, str | int]
-    ) -> tuple[str, ...]:
+    def acting_options(self, ordinal: bool) -> tuple[str, ...]:
         """Give the options that act on this intercept.
 
         The rule of the base holds, and two more: an ordinal intercept is
@@ -814,9 +760,7 @@ class Intercept(Term):
         drop = {"transform", "transform_kwargs"} if ordinal else set()
         if len(self.parents) < 2:
             drop.add("allow_interaction")
-        return tuple(
-            k for k in super().acting_options(ordinal, schema) if k not in drop
-        )
+        return tuple(k for k in super().acting_options(ordinal) if k not in drop)
 
     @property
     def reads_sources(self) -> bool:
@@ -844,8 +788,8 @@ class LinearShift(Term):
     Parameters
     ----------
     *parents : str
-        Exactly one parent name. The weight stays the interpretable
-        raw-unit coefficient, so an LS takes no ``input_transform``.
+        Exactly one parent name. The term reads the parent raw, so the
+        weight stays the interpretable raw-unit coefficient.
 
     Raises
     ------
@@ -877,9 +821,6 @@ class ComplexShift(Term):
     ----------------
     net : type | str, optional
         As for [`Intercept`][].
-    input_transform : str | callable | dict | None, optional
-        As for [`Intercept`][], over the parents. ``None``, the default,
-        applies no transform.
     **net_kwargs
         As for [`Intercept`][].
 
@@ -899,12 +840,9 @@ class ComplexShift(Term):
         self,
         *parents: str,
         net: type | str = MLP,
-        input_transform: object = None,
         **net_kwargs,
     ):
-        super().__init__(
-            *parents, net=net, input_transform=input_transform, **net_kwargs
-        )
+        super().__init__(*parents, net=net, **net_kwargs)
         if not self.parents:
             raise ValueError("CS() needs at least one parent")
 
@@ -945,9 +883,6 @@ class VaryingCoefficient(Term):
     net : type | str, optional
         As for [`Intercept`][], the network of $b_\Theta$. It needs a
         ``zero_output()`` method; ``MLP`` has one.
-    input_transform : str | callable | dict | None, optional
-        As for [`Intercept`][], over the modifiers. ``None``, the default,
-        applies no transform.
     **net_kwargs
         As for [`Intercept`][].
 
@@ -970,7 +905,6 @@ class VaryingCoefficient(Term):
         penalty: float = 1.0,
         propensity: str | None = None,
         net: type | str = MLP,
-        input_transform: object = None,
         **net_kwargs,
     ):
         if penalty < 0:
@@ -986,9 +920,7 @@ class VaryingCoefficient(Term):
             raise ValueError(
                 f"VC(): {t!r} cannot be both the treatment (t) and a modifier"
             )
-        super().__init__(
-            t, *modifiers, net=net, input_transform=input_transform, **net_kwargs
-        )
+        super().__init__(t, *modifiers, net=net, **net_kwargs)
         self.penalty = float(penalty)
         self.propensity = propensity
 
@@ -1081,20 +1013,28 @@ class ContinuousNode(NodeSpec):
         arguments of the transform class go in
         ``transform_kwargs={...}``. If they are wrong, that class says so; this
         layer does not second-guess it.
+    input_scale : str | callable | None, optional
+        How the networks of the node's children read its column:
+        ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``, where
+        ``train`` is the node's training column. The first fit freezes the
+        statistics. ``None``, the default, reads the raw column. An ``LS``
+        and a ``VC`` treatment always read the raw column. The network guide
+        (docs/networks.md) holds the contract of a callable.
 
     Raises
     ------
     TypeError
         If a formula entry is not a term.
     ValueError
-        If the formula has more than one intercept term, or the intercept
-        is not first.
+        If the formula has more than one intercept term, the intercept is
+        not first, or ``input_scale`` is no input scale.
     """
 
     kind = "continuous"
 
-    def __init__(self, terms=None):
+    def __init__(self, terms=None, input_scale=None):
         self.terms = _normalize_terms(terms)
+        self.input_scale = _validate_input_scale(input_scale)
 
     @property
     def transform(self) -> str:
@@ -1107,8 +1047,11 @@ class ContinuousNode(NodeSpec):
         return self.terms[0].transform_kwargs
 
     def __repr__(self):
-        """Show the terms and the transform."""
-        return f"ContinuousNode({self.terms!r}, transform={self.transform!r})"
+        """Show the terms, the transform and the input scale."""
+        return (
+            f"ContinuousNode({self.terms!r}, transform={self.transform!r}, "
+            f"input_scale={self.input_scale!r})"
+        )
 
 
 class OrdinalNode(NodeSpec):

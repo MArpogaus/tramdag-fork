@@ -33,7 +33,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
-| [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs-on-a-term)). |
+| [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
 | [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
 
@@ -104,8 +104,9 @@ on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
 methods `log_prob`, `sample`, `abduct` and `marginal_theta`
 ([architecture.md](architecture.md#node-kinds)). `represent` gives the
-node's column as the networks of its children read it, and `term_inputs`
-gives each term its view of a batch. The shared helpers (`encode`,
+node's column as the networks of its children read it. A continuous node
+applies its frozen `input_scale` there. `term_inputs` gives each term its
+view of a batch. The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
 both the node and the flow.
 

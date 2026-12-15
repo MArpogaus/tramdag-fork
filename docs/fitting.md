@@ -72,8 +72,8 @@ the final weights unless a callback restores others. The
   row order. The seed also keys the random draws of the networks, such as
   dropout ([code-map.md](code-map.md#flowpy-the-model)).
 - **Calibration.** The first fit calibrates each node on the training frame.
-  Every term freezes its data-dependent state there: the intercept its
-  `range_q` quantiles and each `input_transform=` its statistics. A loaded
+  Every node freezes its data-dependent state there: the intercept its
+  `range_q` quantiles and an `input_scale=` its statistics. A loaded
   checkpoint is never recalibrated.
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`

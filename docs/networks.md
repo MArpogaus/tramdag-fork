@@ -91,8 +91,8 @@ the DAG, such as an image, that a network reads.
   `CS("img_id", net=CNN)`. The term needs its own `net=`, because the default
   `MLP` reads the parents only. `LS`, `VC`, an additive `CI` and a custom
   term refuse a source; the term attribute `reads_sources` says so. A custom
-  term with `reads_sources` can leave out `net` and `input_transform`; the
-  reader rules then skip them. At least
+  term with `reads_sources` can leave out `net`; the reader rules then skip
+  it. At least
   one term reads each source. A source enters a node through one term, so a
   source in the `CI` and in a `CS` of one node raises.
 - **The column.** The source column holds one fixed integer ID per row over
@@ -107,9 +107,8 @@ the DAG, such as an image, that a network reads.
   example an image per row. A float output must have the dtype of the model.
   Another dtype is for output that is not float: an `EmbeddingBag` reads
   int64 tokens. tramdag checks the row count and the float dtype, and names
-  the source when `load` raises or returns the wrong kind. The `load`
-  transforms that column, so an `input_transform` entry for a source raises.
-  The term calls `load` in training and in every query, and the checkpoint
+  the source when `load` raises or returns the wrong kind. The batch
+  assembly calls `load` in training and in every query, and the checkpoint
   holds no data of the source.
 - **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
   reads the images of the IDs from one `.npy` array, opened memory-mapped
@@ -142,30 +141,31 @@ the DAG, such as an image, that a network reads.
   image shift through an `ImageSourceNode` and a `CNN`, adds a source of
   your own, and runs an image swap.
 
-## Input transforms
+## Input scaling
 
-- **Two forms.** The plain form of `input_transform=` applies one transform
-  to every continuous parent that the network reads
-  ([model.md](model.md#the-three-knobs-on-a-term)). The mapping form names
-  one transform per parent, as a mapping from parent name to transform. A
-  parent that the mapping does not name stays raw. A key that is not a
-  network input of the term raises a `ValueError` at construction. A source
-  takes no transform: its `load` is its transform. So a term whose parents
-  are all sources takes no `input_transform`.
-- **Ordinal inputs.** An ordinal parent enters one-hot and takes no
-  transform. The mapping ignores its key, as the plain form ignores it.
-- **The statistics.** The first fit freezes the statistics of each input
-  from the training rows. The scaling warning names every continuous parent
-  that a network reads raw, also one that a mapping skips. It checks no
-  source.
+- **On the node.** `ContinuousNode(input_scale=)` sets how every network
+  that reads the node sees its column: `"minmax"`, `"standardize"` or a
+  callable ([model.md](model.md#the-three-knobs)). Each network reader of
+  the node sees the same scaled column. An `LS` and the treatment of a `VC`
+  read the raw column. An ordinal node enters one-hot and takes no scale. A
+  source takes no scale: its `load` gives what the network reads.
+- **The statistics.** The first fit freezes the statistics from the node's
+  own training column, in the node's state dict. The scaling warning names
+  every continuous parent without an `input_scale` that a network reads. It
+  checks no source.
+- **A node alone.** A node reads its parents as the flow's parent nodes
+  represent them. A lone `Node` has no parent nodes and reads its parents
+  raw or one-hot. So `Node.save` refuses a node with a scaled parent, as it
+  refuses a node that reads a source; save the flow. A node that reads a
+  scaled parent fits only after a calibration of that parent: fit the flow,
+  or call `calibrate` of the parent first.
 - **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of
   shape `(n, 1)`, in the dtype and on the device of the model. `train` is
   the frozen training column. The callable returns a tensor in the dtype of
-  `x` and on its device. A transform of a parent keeps the width of the
-  column; tramdag does not check it.
-- **Queries.** The transform also runs at query time. So a random
-  augmentation belongs in the network, under `self.training`, not in the
-  transform.
+  `x` and on its device. A callable keeps the width of the column; tramdag
+  does not check it.
+- **Queries.** The scale also runs at query time. So a random augmentation
+  belongs in the network, under `self.training`, not in the scale.
 - **Pickling.** A callable serializes through pickle only, so a spec with a
   callable has no YAML form. The callable must be a module-level function
   or an instance of a module-level class.

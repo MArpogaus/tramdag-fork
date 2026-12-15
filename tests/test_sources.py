@@ -138,6 +138,35 @@ def test_a_source_ci_twin_matches_the_root_node_with_ci():
     assert np.array_equal(a["contributions"]["c"], b["contributions"]["c"])
 
 
+def test_a_source_read_by_two_nodes_loads_once_per_batch():
+    """A joint fit and a query load a source once per batch for all readers;
+    a per-node fit loads it once per batch of each reading node.
+    """
+    df = _frame().assign(z=lambda d: d["c"] + d["x"])
+    spec = {
+        "c": CountingSourceNode(),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+        "z": ContinuousNode(CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    CALLS.clear()
+    flow.fit_jointly(df, epochs=2, batch_size=100, seed=0)
+    assert CALLS == [100] * 6
+    CALLS.clear()
+    flow.fit(df, epochs=1, batch_size=100, seed=0)
+    assert CALLS == [100] * 6
+    for query in (
+        lambda: flow.log_prob(df),
+        lambda: flow.nll(df),
+        lambda: flow.abduct(df),
+        lambda: flow.sample(sources=df),
+    ):
+        CALLS.clear()
+        query()
+        assert CALLS == [300]
+
+
 def test_a_source_only_term_gets_x_of_width_zero():
     df = _frame(20)
     spec = {"c": ColumnSourceNode(), "y": ContinuousNode(CS("c", net=_Shapes))}
@@ -213,20 +242,12 @@ def test_do_on_a_source_raises_with_the_sources_hint():
         (lambda: CS("c"), r"reads the source\(s\) \['c'\] and needs its own net="),
         (lambda: CI("c"), r"reads the source\(s\) \['c'\] and needs its own net="),
         (
-            lambda: CS("x", "c", net=_CatMLP, input_transform={"c": "minmax"}),
-            r"input_transform names the source 'c'",
-        ),
-        (
             lambda: CI("x", "c", allow_interaction=False, net=_CatMLP),
             r"I cannot read the source 'c'; only a joint CI and a CS",
         ),
         (
             lambda: CI("c", net=_CatMLP) + CS("x", "c", net=_CatMLP),
             r"parent 'c' appears in more than one term",
-        ),
-        (
-            lambda: CS("c", net=_CtxLinear, input_transform="minmax"),
-            r"CS\(c\) reads sources only and takes no input_transform",
         ),
         (lambda: CS("cc", net=_CtxLinear), r"unknown parent 'cc'"),
     ],
@@ -250,19 +271,22 @@ def test_a_custom_term_that_reads_sources_gets_the_reader_rules():
         validate_and_sort(spec)
 
 
-def test_a_plain_or_empty_transform_reaches_the_parents_only():
-    """The plain form transforms the node parent; an empty mapping none."""
+def test_a_scaled_parent_reaches_the_network_next_to_a_source():
+    """A joint network reads its parent scaled and its source as loaded."""
     df = _frame(40)
-    for value, want in [("minmax", ("x",)), ({}, None)]:
-        spec = {
-            "c": ColumnSourceNode(),
-            "x": ContinuousNode(),
-            "y": ContinuousNode(CS("x", "c", net=_CatMLP, input_transform=value)),
-        }
-        flow = CausalFlowDAG(spec, seed=0)
-        flow.fit(df, epochs=1, batch_size=40, seed=0)
-        tr = flow.nodes["y"].shifts["x+c"].input_transform
-        assert (tr if tr is None else tr.cols) == want
+    spec = {
+        "c": ColumnSourceNode(),
+        "x": ContinuousNode(input_scale="minmax"),
+        "y": ContinuousNode(CS("x", "c", net=_Echo)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit(df, epochs=1, batch_size=40, seed=0)
+    flow.log_prob(df)
+    x, c = flow.nodes["y"].shifts["x+c"].net.seen
+    xv = df["x"].to_numpy()
+    want = (xv - xv.min()) / (xv.max() - xv.min())
+    np.testing.assert_allclose(x[:, 0], want, rtol=1e-6)
+    np.testing.assert_array_equal(c[:, 0], df["c"].to_numpy())
 
 
 def test_node_save_refuses_a_node_that_reads_a_source(tmp_path):
@@ -410,10 +434,7 @@ def test_a_source_spec_round_trips(tmp_path):
         "s": ColumnSourceNode(),
         "c": ImageSourceNode(tmp_path / "images.npy"),
         "x": ContinuousNode(),
-        "y": ContinuousNode(
-            I("s", net=_CatMLP)
-            + CS("x", "c", net=_CatMLP, input_transform={"x": "minmax"})
-        ),
+        "y": ContinuousNode(I("s", net=_CatMLP) + CS("x", "c", net=_CatMLP)),
     }
     wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
     assert wire["s"] == {
@@ -527,9 +548,9 @@ def test_sources_reach_the_net_in_the_order_written():
     np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
 
 
-def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
-    """A mapping transforms a parent, and the source's ``load`` transforms its
-    own column, in the term's column order (parents, then sources).
+def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
+    """A scaled parent and the loaded source reach the network in the term's
+    column order (parents, then sources).
     """
     df = pd.DataFrame(
         {
@@ -540,10 +561,8 @@ def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
     )
     spec = {
         "c": SquareSourceNode(),
-        "x": ContinuousNode(),
-        "y": ContinuousNode(
-            CS("c", "x", net=_Echo, input_transform={"x": "minmax"}),
-        ),
+        "x": ContinuousNode(input_scale="minmax"),
+        "y": ContinuousNode(CS("c", "x", net=_Echo)),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow._calibrate(df)
@@ -551,40 +570,10 @@ def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
     shift(node.term_inputs(shift, feats, flow._represent(feats, ["x", "c"])))
-    assert tuple(shift.input_transform.cols) == ("x",)
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
     np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))
     np.testing.assert_allclose(c, cv.view(-1, 1, 1).expand(-1, 2, 2))
-
-
-def test_a_source_read_by_two_nodes_loads_once_per_batch():
-    """A joint fit and a query load a source once per batch for all readers;
-    a per-node fit loads it once per batch of each reading node.
-    """
-    df = _frame().assign(z=lambda d: d["c"] + d["x"])
-    spec = {
-        "c": CountingSourceNode(),
-        "x": ContinuousNode(),
-        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
-        "z": ContinuousNode(CS("c", net=_CtxLinear)),
-    }
-    flow = CausalFlowDAG(spec, seed=0)
-    CALLS.clear()
-    flow.fit_jointly(df, epochs=2, batch_size=100, seed=0)
-    assert CALLS == [100] * 6
-    CALLS.clear()
-    flow.fit(df, epochs=1, batch_size=100, seed=0)
-    assert CALLS == [100] * 6
-    for query in (
-        lambda: flow.log_prob(df),
-        lambda: flow.nll(df),
-        lambda: flow.abduct(df),
-        lambda: flow.sample(sources=df),
-    ):
-        CALLS.clear()
-        query()
-        assert CALLS == [300]
 
 
 # %% public classes --------------------------------------------------------------------

@@ -37,12 +37,7 @@ from .fitting import (
     split_validation,
     train_loop,
 )
-from .modules import (
-    LinearShiftModule,
-    TermModule,
-    VaryingCoefficientModule,
-    column_transforms,
-)
+from .modules import LinearShiftModule, TermModule, VaryingCoefficientModule
 from .sources import SourceNode
 from .spec import (
     Intercept,
@@ -68,27 +63,22 @@ UNSCALED_LIMIT = 10.0
 
 
 # %% private functions -----------------------------------------------------------------
-def _find_unscaled_parents(
-    node_spec: NodeSpec, schema: dict[str, str | int], train_df: pd.DataFrame
-) -> list[str]:
+def _find_unscaled_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
     """List the continuous parents a network reads raw while far from unit scale.
 
-    A network term reads its parents (a ``VC`` its modifiers) through its own
-    ``input_transform``. A parent is listed when a term reads it without a
-    transform for that column and its training column has a magnitude above
-    ``UNSCALED_LIMIT``.
+    A network term reads its parents (a ``VC`` its modifiers) as their nodes
+    represent them. A continuous parent is listed when its node has no
+    ``input_scale`` and its training column has a magnitude above
+    ``UNSCALED_LIMIT``. A lone node has no parent nodes, so it lists every
+    such parent.
     """
-    names = {}
-    for term in node_spec.terms:
-        if not term.network_parents:
-            continue
-        done = column_transforms(term.input_transform, term.network_parents, schema)
-        read = [
-            p
-            for p in term.network_parents
-            if schema[p] == "continuous" and p not in done
-        ]
-        names.update(dict.fromkeys(read))
+    read = [p for t in node.node_spec.terms for p in t.network_parents]
+    names = [
+        p
+        for p in dict.fromkeys(read)
+        if node.schema[p] == "continuous"
+        and getattr(node.parent_nodes.get(p), "input_scale", None) is None
+    ]
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 
@@ -204,9 +194,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     Raises
     ------
     ValueError
-        If the spec does not pickle: a callable ``input_transform`` pickles
-        only as a module-level function or an instance of a module-level
-        class (docs/networks.md).
+        If the spec does not pickle: a callable ``input_scale`` pickles only
+        as a module-level function or an instance of a module-level class
+        (docs/networks.md).
     """
     from . import __version__
 
@@ -221,11 +211,63 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
         torch.save(payload | {"meta": meta}, path)
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
-            "the spec does not serialize: a callable input_transform "
+            "the spec does not serialize: a callable input_scale "
             "must be picklable, a module-level function or an instance of a "
             "module-level class; use 'minmax'/'standardize', or define the "
             "callable at module level"
         ) from err
+
+
+# %% private classes -------------------------------------------------------------------
+class _InputScale(nn.Module):
+    """A node's frozen input scale over its own column.
+
+    ``set_stats`` freezes the statistics from the training column once:
+    ``"minmax"`` freezes lo/hi, ``"standardize"`` mean/std, and a callable
+    keeps the raw training column and runs as ``fn(x, train)``, so its
+    training statistics are always the frozen training data, never the
+    batch's.
+    """
+
+    def __init__(self, method):
+        super().__init__()
+        self.method = method
+        if method == "minmax":
+            self.register_buffer("lo", torch.zeros(1))
+            self.register_buffer("hi", torch.ones(1))
+        elif method == "standardize":
+            self.register_buffer("mean", torch.zeros(1))
+            self.register_buffer("std", torch.ones(1))
+        else:
+            self.register_buffer("train_column", torch.zeros(0, 1))
+
+    def set_stats(self, column: Tensor) -> None:
+        """Freeze the statistics from the raw ``(n_train, 1)`` training column."""
+        if self.method == "minmax":
+            self.lo.copy_(column.min(0).values)
+            self.hi.copy_(column.max(0).values)
+        elif self.method == "standardize":
+            self.mean.copy_(column.mean(0))
+            self.std.copy_(column.std(0))
+        else:
+            self.train_column = column
+
+    def _load_from_state_dict(self, state_dict: dict, prefix: str, *args) -> None:
+        """Give the training column the shape of the checkpoint, then load it."""
+        key = prefix + "train_column"
+        if key in state_dict:
+            self.train_column = torch.empty_like(
+                state_dict[key], dtype=self.train_column.dtype
+            )
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Scale the ``(n, 1)`` column ``x`` by the method."""
+        if self.method == "minmax":
+            return (x - self.lo) / (self.hi - self.lo)
+        if self.method == "standardize":
+            return (x - self.mean) / self.std
+        return self.method(x, self.train_column)
 
 
 # %% public classes --------------------------------------------------------------------
@@ -284,6 +326,10 @@ class Node(nn.Module):
         The parent nodes by name, which the flow sets. Each represents its
         own column for this node's networks ([`represent`][]). A lone node
         has none and encodes its parents by the schema.
+    input_scale : nn.Module | None
+        The frozen input scale of a continuous node with ``input_scale=``,
+        which [`represent`][] applies; ``None`` otherwise. Its statistics
+        are in the node's state dict.
     """
 
     def __init__(
@@ -310,6 +356,8 @@ class Node(nn.Module):
                 self.ut = None
                 n_params = node_spec.levels - 1
             self.entry = schema_entry(node_spec)
+            scale = getattr(node_spec, "input_scale", None)
+            self.input_scale = None if scale is None else _InputScale(scale)
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
             self.shifts = nn.ModuleDict()
             for term in terms[1:]:
@@ -343,9 +391,11 @@ class Node(nn.Module):
         """Give the node's column as the networks of its children read it.
 
         ``x`` is the column, shape ``(n,)``. A continuous node gives it as
-        ``(n, 1)``, an ordinal node one-hot over its levels.
+        ``(n, 1)``, through its frozen ``input_scale`` when it has one; an
+        ordinal node gives it one-hot over its levels.
         """
-        return encode(x, self.entry)
+        out = encode(x, self.entry)
+        return out if self.input_scale is None else self.input_scale(out)
 
     def _list_readers(self) -> dict[str, Callable[[Tensor], Tensor]]:
         """Give the representation function of each parent.
@@ -418,12 +468,14 @@ class Node(nn.Module):
     def calibrate(self, train_df: pd.DataFrame, *, marginal_init: bool = False) -> Node:
         r"""Take the data-dependent state from the training rows, once.
 
-        Every term with an ``input_transform=`` freezes the statistics of each
-        transformed input (minmax lo/hi, standardize mean/std, a callable's
-        frozen train column). A continuous node then maps its train
-        ``range_q``/``1 - range_q`` quantiles (a transform option, set in
-        ``transform_kwargs``, default 5%/95%; ``0.0`` is the min/max) onto the
-        transform's pre-scaled domain.
+        A continuous node maps its train ``range_q``/``1 - range_q`` quantiles
+        (a transform option, set in ``transform_kwargs``, default 5%/95%;
+        ``0.0`` is the min/max) onto the transform's pre-scaled domain. A node
+        with an ``input_scale`` then freezes its statistics from its own
+        column (minmax lo/hi, standardize mean/std, a callable's training
+        column). A node that reads a parent with an ``input_scale`` needs
+        that parent calibrated first; the flow calibrates in topological
+        order.
 
         The first ``fit`` or ``fit_classical`` calls this when it has not run
         yet; a loaded node is already calibrated, and later fits on other rows
@@ -450,6 +502,12 @@ class Node(nn.Module):
         -------
         Node
             ``self``.
+
+        Raises
+        ------
+        ValueError
+            If the quantiles of a continuous node coincide, or a parent's
+            ``input_scale`` is not frozen yet.
         """
         return self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
 
@@ -463,19 +521,28 @@ class Node(nn.Module):
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
-        unscaled = _find_unscaled_parents(self.node_spec, self.schema, train_df)
+        stale = [
+            p
+            for p, nd in self.parent_nodes.items()
+            if nd.input_scale is not None and not bool(nd.calibrated)
+        ]
+        if stale:
+            raise ValueError(
+                f"node {self.name!r} reads the parent(s) {stale!r} through their "
+                "input_scale, which no fit has frozen yet; fit the flow, or "
+                "calibrate those nodes first"
+            )
+        unscaled = _find_unscaled_parents(self, train_df)
         if unscaled:
             warnings.warn(
                 f"node {self.name!r}: a network term reads the continuous "
                 f"parent(s) {unscaled!r} raw, with values above "
-                f"{UNSCALED_LIMIT:g} in magnitude; pass the term "
-                f"input_transform={{{unscaled[0]!r}: 'standardize'}}, one entry "
-                "per parent, so the network sees inputs near unit scale",
+                f"{UNSCALED_LIMIT:g} in magnitude; give each such parent node "
+                "input_scale='standardize', so the network sees inputs near "
+                "unit scale",
                 UserWarning,
                 stacklevel=stacklevel,
             )
-        for m in self._list_term_modules():
-            m.calibrate(train_df)
         if self.ut is not None:
             q = train_df[self.name].quantile([self.ut.range_q, 1.0 - self.ut.range_q])
             if q.iloc[1] <= q.iloc[0]:
@@ -486,12 +553,26 @@ class Node(nn.Module):
                     "needs OrdinalNode()."
                 )
             self.ut.set_range(q.iloc[0], q.iloc[1])
+        if self.input_scale is not None:
+            self._freeze_input_scale(train_df[[self.name]])
         if marginal_init:
             theta = self.marginal_theta(train_df[self.name].to_numpy())
             if theta is not None:
                 self.intercept.marginal_start(theta)
         self.calibrated.fill_(True)
         return self
+
+    def _freeze_input_scale(self, column: pd.DataFrame) -> None:
+        """Freeze the input scale from the one-column training frame.
+
+        The statistics take the dtype and the device of the scale's buffers,
+        so a float64 model freezes float64 statistics.
+        """
+        buf = next(self.input_scale.buffers())
+        values = np.ascontiguousarray(column.to_numpy(dtype=np.float64))
+        self.input_scale.set_stats(
+            torch.tensor(values, dtype=buf.dtype, device=buf.device)
+        )
 
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
         """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
@@ -986,13 +1067,18 @@ class Node(nn.Module):
         Raises
         ------
         ValueError
-            If the node reads sources: its flow holds them, so save the flow.
+            If the node reads sources or a parent with an ``input_scale``:
+            its flow holds them, so save the flow.
         """
-        if self.context:
-            raise ValueError(
-                f"node {self.name!r} reads the sources {list(self.context)}, which "
-                "its flow holds; save the flow with CausalFlowDAG.save"
-            )
+        scaled = [
+            p for p, nd in self.parent_nodes.items() if nd.input_scale is not None
+        ]
+        for what, names in (("sources", self.context), ("scaled parents", scaled)):
+            if names:
+                raise ValueError(
+                    f"node {self.name!r} reads the {what} {list(names)}, which "
+                    "its flow holds; save the flow with CausalFlowDAG.save"
+                )
         write_checkpoint(
             path,
             {

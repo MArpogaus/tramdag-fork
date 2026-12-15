@@ -14,10 +14,10 @@ graph TD
         sources["sources.py<br/>SourceNode: a given input,<br/>ImageSourceNode"]
     end
     subgraph torch["torch modules"]
-        modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width, _InputTransform;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
+        modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
+        nodes["nodes.py<br/>Node: intercept + shifts,<br/>input scale, represent,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
@@ -68,7 +68,7 @@ classDiagram
         name: class attribute, the wire key
         module: class attribute, the module class
         parents
-        __init__(*parents, net=None, input_transform=None, **net_kwargs):
+        __init__(*parents, net=None, **net_kwargs):
             the parents, and the network of a term that gives net;
             without net it refuses network keywords
         options: each subclass's keyword arguments, assigned to self
@@ -76,10 +76,10 @@ classDiagram
         check(name, spec)
         edge_parents
         network_parents: all parents if the term has a net
-        acting_options(ordinal, schema)
+        acting_options(ordinal)
         reads_sources
         context: the resolved source parents
-        net / input_transform: None by default
+        net: None by default
         cells()
         classical
         from_serialized(): spreads net_kwargs into keywords
@@ -92,8 +92,6 @@ classDiagram
         <<modules.py, nn.Module>>
         context: the source columns
         raw_parents: the parents read outside a network
-        input_transform / calibrate(train_df)
-        _attach_inputs(term, schema, parents)
         _gather_inputs(feats, parents)
         parameter_groups()
         side columns: _list_side_columns(), _check_side_columns(node_name, df),
@@ -137,16 +135,16 @@ one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which calls
   `super().__init__(term)` and builds the network from the parent schema.
-  It calls `_attach_inputs(term, schema, parents)` to read its sources and
-  its input transform. The subclass defines `forward(feats)`;
+  A term that reads sources sets `self.context = dict(term.context)`. The
+  subclass defines `forward(feats)`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
-  `check` and `edge_parents`. A term with a network takes `net`,
-  `input_transform` and the network keywords as `**net_kwargs`, and passes
-  them to `super().__init__`. It then reads every parent through the network
-  (`network_parents`), unless it overrides that. A term with
+  `check` and `edge_parents`. A term with a network takes `net` and the
+  network keywords as `**net_kwargs`, and passes them to `super().__init__`.
+  It then reads every parent through the network (`network_parents`),
+  unless it overrides that. A term with
   `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
@@ -163,7 +161,7 @@ of the batch. `reps` holds the representation of each parent
 `raw_parents`: the parent of an `LS` and the treatment of a `VC`.
 
 - `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
-  features after the input transform, and one tensor per source.
+  representations, and one tensor per source.
 - `finalize(feats)` runs after the `on_fit_end` callbacks, on the
   representation of the parents over the training rows.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.

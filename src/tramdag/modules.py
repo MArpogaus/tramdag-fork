@@ -29,7 +29,6 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-import numpy as np
 import torch
 from torch import Tensor, nn
 
@@ -78,23 +77,6 @@ def load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
     return out
 
 
-def column_transforms(
-    value, cols: tuple[str, ...], schema: dict[str, str | int]
-) -> dict[str, object]:
-    """Give the transform of each continuous network input, in the order of ``cols``.
-
-    ``value`` is a term's ``input_transform``: ``None``, one transform for
-    every continuous input, or a mapping ``{input: transform}``. An ordinal
-    input enters one-hot and gets none.
-    """
-    if value is None:
-        return {}
-    continuous = [c for c in cols if schema[c] == "continuous"]
-    if isinstance(value, dict):
-        return {c: value[c] for c in continuous if c in value}
-    return dict.fromkeys(continuous, value)
-
-
 def run_network(
     net: nn.Module, label: str, n_out: int, x: Tensor, *context: Tensor
 ) -> Tensor:
@@ -139,83 +121,9 @@ def intercept_module(
     return AdditiveInterceptModule(term, schema, n_params)
 
 
-# %% private classes -------------------------------------------------------------------
-class _InputTransform(nn.Module):
-    """One term's frozen network-input transform, one method per column.
-
-    ``set_stats`` freezes the statistics from the training rows once:
-    ``"minmax"`` freezes per-column lo/hi, ``"standardize"`` mean/std, and a
-    callable keeps the raw training column and is applied per batch as
-    ``fn(x, train)``, so train statistics inside the callable are always the
-    frozen training data, never the batch's. ``cols`` are the transformed
-    columns in the term's column order. The buffers group the columns by
-    method, in that order, and each method computes its statistics on its
-    block of columns. ``methods`` names the method of each column and
-    ``index`` its position in the block of its method.
-    """
-
-    def __init__(self, transforms: dict[str, object]):
-        super().__init__()
-        self.cols = tuple(transforms)
-        self.methods = {
-            c: "callable" if callable(v) else v for c, v in transforms.items()
-        }
-        self.fns = {c: v for c, v in transforms.items() if callable(v)}
-        self.blocks = {
-            m: [c for c in self.cols if self.methods[c] == m]
-            for m in ("minmax", "standardize", "callable")
-        }
-        self.index = {c: self.blocks[self.methods[c]].index(c) for c in self.cols}
-        if self.blocks["minmax"]:
-            k = len(self.blocks["minmax"])
-            self.register_buffer("lo", torch.zeros(k))
-            self.register_buffer("hi", torch.ones(k))
-        if self.blocks["standardize"]:
-            k = len(self.blocks["standardize"])
-            self.register_buffer("mean", torch.zeros(k))
-            self.register_buffer("std", torch.ones(k))
-        if self.blocks["callable"]:
-            k = len(self.blocks["callable"])
-            self.register_buffer("train_cols", torch.zeros(0, k))
-
-    def set_stats(self, cols: Tensor) -> None:
-        """Freeze the statistics from the raw ``(n_train, len(cols))`` train columns."""
-        for method, names in self.blocks.items():
-            if not names:
-                continue
-            block = cols[:, [self.cols.index(c) for c in names]]
-            if method == "minmax":
-                self.lo.copy_(block.min(0).values)
-                self.hi.copy_(block.max(0).values)
-            elif method == "standardize":
-                self.mean.copy_(block.mean(0))
-                self.std.copy_(block.std(0))
-            else:
-                self.train_cols = block
-
-    def _load_from_state_dict(self, state_dict: dict, prefix: str, *args) -> None:
-        """Give the callable block the shape of the checkpoint, then load it."""
-        key = prefix + "train_cols"
-        if key in state_dict:
-            self.train_cols = torch.empty_like(
-                state_dict[key], dtype=self.train_cols.dtype
-            )
-        super()._load_from_state_dict(state_dict, prefix, *args)
-
-    def forward(self, x: Tensor, col: str) -> Tensor:
-        """Transform the column ``col``, shape ``(n, 1)``, by its method."""
-        method = self.methods[col]
-        i = self.index[col]
-        if method == "minmax":
-            return (x - self.lo[i]) / (self.hi[i] - self.lo[i])
-        if method == "standardize":
-            return (x - self.mean[i]) / self.std[i]
-        return self.fns[col](x, self.train_cols[:, i : i + 1])
-
-
 # %% public classes --------------------------------------------------------------------
 class TermModule(nn.Module):
-    """What every term module shares: input transform, calibration, side columns.
+    """What every term module shares: the sources, the raw parents, side columns.
 
     ``context`` maps each source the term's network reads to its
     ``SourceNode``; none by default. ``raw_parents`` names the parents
@@ -229,51 +137,18 @@ class TermModule(nn.Module):
     context: Mapping[str, SourceNode] = MappingProxyType({})
     raw_parents: tuple[str, ...] = ()
 
-    @property
-    def input_transform(self):
-        """The term's frozen network-input transform, or ``None``.
-
-        A module's ``__init__`` registers one (``_attach_inputs``)
-        when the term declares ``input_transform=`` over continuous network
-        inputs; a plain class attribute would shadow the registered submodule.
-        """
-        return self._modules.get("_input_transform")
-
-    def _attach_inputs(
-        self, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
-    ) -> None:
-        """Set ``context`` and register the input transform of ``parents``.
-
-        Ordinal one-hots pass through untransformed, so a term whose
-        transformed inputs are all ordinal carries none.
-        """
-        self.context = dict(term.context)
-        transforms = column_transforms(term.input_transform, parents, schema)
-        if transforms:
-            self.add_module("_input_transform", _InputTransform(transforms))
-
     def _gather_inputs(
         self, feats: dict, parents: tuple[str, ...]
     ) -> tuple[Tensor, list[Tensor]]:
         """Give a network's inputs: the joined parents ``x`` and the sources.
 
         ``feats`` holds the representation of each parent and the loaded
-        sources, which the batch assembly builds once per batch. A parent
-        column with an input transform goes through it, with the statistics
-        frozen at calibration. Without parents ``x`` is ``(n, 0)``, in the
-        dtype of the module's parameters, or in torch's default dtype for a
-        module without one. Training and the read-outs read the network
-        inputs here, so a query sees the model that was fitted.
+        sources, which the batch assembly builds once per batch. Without
+        parents ``x`` is ``(n, 0)``, in the dtype of the module's parameters,
+        or in torch's default dtype for a module without one.
         """
-        tr = self.input_transform
         if parents:
-            x = torch.cat(
-                [
-                    tr(feats[p], p) if tr is not None and p in tr.cols else feats[p]
-                    for p in parents
-                ],
-                dim=1,
-            )
+            x = torch.cat([feats[p] for p in parents], dim=1)
         else:
             first = feats[next(iter(self.context))]
             dtype = next(self.parameters(), torch.empty(0)).dtype
@@ -287,21 +162,6 @@ class TermModule(nn.Module):
         this and gives those as ``"intercept"`` or ``"linear"``.
         """
         return {"networks": list(self.parameters())}
-
-    def calibrate(self, train_df: pd.DataFrame) -> None:
-        """Freeze this term's data-dependent state: the input-transform stats.
-
-        The statistics take the dtype and the device of the transform's
-        buffers, so a float64 model freezes float64 statistics.
-        ``Node._calibrate`` calls this once per term; a term without
-        an ``input_transform`` has nothing to freeze.
-        """
-        tr = self.input_transform
-        if tr is None:
-            return
-        buf = next(tr.buffers())
-        cols = np.ascontiguousarray(train_df[list(tr.cols)].to_numpy(dtype=np.float64))
-        tr.set_stats(torch.tensor(cols, dtype=buf.dtype, device=buf.device))
 
     def _list_side_columns(self) -> tuple[str, ...]:
         """Name the side columns of this term.
@@ -327,10 +187,11 @@ class ShiftModule(TermModule, ABC):
     """A shift term's behavior hooks, on top of its network.
 
     A subclass's ``__init__(term, schema)`` calls ``super().__init__(term)``,
-    which sets ``parents``, and builds the network from the term's options and
-    the parents' widths in the schema. Layers are built in a fixed order under
-    fixed attribute names, so state-dict paths and the seeded RNG stream stay
-    bit-stable.
+    which sets ``parents`` and ``raw_parents``. It builds the network from the
+    term's options and the parents' widths in the schema, and a term that
+    reads sources sets ``context`` from the term. Layers are built in a fixed
+    order under fixed attribute names, so state-dict paths and the seeded RNG
+    stream stay bit-stable.
 
     ``order`` sets the summing order of the shifts: a lower ``order`` adds
     first, and ``VC`` adds last.
@@ -478,7 +339,7 @@ class ComplexInterceptModule(InterceptModule):
         self.n_params = n_params
         self.net = _build_network(term, schema, term.parents, n_params)
         self.groups = [tuple(term.parents)]
-        self._attach_inputs(term, schema, term.parents)
+        self.context = dict(term.context)
 
     def forward(self, feats: dict, n: int) -> Tensor:
         """Run the one net over the joint parent features and the sources."""
@@ -511,7 +372,6 @@ class AdditiveInterceptModule(InterceptModule):
         self.nets = nn.ModuleList(
             _build_network(term, schema, grp, n_params) for grp in self.groups
         )
-        self._attach_inputs(term, schema, term.parents)
 
     def forward(self, feats: dict, n: int) -> Tensor:
         """Sum the per-parent nets in coefficient space."""
@@ -590,10 +450,10 @@ class ComplexShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__(term)
         self.net = _build_network(term, schema, self.parents, 1)
-        self._attach_inputs(term, schema, self.parents)
+        self.context = dict(term.context)
 
     def forward(self, feats: dict) -> Tensor:
-        """Give the net over this term's (possibly input-transformed) inputs."""
+        """Give the net over this term's inputs."""
         x, context = self._gather_inputs(feats, self.parents)
         return run_network(self.net, self.key, 1, x, *context).squeeze(-1)
 
@@ -633,7 +493,6 @@ class VaryingCoefficientModule(ShiftModule):
         self.mods = mods
         self.t_is_ord = schema[t] != "continuous"
         self.propensity_col = term.propensity
-        self._attach_inputs(term, schema, mods)
         self.post_init()
 
     @property

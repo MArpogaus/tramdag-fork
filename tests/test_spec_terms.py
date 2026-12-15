@@ -177,13 +177,6 @@ def test_strict_spec_loading_skips_options_that_cannot_act():
     spec_from_dict(d, strict=True)
 
 
-def test_strict_spec_loading_skips_input_transform_of_an_intercept_on_ordinals():
-    """A ``CI`` over ordinal parents only needs no ``input_transform``."""
-    d = spec_to_dict({"A": OrdinalNode(3), "Y": ContinuousNode([CI("A")])})
-    del d["Y"]["terms"][0]["options"]["input_transform"]
-    assert spec_from_dict(d, strict=True)["Y"].terms[0] == CI("A")
-
-
 def test_spec_to_dict_writes_the_network_keywords_inside_net_kwargs():
     """``spec_to_dict`` writes the given network keywords inside
     ``net_kwargs``, next to the path of ``net``.
@@ -194,8 +187,8 @@ def test_spec_to_dict_writes_the_network_keywords_inside_net_kwargs():
     assert options["net_kwargs"] == {"units": [8]}
 
 
-def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
-    """``input_transform`` acts on continuous parents only."""
+def test_strict_spec_loading_needs_input_scale_of_a_network_read_node():
+    """``input_scale`` acts on a continuous node that a network reads only."""
     spec = {
         "sex": OrdinalNode(2, [I()]),
         "age": ContinuousNode([I()]),
@@ -210,9 +203,8 @@ def test_strict_spec_loading_skips_input_transform_without_continuous_parent():
         ),
     }
     d = spec_to_dict(spec)
-    for term in d["y"]["terms"][1:]:
-        del term["options"]["input_transform"]
+    del d["age"]["input_scale"]
     assert spec_from_dict(d, strict=True)["y"].terms[1] == spec["y"].terms[1]
     d["y"]["terms"][1]["parents"] = ["age"]
-    with pytest.raises(ValueError, match=r"'CS'.*'input_transform'"):
+    with pytest.raises(ValueError, match=r"node 'age'.*omits input_scale"):
         spec_from_dict(d, strict=True)

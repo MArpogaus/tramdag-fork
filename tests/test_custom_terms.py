@@ -257,7 +257,5 @@ class NETCS(Term):
     name = "NETCS"
     module = ComplexShiftModule
 
-    def __init__(self, *parents, net=MLP, input_transform=None, **net_kwargs):
-        super().__init__(
-            *parents, net=net, input_transform=input_transform, **net_kwargs
-        )
+    def __init__(self, *parents, net=MLP, **net_kwargs):
+        super().__init__(*parents, net=net, **net_kwargs)
