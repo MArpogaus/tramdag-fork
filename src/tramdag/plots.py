@@ -529,7 +529,7 @@ def plot_dag(
     Layers run left to right, a node one layer past its parents. Continuous
     nodes are ellipses, ordinal nodes rounded boxes with their level count.
     A source is a dashed box in the face ``node_face["source"]``, or in the
-    face that its class names in ``style``, with its ``label``. A legend
+    face that its ``style`` attribute names. A legend
     entry says that the spec does not model its causes and its links to the
     other nodes.
     Each edge is drawn by the term that owns it: ``LS`` thin gray, ``CS`` thick
@@ -771,7 +771,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title="training"):
     """
     plt = _import_pyplot()
     hist = flow.history
-    if not hist.get("train"):
+    if not hist["train"]:
         raise ValueError("plot_training needs a fitted flow; its history is empty")
     train = np.array([sum(d.values()) for d in hist["train"]])
     curves = {"train": (np.arange(1, len(train) + 1), train)}

@@ -42,8 +42,8 @@ same losses in one loop.
 ## One node alone
 
 A [`Node`][tramdag.nodes.Node] is a TRAM regression of one variable on its
-parents, and it needs no DAG. It fits, scores and saves like the flow, for
-one node. [`notebooks/training_strategies.py`](../notebooks/training_strategies.py)
+parents, and it needs no DAG. It fits, reports its NLL and saves like the
+flow, for one node. [`notebooks/training_strategies.py`](../notebooks/training_strategies.py)
 fits one with Adam, and
 [`notebooks/classical_fit_tram_dag.py`](../notebooks/classical_fit_tram_dag.py)
 fits one classically against R `glm`. A lone node built with `seed=` starts from

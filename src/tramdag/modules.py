@@ -365,14 +365,18 @@ class ShiftModule(TermModule, ABC):
         return None
 
     def finalize(self, feats: dict) -> None:
-        """Run the term's post-fit step (after the after-fit callbacks)."""
+        """Run the term's post-fit step (after the after-fit callbacks).
+
+        ``feats`` holds the node's encoded parents over the training rows.
+        """
 
     def score_columns(self, feats: dict, dlds) -> dict:
         """Give the per-observation score columns of this term's coefficients.
 
         ``dlds`` is the derivative of each row's log-likelihood with respect to
-        the node's total shift, shape ``(n,)``. Empty for a term with no
-        interpretable coefficient (``CS``).
+        the node's total shift, shape ``(n,)``. The result maps each column
+        name to a numpy array of shape ``(n,)``; it is empty for a term with
+        no interpretable coefficient (``CS``).
         """
         return {}
 
@@ -593,7 +597,7 @@ class VaryingCoefficientModule(ShiftModule):
     The weights of $b_\Theta$ carry the L2 ``penalty``; $\beta_0$ is not
     penalized. The output layer starts at zero, so $\beta(x) = \beta_0$ at construction.
     Without modifiers there is no network and the term is ``LS(t)``. After
-    the fit, ``recenter`` moves the training-mean of ``b_theta`` into
+    the fit, ``finalize`` moves the training-mean of ``b_theta`` into
     ``beta0`` through the ``center`` buffer, a reparameterization that leaves
     the modelled function unchanged. Keyed by the treatment's name.
 
@@ -642,21 +646,6 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return self.beta(self.gather_modifiers(feats), t.shape[0]) * t.squeeze(-1)
 
-    @torch.no_grad()
-    def recenter(self, mod_feats: Tensor | None) -> None:
-        """Re-split ``beta0`` and ``b_theta`` so ``b_theta`` has mean zero.
-
-        The mean is taken over ``mod_feats``. The removed constant moves into
-        ``beta0``, so the modelled function does not change. Without
-        modifiers this does nothing.
-        """
-        if self.net is None:
-            return
-        head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
-        delta = (head - self.center).mean()
-        self.center += delta
-        self.beta0 += delta
-
     def regressor(self, feats: dict) -> Tensor:
         r"""Give the ``(n, 1)`` column $\beta$ multiplies: the treatment, raw.
 
@@ -693,9 +682,20 @@ class VaryingCoefficientModule(ShiftModule):
         nets = [] if self.net is None else list(self.net.parameters())
         return {"linear": [self.beta0], "networks": nets}
 
+    @torch.no_grad()
     def finalize(self, feats: dict) -> None:
-        """Re-split ``beta0``/``b_theta``: the head sums to zero over train."""
-        self.recenter(self.gather_modifiers(feats))
+        """Re-split ``beta0`` and ``b_theta`` so ``b_theta`` has mean zero.
+
+        The mean runs over the rows of ``feats``. The removed constant moves
+        into ``beta0``, so the modelled function does not change. Without
+        modifiers this does nothing.
+        """
+        if self.net is None:
+            return
+        head = run_network(self.net, self.key, 1, self.gather_modifiers(feats))
+        delta = (head.squeeze(-1) - self.center).mean()
+        self.center += delta
+        self.beta0 += delta
 
     def score_columns(self, feats: dict, dlds) -> dict:
         r"""One column, keyed by the treatment: the ``beta0`` score.

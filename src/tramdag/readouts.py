@@ -35,7 +35,7 @@ class ReadoutsMixin:
         term must read exactly this one parent and no source (an
         ``LS``, or a ``CS`` of one parent and no source).
         The evaluation runs through the term's own ``forward``, so custom
-        terms work too. The grid is copied, as in ``_tensorize``: torch warns on
+        terms work too. The grid is copied: torch warns on
         a non-writable numpy array, which a broadcast or read-only grid is.
 
         Parameters
@@ -207,8 +207,7 @@ class ReadoutsMixin:
             contributions. Must contain every parent and source of
             the intercept.
         node : str
-            Name of a node whose intercept term has parents or sources
-            columns.
+            Name of a node whose intercept term has parents or sources.
 
         Returns
         -------

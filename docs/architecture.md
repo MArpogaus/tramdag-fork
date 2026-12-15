@@ -95,7 +95,7 @@ classDiagram
         _attach_inputs(term, schema, parents)
         _gather_inputs(feats, parents)
         parameter_groups()
-        side columns: _list_side_columns(), _check_side_columns(...),
+        side columns: _list_side_columns(), _check_side_columns(node_name, df),
             _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
@@ -136,7 +136,8 @@ one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which calls
   `super().__init__(term)` and builds the network from the parent schema.
-  The subclass defines `forward(feats)`;
+  It calls `_attach_inputs(term, schema, parents)` to read its sources and
+  its input transform. The subclass defines `forward(feats)`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after

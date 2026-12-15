@@ -61,6 +61,13 @@ def test_load_completes_a_history_without_some_keys(tmp_path):
     loaded.fit(df, epochs=1, seed=0)
     assert len(loaded.history["train"]) == 2
     assert len(loaded.nodes["x1"].history["lr"]) == 1
+    flow.nodes["x1"].save(p)
+    ckpt = torch.load(p, weights_only=False)
+    ckpt["history"] = {"train": [1.0]}
+    torch.save(ckpt, p)
+    node = Node.load(p)
+    node.fit(df, epochs=1, seed=0)
+    assert len(node.history["lr"]) == 1
 
 
 def test_save_load_round_trips_history(tmp_path):

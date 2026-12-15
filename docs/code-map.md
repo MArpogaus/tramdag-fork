@@ -65,11 +65,11 @@ methods.
   sources. `abduct` recovers the latents. `pmf` and
   `density` give the analytic conditionals.
 - `save` and `load` write checkpoints with the nodes' histories and
-  provenance. `load` requires a complete checkpoint and fails loudly
-  otherwise.
+  provenance. `load` refills the histories and needs the weights of every
+  node in the checkpoint.
 - The flow calibrates every node before the first fit and rolls the flags
-  back when a node refuses the frame. The flow fits the binary propensity of a
-  centered `VC`.
+  back when a node refuses the frame. The flow computes the binary propensity
+  of a centered `VC` from the fitted treatment node.
 
 ## `modules.py`: the term modules
 

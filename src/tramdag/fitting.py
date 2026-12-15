@@ -150,19 +150,21 @@ def _pick_node_value(value, name: str):
         return None
 
 
-def _build_node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dict]:
+def _build_node_jobs(
+    order: list, epochs, per_node: dict, shared: dict
+) -> dict[str, dict]:
     """Give each node its ``Node.fit`` keyword arguments, checked.
 
-    ``per_node`` holds the arguments that take a value or a dict, ``shared``
-    the others. The checks run before any node fits: a dict key that names
-    no node raises, so a misspelt name never falls back to the default.
+    ``epochs`` and ``per_node`` hold the arguments that take a value or a
+    dict, ``shared`` the others. The checks run before any node fits: a dict
+    key that names no node raises, so a misspelt name never falls back to the
+    default.
     """
-    for arg, value in per_node.items():
+    for arg, value in ({"epochs": epochs} | per_node).items():
         unknown = sorted(set(value) - set(order)) if isinstance(value, dict) else []
         if unknown:
             raise KeyError(f"{arg}= names no node of the flow: {unknown!r}")
     jobs = {}
-    epochs = per_node.pop("epochs")
     for name in order:
         kwargs = {k: _pick_node_value(v, name) for k, v in per_node.items()}
         kwargs["epochs"] = epochs[name] if isinstance(epochs, dict) else epochs
@@ -416,11 +418,12 @@ class FitMixin:
     def history(self) -> dict[str, list]:
         """The nodes' histories, one ``{node: value}`` dict per epoch per key.
 
-        Nodes stop at different epochs. A node that stopped earlier repeats
-        its last entry, so a summed curve stays defined. A node without
-        entries for a key shows NaN there. ``"val_epoch"`` is the longest
-        node's, which is exact while every fit validates. Each node's best
-        epoch is in ``node.history["best_epoch"]``.
+        The keys are ``"train"``, and ``"val"``, ``"val_epoch"`` and ``"lr"``
+        once a fit recorded them. Nodes stop at different epochs. A node that
+        stopped earlier repeats its last entry, so a summed curve stays
+        defined. A node without entries for a key shows NaN there.
+        ``"val_epoch"`` is the longest node's, which is exact while every fit
+        validates. Each node's best epoch is in ``node.history["best_epoch"]``.
         """
         out = {}
         for key in ("train", "val", "lr"):
@@ -623,8 +626,8 @@ class FitMixin:
             seed = int(torch.randint(2**62, ()))
         jobs = _build_node_jobs(
             self.order,
+            epochs,
             dict(
-                epochs=epochs,
                 learning_rate=learning_rate,
                 optimizer=optimizer,
                 callbacks=callbacks,
@@ -686,8 +689,8 @@ class FitMixin:
     def _replace_side_columns(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
         """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
-        cols = dict.fromkeys([*nd.parents, *self._list_query_columns(nd)])
-        live = self._gather_node_inputs(nd, self._tensorize(df, list(cols)), len(df))
+        cols = [*nd.parents, *self._list_query_columns(nd)]
+        live = self._gather_node_inputs(nd, self._tensorize(df, cols), len(df))
         return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
 
     def fit_jointly(

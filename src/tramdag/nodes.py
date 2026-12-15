@@ -2,9 +2,9 @@
 
 `Node` bundles a variable's intercept (transform parameters), monotone
 transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
-node and the DAG lives in which parents each node reads. ``scores.py``, the
-read-outs and the tests read ``kind``, ``parents``, ``context``, ``shifts``,
-``intercept``, ``ut`` and ``theta_shift`` by name.
+node and the DAG lives in which parents each node reads. ``scores.py`` and the
+read-outs read ``kind``, ``parents``, ``context``, ``shifts``, ``intercept``,
+``ut`` and ``theta_shift`` by name.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -388,7 +388,10 @@ class Node(nn.Module):
     def _calibrate(
         self, train_df: pd.DataFrame, *, marginal_init: bool, stacklevel: int
     ) -> Node:
-        """Calibrate once; warnings point ``stacklevel`` frames above this method."""
+        """Check the frame, then calibrate once.
+
+        Warnings point ``stacklevel`` frames above this method.
+        """
         if bool(self.calibrated):
             return self
         self.tensorize(train_df)
