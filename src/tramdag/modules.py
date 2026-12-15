@@ -288,7 +288,7 @@ class TermModule(nn.Module):
 
         The statistics take the dtype and the device of the transform's
         buffers, so a float64 model freezes float64 statistics.
-        ``Node.calibrate`` calls this once per term; a term without
+        ``Node._calibrate`` calls this once per term; a term without
         an ``input_transform`` has nothing to freeze.
         """
         tr = self.input_transform

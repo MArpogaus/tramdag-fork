@@ -705,8 +705,8 @@ class Node(nn.Module):
         )
         return self
 
-    def _recenter(self, values: dict[str, Tensor]) -> None:
-        r"""Run every shift term's post-fit ``finalize`` (the VC re-centering).
+    def _finalize_shifts(self, values: dict[str, Tensor]) -> None:
+        r"""Run the post-fit ``finalize`` of every shift term.
 
         A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.

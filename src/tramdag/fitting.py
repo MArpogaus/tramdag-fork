@@ -313,7 +313,7 @@ def train_loop(
         for cb in callbacks:
             cb.on_fit_end(target, opt)
         for nd in nodes:
-            nd._recenter(values)
+            nd._finalize_shifts(values)
         target.eval()
 
 

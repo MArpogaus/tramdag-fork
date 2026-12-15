@@ -22,7 +22,7 @@ graph TD
     end
     subgraph functions["behavior by concern"]
         fitting["fitting.py<br/>train_loop (Adam loop, callbacks),<br/>Newton polish, seeded;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
-        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, contributions,<br/>design_matrix, shift_curve,<br/>scores, effect_modifier_scan"]
+        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, intercept_contributions,<br/>design_matrix, shift_curve,<br/>scores, effect_modifier_scan"]
         scores["scores.py<br/>compute_dl_ds, CRIT_5PCT,<br/>list_default_candidates,<br/>sup_bb_pvalue"]
     end
     callbacks["callbacks.py<br/>Callback, EarlyStopping"]
@@ -152,6 +152,19 @@ An intercept is an `InterceptModule` subclass with
 `__init__(term, schema, n_params)` and `forward(feats, n)`, and a
 `tramdag.Intercept` subclass that names it as `module`. The normalization
 finds the intercept of a formula by `isinstance(term, Intercept)`.
+
+The hooks of a term module have these meanings:
+
+- `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
+  features after the input transform, and one tensor per source.
+- `finalize(feats)` runs after the `on_fit_end` callbacks, on the encoded
+  parents of the training rows.
+- `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
+- A side column is a frame column beyond the parents and sources, such as
+  the propensity of a centered `VC`. `_list_side_columns()` names them,
+  `_check_side_columns(node_name, df)` refuses a bad training frame with a
+  `ValueError`, and `_compute_live_side` recomputes them in a query from
+  the columns that `_list_extra_columns` names.
 
 ## Node kinds
 
