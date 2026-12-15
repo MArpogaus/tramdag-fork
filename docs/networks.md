@@ -154,13 +154,13 @@ the DAG, such as an image, that a network reads.
   it, memory-mapped, so the memory holds one batch of images.
 - **One file per ID.** Images of different sizes, or a set too large for one
   array, go into one file per ID. A loader of your own reads the files of
-  the IDs and gives one tensor of one shape, for example
-  `partial(load_files, folder)` with `load_files(folder, ids)`.
-- **Workers.** A loader that reads from disk keeps the fit waiting. With
-  `fit(num_workers=)`, other processes load the next batches
-  ([fitting.md](fitting.md#path-a-stochastic-optimization-with-fit)). On
-  Linux they fork, so the loader needs no pickling. Where processes spawn,
-  the loader must pickle: a module-level function or a `partial` of one.
+  the IDs and gives one tensor of one shape.
+- **Workers.** A loader that reads from disk keeps the fit waiting;
+  `num_workers=` loads in other processes
+  ([fitting.md](fitting.md#path-a-stochastic-optimization-with-fit)). A
+  worker that forks needs no pickling. Where the start method of
+  `multiprocessing` is not `fork`, the loader must pickle: a module-level
+  function or a `partial` of one.
 - **A frozen encoder.** The cheap route runs a pretrained encoder once over
   all images, stores the embeddings in one array, and reads them with
   `load_npy` into a small network.

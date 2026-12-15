@@ -189,9 +189,9 @@ assert all(torch.equal(v, fits[1][k]) for k, v in fits[0].items())
 # %% [markdown]
 # ## Save and load
 #
-# The checkpoint holds the loader of `load_npy` with its absolute path and the
-# class `CNN` by its import path, so it loads in any process that can read the
-# file.
+# The checkpoint holds the loader of `load_npy` with its absolute path. It
+# holds the class `CNN` by its import path. So it loads in any process that can
+# read the file.
 
 # %%
 flow.save(folder / "flow.pt")

@@ -17,7 +17,7 @@ tensors, so it serializes and compares without torch.
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term or source writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a source that omits an option of its `__init__`. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term, a `net` and a module-level source `load` write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`), a continuous node that a network reads and that omits `input_scale`, and a source that omits an option. |
 
 ## `sources.py`: the given inputs
 
@@ -120,7 +120,7 @@ the helpers of this module. The flow's
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `train_loop` with `Node.fit`. `represent` assembles the
+one loop; it shares `train_loop` with `Node.fit`. `assemble_inputs` assembles the
 network inputs of a batch: one representation per column and one `load` per
 source, whatever the number of terms and nodes that read it. A
 `DataLoader` over the batches of the seeded shuffle runs the loads, in

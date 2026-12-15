@@ -650,6 +650,7 @@ def plot_marginals(
     ax=None,
     path=None,
     title="observed vs sampled marginals",
+    batch_size: int | None = None,
 ):
     """Observed vs sampled marginal of every node, one panel each.
 
@@ -685,6 +686,9 @@ def plot_marginals(
         Title of a new figure, by default ``"observed vs sampled
         marginals"``; ``None`` for none. A figure passed through ``ax`` keeps
         its own title.
+    batch_size : int | None, optional
+        Rows per chunk of the sample, as in
+        [`sample`][tramdag.flow.CausalFlowDAG.sample], by default None.
 
     Returns
     -------
@@ -693,7 +697,7 @@ def plot_marginals(
         are switched off).
     """
     plt = _import_pyplot()
-    sample = flow.sample(seed=seed, sources=df)
+    sample = flow.sample(seed=seed, sources=df, batch_size=batch_size)
     created = ax is None
     if created:
         nrows = math.ceil(len(flow.order) / ncols)

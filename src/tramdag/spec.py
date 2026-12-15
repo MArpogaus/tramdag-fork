@@ -120,8 +120,7 @@ def _serialize_source(node: SourceNode) -> dict:
     as it is and serializes through pickle only.
     """
     load = node.load
-    named = inspect.isfunction(load) and load.__qualname__ == load.__name__
-    if named and load.__name__ != "<lambda>":
+    if inspect.isfunction(load) and load.__qualname__ == load.__name__ != "<lambda>":
         load = _format_import_path(load)
     return {"kind": node.kind, "load": load, "style": node.style}
 
@@ -146,7 +145,7 @@ def _serialize_term(term: Term) -> dict:
     }
 
 
-def _validate_input_scale(value):
+def _validate_input_scale(value: str | Callable | None) -> str | Callable | None:
     """Give ``input_scale`` back, or refuse a value that is no input scale.
 
     Raises
@@ -1005,8 +1004,11 @@ class NodeSpec:
     """The base of the modelled node kinds, [`ContinuousNode`][] and [`OrdinalNode`][].
 
     A node is plain data: two nodes are equal when they share the class and
-    everything they carry.
+    everything they carry. ``input_scale`` is ``None`` unless a
+    [`ContinuousNode`][] sets it.
     """
+
+    input_scale = None
 
     def __eq__(self, other):
         """Compare the class and everything the node carries."""

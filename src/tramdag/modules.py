@@ -382,7 +382,7 @@ class LinearShiftModule(ShiftModule):
         return self.fc.weight.squeeze(0)
 
     def forward(self, feats: dict) -> Tensor:
-        """Give the raw parent column times the weight, with no input transform."""
+        """Give the raw parent column times the weight."""
         return self.fc(feats[self.parents[0]]).squeeze(-1)
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:

@@ -79,8 +79,9 @@ the final weights unless a callback restores others. The
   nodes that read it. `num_workers=` loads the sources of the next batches in
   that many processes, `prefetch_factor=` batches ahead each, through a
   `torch.utils.data.DataLoader` over the batches of the seeded shuffle. The
-  weights do not depend on it. The default 0 loads in the fitting process. A
-  fit with `n_jobs > 1` takes no `num_workers`
+  weights do not depend on it. The workers start again in each epoch. The
+  validation loads in the fitting process. The default 0 loads in the
+  fitting process. A fit with `n_jobs > 1` takes no `num_workers`
   ([networks.md](networks.md#sources)).
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`

@@ -18,6 +18,7 @@ import torch
 
 from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
+from .nodes import encode
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 
 # %% global variables ------------------------------------------------------------------
@@ -317,7 +318,8 @@ class ReadoutsMixin:
             If an ordinal parent value is not a level index.
         """
         nd = self._find_node(node)
-        feats = nd.features(self._tensorize(df, nd.parents))
+        values = self._tensorize(df, nd.parents)
+        feats = {p: encode(values[p], nd.schema[p]) for p in nd.parents}
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
             arr = feats[p].cpu().numpy()

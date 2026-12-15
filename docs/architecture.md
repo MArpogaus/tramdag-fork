@@ -47,6 +47,8 @@ graph TD
     fitting --> callbacks
     fitting --> modules
     readouts --> modules
+    readouts --> nodes
+    readouts --> fitting
     readouts --> scores
     scores --> transforms
     plots --> spec
@@ -156,7 +158,7 @@ The hooks of a term module read `feats`, the term's view of a batch.
 `Node.term_inputs` builds it from two dicts. `values` holds the raw columns
 of the batch. `reps` holds the representation of each parent
 (`Node.represent`) and the `load` of each source, which the batch assembly
-(`fitting.represent`) computes once for all terms and nodes. The view holds
+(`fitting.assemble_inputs`) computes once for all terms and nodes. The view holds
 `reps`, the term's side columns, and the raw encoding of each of its
 `raw_parents`: the parent of an `LS` and the treatment of a `VC`.
 

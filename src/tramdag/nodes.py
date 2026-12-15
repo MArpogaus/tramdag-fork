@@ -27,12 +27,12 @@ from torch import Tensor, nn
 from .callbacks import Callback
 from .fitting import (
     DECREMENT_TOL,
+    assemble_inputs,
     check_learning_rate,
     compute_newton_step,
     make_optimizer,
     map_chunks,
     polish_with_newton,
-    represent,
     run_lbfgs,
     seeded,
     split_validation,
@@ -73,12 +73,11 @@ def _find_unscaled_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
     ``UNSCALED_LIMIT``. A lone node has no parent nodes, so it lists every
     such parent.
     """
-    read = [p for t in node.node_spec.terms for p in t.network_parents]
     names = [
         p
-        for p in dict.fromkeys(read)
+        for p in node.network_parents
         if node.schema[p] == "continuous"
-        and getattr(node.parent_nodes.get(p), "input_scale", None) is None
+        and (p not in node.parent_nodes or node.parent_nodes[p].input_scale is None)
     ]
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
@@ -195,9 +194,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     Raises
     ------
     ValueError
-        If the spec does not pickle: a callable ``input_scale`` pickles only
-        as a module-level function or an instance of a module-level class
-        (docs/networks.md).
+        If the spec does not pickle: a callable ``input_scale`` or a source
+        ``load`` pickles only as a module-level function, a ``partial`` of
+        one or an instance of a module-level class (docs/networks.md).
     """
     from . import __version__
 
@@ -212,10 +211,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
         torch.save(payload | {"meta": meta}, path)
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
-            "the spec does not serialize: a callable input_scale "
-            "must be picklable, a module-level function or an instance of a "
-            "module-level class; use 'minmax'/'standardize', or define the "
-            "callable at module level"
+            "the spec does not serialize: a callable input_scale or source "
+            "load must be picklable, a module-level function, a partial of one "
+            "or an instance of a module-level class; define it at module level"
         ) from err
 
 
@@ -230,7 +228,7 @@ class _InputScale(nn.Module):
     batch's.
     """
 
-    def __init__(self, method):
+    def __init__(self, method: str | Callable[[Tensor, Tensor], Tensor]):
         super().__init__()
         self.method = method
         if method == "minmax":
@@ -357,7 +355,7 @@ class Node(nn.Module):
                 self.ut = None
                 n_params = node_spec.levels - 1
             self.entry = schema_entry(node_spec)
-            scale = getattr(node_spec, "input_scale", None)
+            scale = node_spec.input_scale
             self.input_scale = None if scale is None else _InputScale(scale)
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
             self.shifts = nn.ModuleDict()
@@ -381,12 +379,7 @@ class Node(nn.Module):
     @property
     def context(self) -> tuple[str, ...]:
         """The sources that the node's terms read, in term order."""
-        cols = [c for m in self._list_term_modules() for c in m.context]
-        return tuple(dict.fromkeys(cols))
-
-    def features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
-        """Encode this node's parents out of a raw tensor dict."""
-        return {p: encode(values[p], self.schema[p]) for p in self.parents}
+        return tuple(self._map_sources())
 
     def represent(self, x: Tensor) -> Tensor:
         """Give the node's column as the networks of its children read it.
@@ -398,17 +391,24 @@ class Node(nn.Module):
         out = encode(x, self.entry)
         return out if self.input_scale is None else self.input_scale(out)
 
+    @property
+    def network_parents(self) -> tuple[str, ...]:
+        """The parents that a network of the node reads, in term order."""
+        read = [p for t in self.node_spec.terms for p in t.network_parents]
+        return tuple(dict.fromkeys(read))
+
     def _list_readers(self) -> dict[str, Callable[[Tensor], Tensor]]:
-        """Give the representation function of each parent.
+        """Give the representation function of each parent a network reads.
 
         A parent node of the flow represents its own column; a lone node
-        encodes its parents by the schema.
+        encodes its parents by the schema. A parent that only an ``LS`` or a
+        ``VC`` treatment reads needs none: the term reads it raw.
         """
         return {
             p: self.parent_nodes[p].represent
             if p in self.parent_nodes
             else partial(encode, entry=self.schema[p])
-            for p in self.parents
+            for p in self.network_parents
         }
 
     def _map_sources(self) -> dict[str, SourceNode]:
@@ -539,8 +539,8 @@ class Node(nn.Module):
                 f"node {self.name!r}: a network term reads the continuous "
                 f"parent(s) {unscaled!r} raw, with values above "
                 f"{UNSCALED_LIMIT:g} in magnitude; give each such parent node "
-                "input_scale='standardize', so the network sees inputs near "
-                "unit scale",
+                "input_scale='standardize' in the flow, or scale the column "
+                "before the fit, so the network sees inputs near unit scale",
                 UserWarning,
                 stacklevel=stacklevel,
             )
@@ -698,7 +698,7 @@ class Node(nn.Module):
         computes them from ``values``.
         """
         if reps is None:
-            reps = represent(values, self._list_readers(), self._map_sources())
+            reps = assemble_inputs(values, self._list_readers(), self._map_sources())
         theta, shift = self.theta_shift(values, reps, len(values[self.name]))
         return self.log_prob(theta, shift, values[self.name])
 
@@ -889,7 +889,7 @@ class Node(nn.Module):
         A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.
         """
-        reps = represent(values, self._list_readers(), {})
+        reps = assemble_inputs(values, self._list_readers(), {})
         for m in self.shifts.values():
             m.finalize(reps)
 

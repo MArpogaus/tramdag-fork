@@ -9,6 +9,7 @@ then give the same numbers.
 # %% imports ---------------------------------------------------------------------------
 import copy
 import math
+import multiprocessing
 import pickle
 import re
 import time
@@ -260,6 +261,10 @@ def test_a_fit_with_validation_and_every_query_run_in_chunks(fit):
     assert len(flow.nodes["y"].history["val"]) == 2
 
 
+@pytest.mark.skipif(
+    multiprocessing.get_start_method() != "fork",
+    reason="a spawned worker starts a new interpreter; the timing needs fork",
+)
 @pytest.mark.parametrize("fit", ["fit", "fit_jointly"])
 def test_loading_workers_shorten_an_epoch_and_keep_the_weights(fit):
     """Eight batches of a loader that sleeps 0.1 s each: two loading processes
@@ -537,7 +542,7 @@ def test_load_gets_cpu_ids_in_the_model_dtype_and_its_output_moves_back():
     assert seen == [("cpu", torch.float64, (7, 1))]
 
 
-def test_a_custom_reading_term_without_net_or_transform_builds_a_flow():
+def test_a_custom_reading_term_without_net_builds_a_flow():
     class Bare(Term):
         name = "Bare"
         module = _BareShift
@@ -638,7 +643,7 @@ def test_a_lambda_loader_cannot_be_saved(tmp_path):
         "c": SourceNode(lambda ids: ids),
         "y": ContinuousNode(CS("c", net=_CtxLinear)),
     }
-    with pytest.raises(ValueError, match="does not serialize"):
+    with pytest.raises(ValueError, match=r"does not serialize.*source load"):
         CausalFlowDAG(spec, seed=0).save(tmp_path / "m.pt")
 
 

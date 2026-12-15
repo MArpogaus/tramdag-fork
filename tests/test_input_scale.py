@@ -67,12 +67,9 @@ def test_invalid_value_rejected():
         ContinuousNode(input_scale="zscale")
 
 
-def test_an_ordinal_node_and_a_term_take_no_input_scale():
+def test_an_ordinal_node_takes_no_input_scale():
     with pytest.raises(TypeError, match="input_scale"):
         OrdinalNode(2, input_scale="minmax")
-    spec = {"a": ContinuousNode(), "b": ContinuousNode(CI("a", input_transform="x"))}
-    with pytest.raises(TypeError, match="input_transform"):
-        CausalFlowDAG(spec)
 
 
 def test_net_inputs_span_unit_interval_after_first_fit():
@@ -431,3 +428,22 @@ def test_the_wire_form_carries_the_scale_and_strict_loading_needs_it():
     del wire["x1"]["input_scale"]
     with pytest.raises(ValueError, match=r"node 'x1': a network reads it"):
         spec_from_dict(wire, strict=True)
+
+
+def test_a_parent_that_only_an_ls_reads_runs_no_scale():
+    """The LS reads its parent raw, so the scale of the parent never runs."""
+    calls = []
+
+    def scale(x, train):
+        calls.append(len(x))
+        return x
+
+    df = _frame()
+    spec = {"x1": ContinuousNode(input_scale=scale), "x2": ContinuousNode(LS("x1"))}
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
+    flow.fit_jointly(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
+    flow.fit_classical(df[["x1", "x2"]])
+    flow.log_prob(df)
+    flow.sample(5, seed=0)
+    assert calls == []

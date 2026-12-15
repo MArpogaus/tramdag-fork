@@ -18,7 +18,7 @@ import pandas as pd
 import torch
 from torch import Tensor, nn
 
-from .fitting import FitMixin, map_chunks, represent, seeded
+from .fitting import FitMixin, assemble_inputs, map_chunks, seeded
 from .modules import LinearShiftModule
 from .networks import MLP
 from .nodes import (
@@ -164,6 +164,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         )
         for nd in self.nodes.values():
             nd.parent_nodes = {p: self.nodes[p] for p in nd.parents}
+        self._read_by_networks = {
+            p for nd in self.nodes.values() for p in nd.network_parents
+        }
         self.meta: dict = {}
         self.to(device)
 
@@ -293,11 +296,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     ) -> dict[str, Tensor]:
         """Give the representation of each named node and the load of each source.
 
-        Each column is read once, however many nodes read it.
+        Each column is read once, however many nodes read it. A node that no
+        network reads needs no representation and gets none.
         """
-        readers = {c: self.nodes[c].represent for c in names if c in self.nodes}
+        readers = {
+            c: self.nodes[c].represent for c in names if c in self._read_by_networks
+        }
         sources = {c: self.sources[c] for c in names if c in self.sources}
-        return represent(values, readers, sources)
+        return assemble_inputs(values, readers, sources)
 
     def _list_input_names(self, nodes: list[Node]) -> list[str]:
         """Name the columns that the networks of ``nodes`` read in a query.
@@ -607,7 +613,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 else:
                     theta, shift = self._evaluate_theta_shift(nd, values, reps, m)
                     values[name] = nd.sample(theta, shift, chunk[name])
-                reps[name] = nd.represent(values[name])
+                if name in self._read_by_networks:
+                    reps[name] = nd.represent(values[name])
             return {name: values[name] for name in self.order}
 
         return self._to_frame(map_chunks(rows, values | u_vals, n, batch_size), index)

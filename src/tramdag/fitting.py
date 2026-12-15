@@ -167,7 +167,7 @@ def _fit_epoch(
     for idx, loaded in zip(batches, load(batches), strict=True):
         trained += int(idx.numel())
         batch = {k: v[idx] for k, v in values.items()}
-        reps = represent(batch, readers, {})
+        reps = assemble_inputs(batch, readers, {})
         reps |= {k: v.to(column.device) for k, v in loaded.items()}
         nlls = _take_step(nodes, batch, reps, opt, penalized, n)
         for k, v in nlls.items():
@@ -182,7 +182,7 @@ def _fit_epoch(
     return {k: v / trained for k, v in acc.items()}
 
 
-def _join_chunks(parts: list):
+def _join_chunks(parts: list) -> Tensor | tuple | dict:
     """Join the results of the chunks in row order, at any depth."""
     first = parts[0]
     if isinstance(first, dict):
@@ -286,7 +286,7 @@ def seeded(seed: int | None, name: str):
         yield
 
 
-def represent(
+def assemble_inputs(
     values: dict[str, Tensor],
     readers: dict[str, Callable[[Tensor], Tensor]],
     sources: dict[str, SourceNode],
@@ -309,7 +309,7 @@ def map_chunks(
     values: dict[str, Tensor],
     n: int,
     batch_size: int | None,
-):
+) -> Tensor | tuple | dict:
     """Run ``fn(values, rows)`` on chunks of ``batch_size`` rows; join the results.
 
     ``batch_size=None`` is one chunk of all ``n`` rows. ``fn`` gets the
@@ -391,7 +391,7 @@ def train_loop(
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
     names it in the progress line. ``readers`` and ``sources`` give the
-    network inputs of each batch ([`represent`][]). The sources load in
+    network inputs of each batch ([`assemble_inputs`][]). The sources load in
     ``num_workers`` processes, ``prefetch_factor`` batches ahead, through a
     ``DataLoader`` over the batches of the seeded shuffle. ``validate`` gives
     the validation NLL per node, or None without validation. Each node's
@@ -951,7 +951,7 @@ class FitMixin:
             "joint",
             nodes,
             values,
-            {name: nd.represent for name, nd in zip(self.order, nodes, strict=True)},
+            {name: self.nodes[name].represent for name in self._read_by_networks},
             self.sources,
             lambda: (
                 None
