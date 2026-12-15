@@ -167,8 +167,7 @@ def _build_node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dic
     for name in order:
         kwargs = {k: _pick_node_value(k, v, name) for k, v in per_node.items()}
         check_learning_rate(kwargs["learning_rate"], kwargs["optimizer"])
-        kwargs["callbacks"] = normalize_callbacks(kwargs["callbacks"])
-        jobs[name] = kwargs | shared
+        jobs[name] = {k: v for k, v in kwargs.items() if v is not None} | shared
     return jobs
 
 
@@ -257,27 +256,6 @@ def split_validation(
             f"of the {len(train_df)}-row frame"
         )
     return train_df.iloc[:cut], train_df.iloc[cut:]
-
-
-def normalize_callbacks(cbs) -> list[Callback]:
-    """Give ``callbacks=`` as a list of ``Callback``s.
-
-    A [`Callback`][tramdag.callbacks.Callback] instance is trusted: the base
-    class defines all three hooks. A bare callable is an ``on_epoch_end``
-    hook, called as ``cb(model, epoch, optimizer)``.
-    """
-    if cbs is None:
-        return []
-    if isinstance(cbs, Callback) or callable(cbs):
-        cbs = [cbs]
-    out = [cb if isinstance(cb, Callback) else _FnCallback(cb) for cb in cbs]
-    restoring = [type(cb).__name__ for cb in out if getattr(cb, "restore_best", False)]
-    if len(restoring) > 1:
-        raise ValueError(
-            f"callbacks= has two callbacks that restore weights ({restoring}); "
-            "they would overwrite each other at fit end, so keep one"
-        )
-    return out
 
 
 def train_loop(
@@ -392,17 +370,6 @@ def polish_with_newton(
     return compute_newton_step(node, values)[1], max_steps, False
 
 
-# %% private classes -------------------------------------------------------------------
-class _FnCallback(Callback):
-    """A bare callable in ``callbacks=``, adapted to an ``on_epoch_end`` hook."""
-
-    def __init__(self, fn):
-        self.fn = fn
-
-    def on_epoch_end(self, model, epoch: int, optimizer):
-        return self.fn(model, epoch, optimizer)
-
-
 # %% public classes --------------------------------------------------------------------
 class FitMixin:
     """The flow's fitting paths, mixed into [`CausalFlowDAG`][tramdag.CausalFlowDAG].
@@ -512,7 +479,7 @@ class FitMixin:
         seed: int | None = None,
         marginal_init: bool = False,
         optimizer: Callable[[Node], torch.optim.Optimizer] | dict | None = None,
-        callbacks=None,
+        callbacks: list[Callback] | dict = (),
         n_jobs: int = 1,
     ) -> CausalFlowDAG:
         """Fit every node by maximum likelihood, node by node.
@@ -570,10 +537,10 @@ class FitMixin:
             a dict of factories or optimizer instances by node name. The
             default (None) is ``Adam(lr=1e-2)``. One optimizer instance
             cannot serve every node, so the dict holds the instances.
-        callbacks : Callback | list | callable | dict | None, optional
-            The callbacks of every node, or a dict of them by node name, by
-            default None. A bare callable is an ``on_epoch_end`` hook, as in
-            [`Node.fit`][tramdag.nodes.Node.fit]. A shared shipped callback
+        callbacks : list[Callback] | dict, optional
+            The callbacks of every node, or a dict of lists by node name, by
+            default none, as in [`Node.fit`][tramdag.nodes.Node.fit]. A shared
+            shipped callback
             resets at every node's fit begin, so its attributes describe the
             last node only; a dict keeps one instance per node.
         n_jobs : int, optional
@@ -593,8 +560,7 @@ class FitMixin:
         -----
         Without a ``seed``, ``n_jobs > 1`` draws one from torch's RNG, because
         forked workers would otherwise replay one RNG state. Every worker
-        gets this one seed. The callbacks normalize once here, so an iterator
-        of callbacks survives a single pass.
+        gets this one seed.
 
         Raises
         ------
@@ -621,8 +587,6 @@ class FitMixin:
         self._check_frames(train_df, validation_data)
         if seed is None and n_jobs > 1:
             seed = int(torch.randint(2**62, ()))
-        if not isinstance(callbacks, dict):
-            callbacks = normalize_callbacks(callbacks)
         jobs = _build_node_jobs(
             self.order,
             dict(
@@ -705,7 +669,7 @@ class FitMixin:
         optimizer: torch.optim.Optimizer
         | Callable[[CausalFlowDAG], torch.optim.Optimizer]
         | None = None,
-        callbacks=None,
+        callbacks: list[Callback] = (),
     ) -> CausalFlowDAG:
         """Fit all nodes together: one optimizer, one minibatch loop.
 
@@ -749,7 +713,7 @@ class FitMixin:
             A torch optimizer over ``flow.parameters()``, or a factory
             ``f(flow) -> Optimizer``. The default (None) is
             ``Adam(lr=1e-2)``.
-        callbacks : Callback | callable | list | None, optional
+        callbacks : list[Callback], optional
             As in [`Node.fit`][tramdag.nodes.Node.fit], but every hook gets
             the flow instead of a node. ``EarlyStopping`` then tracks the
             summed validation NLL and restores the whole flow.
@@ -767,7 +731,6 @@ class FitMixin:
             If a frame lacks a node column.
         """
         check_learning_rate(learning_rate, optimizer)
-        cbs = normalize_callbacks(callbacks)
         train_df, validation_data = split_validation(
             train_df, validation_data, validation_split
         )
@@ -786,7 +749,7 @@ class FitMixin:
             values,
             lambda: None if validation_data is None else self.nll(validation_data),
             opt,
-            cbs,
+            callbacks,
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,

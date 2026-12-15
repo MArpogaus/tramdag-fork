@@ -119,7 +119,7 @@ print("history keys without validation:", sorted(bare.history))
 assert "val" not in bare.history
 
 try:
-    build().fit(train, epochs=5, batch_size=256, callbacks=EarlyStopping())
+    build().fit(train, epochs=5, batch_size=256, callbacks=[EarlyStopping()])
 except RuntimeError as err:
     print("\nEarlyStopping without validation refuses:\n   ", err)
 else:
@@ -177,7 +177,7 @@ flow.fit(
     batch_size=256,
     learning_rate=1e-2,
     validation_data=val,
-    callbacks=stopper,
+    callbacks=[stopper],
 )
 nll_best = record("EarlyStopping", flow, time.perf_counter() - t0)
 
@@ -203,7 +203,7 @@ for name, nd in flow.nodes.items():
 # %%
 flow = build()
 t0 = time.perf_counter()
-stoppers = defaultdict(lambda: EarlyStopping(patience=25))
+stoppers = defaultdict(lambda: [EarlyStopping(patience=25)])
 flow.fit(
     train,
     epochs=CEILING,
@@ -216,7 +216,7 @@ record("EarlyStopping(25)", flow, time.perf_counter() - t0)
 
 stopped = {name: len(nd.history["train"]) for name, nd in flow.nodes.items()}
 for name, spent in stopped.items():
-    best = stoppers[name].best_epoch
+    best = stoppers[name][0].best_epoch
     print(f"    {name}: stopped after {spent} of {CEILING} epochs, best was {best}")
     assert spent < CEILING, f"patience never triggered for {name}"
     assert spent - best >= 25
@@ -266,7 +266,7 @@ flow.fit(
     batch_size=256,
     learning_rate=1e-2,
     validation_data=val,
-    callbacks=Plateau(),
+    callbacks=[Plateau()],
 )
 record("Plateau", flow, time.perf_counter() - t0)
 
@@ -275,17 +275,21 @@ for name, rates in flow.history["lr"][-1].items():
     assert rates[0] < 1e-2, f"the scheduler never decayed the rate of {name}"
 
 # %% [markdown]
-# A callable in a list is an `on_epoch_end` hook. This one records the
-# validation NLL of each node after every epoch.
+# A callback that defines only `on_epoch_end` is a hook after every epoch.
+# This one records the validation NLL of each node.
+
 
 # %%
+class Trace(Callback):
+    """Record the validation NLL of each node after every epoch."""
+
+    def on_epoch_end(self, node, epoch, opt):
+        """Append the node's name and its validation NLL."""
+        trace.append((node.name, node.nll(val)))
+
+
 trace = []
-build().fit(
-    train,
-    epochs=5,
-    batch_size=256,
-    callbacks=[lambda node, epoch, opt: trace.append((node.name, node.nll(val)))],
-)
+build().fit(train, epochs=5, batch_size=256, callbacks=[Trace()])
 print(f"{len(trace)} entries, the first: {trace[0]}")
 assert len(trace) == 5 * len(SPEC)
 
@@ -323,7 +327,7 @@ x3.fit(
     train[["x1", "x2", "x3"]],
     epochs=CEILING,
     validation_data=val[["x1", "x2", "x3"]],
-    callbacks=EarlyStopping(patience=25),
+    callbacks=[EarlyStopping(patience=25)],
 )
 print(f"x3 alone: {len(x3.history['train'])} epochs, val NLL {x3.nll(val):.4f}")
 assert abs(x3.nll(val) - min(x3.history["val"])) < 1e-4

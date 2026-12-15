@@ -608,7 +608,7 @@ flow_a.fit(
     batch_size=4096,
     learning_rate=1e-1,
     validation_data=df,
-    callbacks=EarlyStopping(patience=60),
+    callbacks=[EarlyStopping(patience=60)],
     seed=0,
 )
 t_adam = time.perf_counter() - t0

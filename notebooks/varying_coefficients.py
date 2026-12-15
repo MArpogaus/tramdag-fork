@@ -219,7 +219,7 @@ flow.fit(
     batch_size=512,
     validation_data=val,
     seed=0,
-    callbacks=EarlyStopping(),
+    callbacks=[EarlyStopping()],
 )
 print(flow.to_matrix())
 
@@ -346,7 +346,7 @@ for propensity in (None, "ps"):
         batch_size=512,
         validation_data=c_val,
         seed=0,
-        callbacks=EarlyStopping(),
+        callbacks=[EarlyStopping()],
     )
     b = fc.varying_coefficients(c_test, "Y")
     centered = propensity is not None

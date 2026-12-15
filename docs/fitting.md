@@ -79,8 +79,10 @@ the final weights unless a callback restores others. The
   records each node's validation NLL after every epoch. `validation_split`
   takes the last rows unshuffled, so shuffle the frame first if its row order
   means anything.
-- **Callbacks.** A callback gets the node (under `fit_jointly`, the flow)
-  at fit begin, after every epoch and at fit end. A `True` return after an epoch
+- **Callbacks.** `callbacks=` takes a list of
+  [`Callback`][tramdag.callbacks.Callback] instances. A callback gets the
+  node (under `fit_jointly`, the flow) at fit begin, after every epoch and at
+  fit end. A `True` return after an epoch
   stops that node. The shipped callback is
   [`EarlyStopping`][tramdag.callbacks.EarlyStopping], which restores the
   best-validation weights. A learning-rate scheduler is a few lines of
@@ -148,10 +150,11 @@ Three details are easy to get wrong.
 
 - A second `fit` call continues training and `history` accumulates. That is
   what makes a multi-phase schedule a loop of `fit` calls.
-- A callback instance passed to the flow's `fit` serves every node in turn,
-  so its attributes describe the last node only. Use a dict by node name, or
-  a `defaultdict`, to keep one instance per node. Under `n_jobs` the
-  callbacks stay in the workers; read `node.history` instead.
+- A callback list passed to the flow's `fit` serves every node in turn, so
+  the attributes of its callbacks describe the last node only. Use a dict of
+  lists by node name, or a `defaultdict`, to keep one instance per node.
+  Under `n_jobs` the callbacks stay in the workers; read `node.history`
+  instead.
 - A post-fit `load_state_dict` skips the `VC` re-centering. Restore weights
   from `on_fit_end` instead, as `EarlyStopping` does.
 

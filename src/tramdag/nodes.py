@@ -23,12 +23,12 @@ import pandas as pd
 import torch
 from torch import Tensor, nn
 
+from .callbacks import Callback
 from .fitting import (
     DECREMENT_TOL,
     check_learning_rate,
     compute_newton_step,
     make_optimizer,
-    normalize_callbacks,
     polish_with_newton,
     seeded,
     split_validation,
@@ -567,7 +567,7 @@ class Node(nn.Module):
         optimizer: torch.optim.Optimizer
         | Callable[[Node], torch.optim.Optimizer]
         | None = None,
-        callbacks=None,
+        callbacks: list[Callback] = (),
     ) -> Node:
         """Fit the node by maximum likelihood with one minibatch loop, Adam by default.
 
@@ -631,13 +631,10 @@ class Node(nn.Module):
             A torch optimizer over ``node.parameters()``, or a factory
             ``f(node) -> Optimizer`` (for example to split the parameters into
             groups). The default (None) is ``Adam(lr=1e-2)``.
-        callbacks : Callback | callable | list | None, optional
-            One entry or a list, by default None. A
-            [`Callback`][tramdag.callbacks.Callback]
-            hooks all three points of the fit; its docstring is the contract.
-            A bare callable is an ``on_epoch_end`` hook, ``cb(model, epoch,
-            optimizer)``; a ``True`` return stops the fit. Two callbacks that
-            restore weights are refused.
+        callbacks : list[Callback], optional
+            The callbacks of the fit, by default none. A
+            [`Callback`][tramdag.callbacks.Callback] hooks all three points of
+            the fit; its docstring is the contract.
 
         Returns
         -------
@@ -661,15 +658,14 @@ class Node(nn.Module):
         ValueError
             If ``learning_rate`` and ``optimizer`` are both given, the
             validation arguments clash, a centered VC term's
-            propensity column is missing or out of [0, 1], two callbacks
-            restore weights, an ordinal value is not a level index, the
+            propensity column is missing or out of [0, 1], an ordinal value
+            is not a level index, the
             node's calibration refuses the frame, or ``marginal_init`` meets
             a ``range_q=0`` Bernstein transform.
         KeyError
             If a frame lacks a column the node reads.
         """
         check_learning_rate(learning_rate, optimizer)
-        cbs = normalize_callbacks(callbacks)
         train_df, validation_data = split_validation(
             train_df, validation_data, validation_split
         )
@@ -697,7 +693,7 @@ class Node(nn.Module):
             values,
             validate,
             opt,
-            cbs,
+            callbacks,
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,

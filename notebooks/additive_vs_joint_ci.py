@@ -83,7 +83,7 @@ for f in (flow_joint, flow_add):
         epochs=1200,
         learning_rate=1e-2,
         validation_data=val,
-        callbacks=EarlyStopping(),
+        callbacks=[EarlyStopping()],
         seed=0,
     )
 

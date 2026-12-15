@@ -267,7 +267,7 @@ def test_centered_fit_with_managed_validation(confounded):
     df = confounded["draw"](800, 3)
     val = confounded["draw"](300, 30)
     flow = CausalFlowDAG(_misspecified_spec(True), seed=0)
-    stops = defaultdict(EarlyStopping)
+    stops = defaultdict(lambda: [EarlyStopping()])
     flow.fit(
         df.assign(ps=_oof_propensity(df)[0]),
         epochs=8,
@@ -277,8 +277,8 @@ def test_centered_fit_with_managed_validation(confounded):
     )
     assert len(flow.history["val"]) == 8
     for name, nll in flow.nll(val).items():
-        assert np.isfinite(stops[name].best_nll)
-        assert nll == pytest.approx(stops[name].best_nll, rel=1e-6)
+        assert np.isfinite(stops[name][0].best_nll)
+        assert nll == pytest.approx(stops[name][0].best_nll, rel=1e-6)
 
 
 def test_stray_propensity_column_is_ignored_on_an_uncentered_fit(confounded):
