@@ -430,12 +430,7 @@ class ReadoutsMixin:
             col = column
         elif t in psi_df.columns:
             col = t
-        elif (
-            t in self.spec
-            and self.spec[t].kind == "ordinal"
-            and self.spec[t].levels == 2
-            and f"{t}[1]" in psi_df.columns
-        ):
+        elif f"{t}[1]" in psi_df.columns and f"{t}[2]" not in psi_df.columns:
             col = f"{t}[1]"
         else:
             raise KeyError(
@@ -453,18 +448,21 @@ class ReadoutsMixin:
 
         if candidates is None:
             candidates = list_default_candidates(self, node, t)
-        rows = {}
-        for c in candidates:
-            order = np.argsort(df[c].to_numpy(), kind="stable")
-            b = np.cumsum(psi[order]) / (sd * math.sqrt(n))
-            stat = float(np.abs(b).max())
-            rows[c] = {
+        scale = sd * math.sqrt(n)
+        orders = {c: np.argsort(df[c].to_numpy(), kind="stable") for c in candidates}
+        stat = pd.Series(
+            {
+                c: float(np.abs(np.cumsum(psi[o]) / scale).max())
+                for c, o in orders.items()
+            },
+            dtype=float,
+        )
+        out = pd.DataFrame(
+            {
                 "stat": stat,
-                "p_value": sup_bb_pvalue(stat),
+                "p_value": stat.map(sup_bb_pvalue),
                 "crit_5pct": CRIT_5PCT,
                 "flag": stat > CRIT_5PCT,
             }
-        out = pd.DataFrame.from_dict(
-            rows, orient="index", columns=["stat", "p_value", "crit_5pct", "flag"]
         )
         return out.sort_values("stat", ascending=False)

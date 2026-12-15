@@ -49,11 +49,11 @@ def list_default_candidates(flow, node: str, t: str) -> list[str]:
 
     Parents come first in ``flow.order``, so one pass finds all descendants.
     """
-    after_t = {t}
+    descendants = {t}
     for name in flow.order:
-        if after_t & set(flow.nodes[name].parents):
-            after_t.add(name)
-    return [c for c in flow.order if c not in after_t | {node}]
+        if descendants & set(flow.nodes[name].parents):
+            descendants.add(name)
+    return [c for c in flow.order if c not in descendants | {node}]
 
 
 def sup_bb_pvalue(stat: float) -> float:
@@ -71,15 +71,9 @@ def sup_bb_pvalue(stat: float) -> float:
 
     Notes
     -----
-    The series has 100 terms, and all are needed. The k-th term is
-    ``exp(-2 k^2 stat^2)``. It underflows past ``k`` about 10 only for a large
-    statistic. A small statistic converges slowly. At ``stat = 0.02``, a cut at
-    ``k = 10`` returns 0.084 where the full series gives 0.9997. A perfectly
-    stable coefficient then looks significant. ``stat = 0.2`` still needs 20
-    terms.
-
-    The function returns 1.0 for ``stat <= 0``. There the series alternates to
-    0.0, which is the wrong tail.
+    The series has 100 terms; the scores guide (docs/scores.md) says why.
+    The function returns 1.0 for ``stat <= 0``, where the series alternates
+    to 0.0.
     """
     if stat <= 0:
         return 1.0
