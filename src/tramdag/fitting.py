@@ -601,7 +601,7 @@ class NodeFitMixin:
         """
         feats = self.features(values)
         for m in self.shifts.values():
-            m.finalize(self, feats)
+            m.finalize(feats)
 
     def fit_classical(
         self,

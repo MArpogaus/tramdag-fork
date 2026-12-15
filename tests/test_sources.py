@@ -522,7 +522,7 @@ def test_sources_reach_the_net_in_the_order_written():
     flow = CausalFlowDAG(spec, seed=0)
     shift = flow.nodes["y"].shifts["c2+c1"]
     feats = _tensors(df[["c1", "c2"]], ["c1", "c2"])
-    got = shift.shift_value(flow.nodes["y"], feats)
+    got = shift(feats)
     np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
 
 
@@ -549,7 +549,7 @@ def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
     node = flow.nodes["y"]
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
-    shift.shift_value(node, node.features(feats) | {"c": feats["c"]})
+    shift(node.features(feats) | {"c": feats["c"]})
     assert tuple(shift.input_transform.cols) == ("x",)
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
@@ -605,7 +605,7 @@ class _BareShift(ShiftModule):
         super().__init__(term)
         self.context = term.context
 
-    def shift_value(self, node, feats):
+    def forward(self, feats):
         """Give zeros, one per row."""
         return torch.zeros(len(next(iter(feats.values()))))
 

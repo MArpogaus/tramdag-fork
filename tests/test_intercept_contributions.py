@@ -159,7 +159,7 @@ def test_joint_complex_intercept_single_component():
     nd = flow.nodes["x3"]
     feats = flow._encode_features(flow._tensorize(df))
     with torch.no_grad():
-        theta = nd.intercept(torch.cat([feats["x1"], feats["x2"]], dim=1))
+        theta = nd.intercept(feats, len(df))
     np.testing.assert_allclose(recon, theta.numpy(), rtol=1e-5, atol=1e-5)
 
 

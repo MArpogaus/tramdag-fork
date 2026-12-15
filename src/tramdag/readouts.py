@@ -30,7 +30,7 @@ class ReadoutsMixin:
         The parent runs over ``grid`` with the term's other inputs absent, so the
         term must read exactly this one parent and no source (an
         ``LS``, or a ``CS`` of one parent and no source).
-        The evaluation runs through the term's own ``shift_value``, so custom
+        The evaluation runs through the term's own ``forward``, so custom
         terms work too. The grid is copied, as in ``_tensorize``: torch warns on
         a non-writable numpy array, which a broadcast or read-only grid is.
 
@@ -81,7 +81,7 @@ class ReadoutsMixin:
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
         x = x.view(-1, 1)
-        curve = nd.shifts[parent].shift_value(nd, {parent: x})
+        curve = term({parent: x})
         return curve.cpu().numpy().ravel()
 
     def _find_vc_term(self, node: str, t: str | None) -> tuple:
@@ -246,7 +246,7 @@ class ReadoutsMixin:
         context = nd.intercept.context
         values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
         feats = self._encode_features(values) | {c: values[c] for c in context}
-        raws = nd.intercept.split_theta(nd, feats, len(df))
+        raws = nd.intercept.split_theta(feats, len(df))
         groups = [(*grp, *context) for grp in groups]
 
         contributions: dict[str, np.ndarray] = {}

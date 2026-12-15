@@ -100,19 +100,19 @@ classDiagram
         __init__(term): sets parents
         key: parents and sources, joined by +
         order
-        shift_value(node, feats)
+        forward(feats): the shift
         post_init()
         zero_shift()
         regularizer() -> Tensor | None
-        finalize(node, feats)
-        score_columns(node, feats, dlds)
+        finalize(feats)
+        score_columns(feats, dlds)
     }
     class InterceptModule {
         __init__(term, schema, n_params): intercept_module picks the class
         groups, ci_parents: the flat groups
         calibrate_intercept(train_df, own, ut)
-        theta_value(node, feats, n)
-        split_theta(node, feats, n): one part per network
+        forward(feats, n): theta
+        split_theta(feats, n): one part per network
         marginal_start(theta)
     }
     TermModule <|-- ShiftModule
@@ -135,7 +135,7 @@ one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which calls
   `super().__init__(term)` and builds the network from the parent schema.
-  The subclass defines `shift_value`;
+  The subclass defines `forward(feats)`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
@@ -147,7 +147,7 @@ one of two paths. A shift is
   `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
-`__init__(term, schema, n_params)` and `theta_value`, and a
+`__init__(term, schema, n_params)` and `forward(feats, n)`, and a
 `tramdag.Intercept` subclass that names it as `module`. The normalization
 finds the intercept of a formula by `isinstance(term, Intercept)`.
 

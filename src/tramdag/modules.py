@@ -35,7 +35,6 @@ from torch import Tensor, nn
 if TYPE_CHECKING:
     import pandas as pd
 
-    from .nodes import Node
     from .sources import SourceNode
     from .spec import Term
 
@@ -346,7 +345,7 @@ class ShiftModule(TermModule, ABC):
         return "+".join((*self.parents, *self.context))
 
     @abstractmethod
-    def shift_value(self, node: Node, feats: dict) -> Tensor:
+    def forward(self, feats: dict) -> Tensor:
         """Give this term's contribution to the node's shift, shape ``(n,)``.
 
         ``feats`` holds the node's encoded parents plus this term's side
@@ -367,10 +366,10 @@ class ShiftModule(TermModule, ABC):
         """Give the term's penalty on the total-likelihood scale, or ``None``."""
         return None
 
-    def finalize(self, node: Node, feats: dict) -> None:
+    def finalize(self, feats: dict) -> None:
         """Run the term's post-fit step (after the after-fit callbacks)."""
 
-    def score_columns(self, node: Node, feats: dict, dlds) -> dict:
+    def score_columns(self, feats: dict, dlds) -> dict:
         """Give the per-observation score columns of this term's coefficients.
 
         Empty for a term with no interpretable coefficient (``CS``).
@@ -419,15 +418,15 @@ class InterceptModule(TermModule, ABC):
         ut.set_range(q.iloc[0], q.iloc[1])
 
     @abstractmethod
-    def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
+    def forward(self, feats: dict, n: int) -> Tensor:
         """Give the transform parameters, shape ``(n, P)``."""
 
-    def split_theta(self, node: Node, feats: dict, n: int) -> list[Tensor]:
+    def split_theta(self, feats: dict, n: int) -> list[Tensor]:
         """Give the transform parameters as one ``(n, P)`` part per network.
 
-        The parts sum to ``theta_value``. One network gives one part.
+        The parts sum to the output of ``forward``. One network gives one part.
         """
-        return [self.theta_value(node, feats, n)]
+        return [self(feats, n)]
 
     def marginal_start(self, theta: Tensor) -> None:
         """Set the calibrated marginal start; only a free intercept has one."""
@@ -450,13 +449,9 @@ class SimpleInterceptModule(InterceptModule):
         super().__init__()
         self.theta = nn.Parameter(torch.zeros(n_params))
 
-    def forward(self, n: int) -> Tensor:
-        """Broadcast the parameters over a batch of ``n`` rows, shape ``(n, P)``."""
+    def forward(self, feats: dict, n: int) -> Tensor:
+        """Broadcast the free theta over a batch of ``n`` rows, shape ``(n, P)``."""
         return self.theta.unsqueeze(0).expand(n, -1)
-
-    def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
-        """Broadcast the free theta over the batch."""
-        return self(n)
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the free theta as ``"intercept"``."""
@@ -492,14 +487,10 @@ class ComplexInterceptModule(InterceptModule):
         self.groups = [tuple(term.parents)]
         self._attach_inputs(term, schema, term.parents)
 
-    def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Map the parent features and the sources to ``(n, n_params)``."""
-        return run_network(self.net, "intercept", self.n_params, x, *context)
-
-    def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
+    def forward(self, feats: dict, n: int) -> Tensor:
         """Run the one net over the joint parent features and the sources."""
         x, context = self._gather_inputs(feats, self.ci_parents)
-        return self(x, *context)
+        return run_network(self.net, "intercept", self.n_params, x, *context)
 
 
 class AdditiveInterceptModule(InterceptModule):
@@ -530,11 +521,11 @@ class AdditiveInterceptModule(InterceptModule):
         )
         self._attach_inputs(term, schema, term.parents)
 
-    def theta_value(self, node: Node, feats: dict, n: int) -> Tensor:
+    def forward(self, feats: dict, n: int) -> Tensor:
         """Sum the per-parent nets in coefficient space."""
-        return sum(self.split_theta(node, feats, n))
+        return sum(self.split_theta(feats, n))
 
-    def split_theta(self, node: Node, feats: dict, n: int) -> list[Tensor]:
+    def split_theta(self, feats: dict, n: int) -> list[Tensor]:
         """Give the output of each per-parent net, one part per parent."""
         return [
             run_network(
@@ -562,25 +553,22 @@ class LinearShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__(term)
         self.fc = nn.Linear(feat_width(schema, self.parents), 1, bias=False)
+        self.ordinal = schema[self.parents[0]] != "continuous"
 
     @property
     def weight(self) -> Tensor:
         """Tensor: the shift coefficients, shape ``(n_features,)``."""
         return self.fc.weight.squeeze(0)
 
-    def forward(self, x: Tensor) -> Tensor:
-        """Give the shift ``(n,)`` from the encoded features ``(n, n_features)``."""
-        return self.fc(x).squeeze(-1)
+    def forward(self, feats: dict) -> Tensor:
+        """Give the raw parent column times the weight, with no input transform."""
+        return self.fc(torch.cat([feats[p] for p in self.parents], dim=1)).squeeze(-1)
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the weight as ``"linear"``."""
         return {"linear": [self.fc.weight]}
 
-    def shift_value(self, node: Node, feats: dict) -> Tensor:
-        """Give the raw parent column times the weight, with no input transform."""
-        return self(torch.cat([feats[p] for p in self.parents], dim=1))
-
-    def score_columns(self, node: Node, feats: dict, dlds) -> dict:
+    def score_columns(self, feats: dict, dlds) -> dict:
         r"""One column per weight: the parent (continuous) or its one-hot levels.
 
         $\partial \ell_i / \partial \beta = (\partial \ell_i / \partial s_i)\, x_i$,
@@ -588,7 +576,7 @@ class LinearShiftModule(ShiftModule):
         """
         (parent,) = self.parents
         psi = (dlds.unsqueeze(1) * feats[parent]).cpu().numpy()
-        if node.schema[parent] != "continuous":
+        if self.ordinal:
             return {f"{parent}[{k}]": psi[:, k] for k in range(psi.shape[1])}
         return {self.key: psi[:, 0]}
 
@@ -614,18 +602,14 @@ class ComplexShiftModule(ShiftModule):
         self.net = _build_network(term, schema, self.parents, 1)
         self._attach_inputs(term, schema, self.parents)
 
-    def forward(self, x: Tensor, *context: Tensor) -> Tensor:
-        """Give the shift ``(n,)`` from the encoded features and the sources."""
+    def forward(self, feats: dict) -> Tensor:
+        """Give the net over this term's (possibly input-transformed) inputs."""
+        x, context = self._gather_inputs(feats, self.parents)
         return run_network(self.net, self.key, 1, x, *context).squeeze(-1)
 
     def zero_shift(self) -> None:
         """Zero the network's output layer, so the shift starts at 0."""
         self.net.zero_output()
-
-    def shift_value(self, node: Node, feats: dict) -> Tensor:
-        """Give the net over this term's (possibly input-transformed) inputs."""
-        x, context = self._gather_inputs(feats, self.parents)
-        return self(x, *context)
 
 
 class VaryingCoefficientModule(ShiftModule):
@@ -679,13 +663,10 @@ class VaryingCoefficientModule(ShiftModule):
         head = run_network(self.net, self.key, 1, mod_feats).squeeze(-1)
         return self.beta0 + head - self.center
 
-    def forward(self, t: Tensor, mod_feats: Tensor | None) -> Tensor:
-        r"""Give the shift $\beta(\text{modifiers})\, t$, shape ``(n,)``.
-
-        ``t`` is the raw treatment column ``(n, 1)``, ``mod_feats`` the encoded
-        modifier features or ``None`` without modifiers.
-        """
-        return self.beta(mod_feats, t.shape[0]) * t.squeeze(-1)
+    def forward(self, feats: dict) -> Tensor:
+        r"""Give the shift $\beta(\text{modifiers})$ times the regressor, ``(n,)``."""
+        t = self.regressor(feats)
+        return self.beta(self.gather_modifiers(feats), t.shape[0]) * t.squeeze(-1)
 
     @torch.no_grad()
     def recenter(self, mod_feats: Tensor | None) -> None:
@@ -725,10 +706,6 @@ class VaryingCoefficientModule(ShiftModule):
         """Give the network input of the modifiers, or ``None`` without modifiers."""
         return self._gather_inputs(feats, self.mods)[0] if self.mods else None
 
-    def shift_value(self, node: Node, feats: dict) -> Tensor:
-        r"""$\beta(\text{modifiers})$ times the regressor, guarding a centered term."""
-        return self(self.regressor(feats), self.gather_modifiers(feats))
-
     def post_init(self) -> None:
         r"""Re-zero the head's output layer: $\beta(x) = \beta_0$ at start."""
         if self.net is not None:
@@ -748,11 +725,11 @@ class VaryingCoefficientModule(ShiftModule):
         nets = [] if self.net is None else list(self.net.parameters())
         return {"linear": [self.beta0], "networks": nets}
 
-    def finalize(self, node: Node, feats: dict) -> None:
+    def finalize(self, feats: dict) -> None:
         """Re-split ``beta0``/``b_theta``: the head sums to zero over train."""
         self.recenter(self.gather_modifiers(feats))
 
-    def score_columns(self, node: Node, feats: dict, dlds) -> dict:
+    def score_columns(self, feats: dict, dlds) -> dict:
         r"""One column, keyed by the treatment: the ``beta0`` score.
 
         $\partial s / \partial \beta_0$ is the term's own ``regressor``, so forward

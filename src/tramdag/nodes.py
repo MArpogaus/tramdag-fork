@@ -485,10 +485,10 @@ class Node(NodeFitMixin, nn.Module):
             If a centered VC term is evaluated without its propensity
             column in ``feats``.
         """
-        theta = self.intercept.theta_value(self, feats, n)
+        theta = self.intercept(feats, n)
         shift = torch.zeros(n, dtype=theta.dtype, device=theta.device)
         for m in sorted(self.shifts.values(), key=lambda m: m.order):
-            shift = shift + m.shift_value(self, feats)
+            shift = shift + m(feats)
         return theta, shift
 
     def ls_coefficients(self) -> dict[str, np.ndarray]:

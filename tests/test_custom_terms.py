@@ -152,7 +152,7 @@ class _ScaledLS(ShiftModule):
         self.scale = term.scale
         self.w = nn.Parameter(torch.zeros(()))
 
-    def shift_value(self, node, feats):
+    def forward(self, feats):
         return self.scale * self.w * feats[self.parents[0]][:, 0]
 
 
@@ -199,7 +199,7 @@ class _PenShift(ShiftModule):
         self.w = nn.Parameter(torch.zeros(()))
         self.calls = 0
 
-    def shift_value(self, node, feats):
+    def forward(self, feats):
         return self.w * feats[self.parents[0]][:, 0]
 
     def regularizer(self):
@@ -219,7 +219,7 @@ class _DropShift(ShiftModule):
         super().__init__(term)
         self.net = nn.Sequential(nn.Linear(1, 8), nn.Dropout(0.5), nn.Linear(8, 1))
 
-    def shift_value(self, node, feats):
+    def forward(self, feats):
         return self.net(feats[self.parents[0]]).squeeze(-1)
 
 
@@ -236,7 +236,7 @@ class _ScaledIntercept(InterceptModule):
         self.theta = nn.Parameter(torch.zeros(n_params))
         self.scale = term.scale
 
-    def theta_value(self, node, feats, n):
+    def forward(self, feats, n):
         return (self.scale * self.theta).unsqueeze(0).expand(n, -1)
 
 
