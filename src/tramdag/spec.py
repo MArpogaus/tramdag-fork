@@ -23,7 +23,8 @@ docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping
+import inspect
+from collections.abc import Callable, Mapping
 from graphlib import CycleError, TopologicalSorter
 from types import MappingProxyType
 
@@ -64,17 +65,25 @@ _INPUT_SCALES = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
-def _format_import_path(cls: type) -> str:
-    """Give the import path of ``cls``, ``module.ClassName``."""
-    return f"{cls.__module__}.{cls.__name__}"
+def _format_import_path(obj: type | Callable) -> str:
+    """Give the import path of a class or a function, ``module.name``."""
+    return f"{obj.__module__}.{obj.__name__}"
+
+
+def _import_name(default_module: str, path: str) -> object:
+    """Give the object that ``path`` names: ``module.name``, or a bare name.
+
+    A bare name names an object of ``default_module``. A failing import
+    raises Python's own error.
+    """
+    module, _, name = path.rpartition(".")
+    return getattr(importlib.import_module(module or default_module), name)
 
 
 def _resolve_class(default_module: str, value: type | str, base: type) -> type:
     """Give the ``base`` subclass that ``value`` names.
 
-    ``value`` is the class, its import path ``module.ClassName``, or a bare
-    class name in ``default_module``. A failing import raises Python's own
-    error.
+    ``value`` is the class or its path, as [`_import_name`][] reads it.
 
     Raises
     ------
@@ -82,8 +91,7 @@ def _resolve_class(default_module: str, value: type | str, base: type) -> type:
         If ``value`` names no ``base`` subclass, or ``base`` itself.
     """
     if isinstance(value, str):
-        module, _, name = value.rpartition(".")
-        value = getattr(importlib.import_module(module or default_module), name)
+        value = _import_name(default_module, value)
     if not (isinstance(value, type) and issubclass(value, base)) or value is base:
         raise TypeError(
             f"expected a {base.__name__} subclass or its import path, got {value!r}"
@@ -106,14 +114,16 @@ def _format_class_name(cls: type, name: str, home: str) -> str:
 
 
 def _serialize_source(node: SourceNode) -> dict:
-    """Give one source's wire entry: its class name or import path, its options."""
-    cls = type(node)
-    name = _format_class_name(cls, cls.__name__, SourceNode.__module__)
-    return {
-        "kind": node.kind,
-        "source": name,
-        "options": _convert_sequences(vars(node), list),
-    }
+    """Give one source's wire entry: its loader and its plot style.
+
+    A module-level function writes its import path; any other callable stays
+    as it is and serializes through pickle only.
+    """
+    load = node.load
+    named = inspect.isfunction(load) and load.__qualname__ == load.__name__
+    if named and load.__name__ != "<lambda>":
+        load = _format_import_path(load)
+    return {"kind": node.kind, "load": load, "style": node.style}
 
 
 def _serialize_term(term: Term) -> dict:
@@ -315,12 +325,17 @@ def _deserialize_node(name: str, entry: dict, terms: list, read: bool) -> NodeSp
 
 
 def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
-    """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
-    who = entry["source"]
-    options = _convert_sequences(entry["options"], tuple)
-    source = _resolve_class("tramdag.sources", who, SourceNode)(**options)
+    """Rebuild one source; ``strict`` refuses an omitted option.
+
+    A ``load`` path names a function by the rules of [`_import_name`][], with
+    ``tramdag.sources`` for a bare name.
+    """
+    options = {k: v for k, v in entry.items() if k != "kind"}
+    if isinstance(options.get("load"), str):
+        options["load"] = _import_name("tramdag.sources", options["load"])
+    source = SourceNode(**options)
     if strict and (gap := vars(source).keys() - options.keys()):
-        raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
+        raise ValueError(f"node {name!r}: the source omits option {min(gap)!r}")
     return source
 
 
@@ -433,14 +448,16 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     The result is JSON- and YAML-safe (tuples become lists at any depth), so a
     spec round-trips through ``json``/YAML as well as through
     ``torch.save``, except when a node carries a *callable*
-    ``input_scale``, which serializes only through pickle
+    ``input_scale`` or a source a ``load`` that is no module-level function,
+    such as a ``partial``. These serialize only through pickle
     (``torch.save``); the network guide (docs/networks.md) holds the rule.
 
     A custom term is written as its import path, ``module.ClassName``, and
-    [`spec_from_dict`][] imports it from there. A term's ``net`` is written
-    the same way, without a check, so the class must import from that path.
-    Such a class must be defined at module level; one defined in ``__main__``
-    (a script, a notebook cell) loads in the same process only.
+    [`spec_from_dict`][] imports it from there. A term's ``net`` and a
+    module-level ``load`` function of a source are written the same way,
+    without a check, so the object must import from that path. Such an
+    object must be defined at module level; one defined in ``__main__`` (a
+    script, a notebook cell) loads in the same process only.
 
     ``net_kwargs`` is written as given. The defaults of ``net`` are not
     written, so a change of them changes a loaded model.

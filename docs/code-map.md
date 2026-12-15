@@ -25,8 +25,9 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`SourceNode`][tramdag.sources.SourceNode] | The base of a source type: `load(x)` gives the network input of each row. `__init_subclass__` refuses a class without `load`. [networks.md](networks.md#sources) holds the contract. |
-| [`ImageSourceNode`][tramdag.sources.ImageSourceNode] | The images of the integer IDs, from one `.npy` array. |
+| [`SourceNode`][tramdag.sources.SourceNode] | A given input: its `load(ids)` gives the network input of each row. [networks.md](networks.md#sources) holds the contract. |
+| [`load_npy()`][tramdag.sources.load_npy] | A loader of the images of the integer IDs, from one `.npy` array. |
+| `load_source` | Calls `load` on the CPU, checks the rows and the dtype, and moves the output to the model device. |
 
 ## `transforms.py`: the monotone map h and the ordinal transform
 
@@ -155,8 +156,8 @@ call imports it, never the package import.
 [`plot_training()`][tramdag.plots.plot_training] and
 [`plot_varying_coefficients()`][tramdag.plots.plot_varying_coefficients] each
 take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
-that owns it, and every source by its family, so a new source type needs no
-plot code.
+that owns it, and every source by its family, so a new loader needs no plot
+code.
 
 ## What is *not* in the package
 

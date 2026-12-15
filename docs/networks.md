@@ -101,27 +101,27 @@ the DAG, such as an image, that a network reads.
   in the dtype of the model, so float32 takes the integers up to 2^24. A
   negative or fractional value, a larger integer, or a column that is not
   numeric, raises a `ValueError` that names the column.
-- **`load`.** tramdag calls `load(x)` of the source on each batch. `x` is the
-  source column, of shape `(n, 1)`, in the dtype and on the device of the
-  model. `load` returns a tensor of shape `(n, ...)` on the device of `x`, for
-  example an image per row. A float output must have the dtype of the model.
+- **`load`.** `SourceNode(load=fn)` takes the loader of the source, and
+  tramdag calls `fn(ids)` on each batch. `ids` is the source column, of shape
+  `(n, 1)`, on the CPU in the dtype of the model. `fn` returns a tensor of
+  shape `(n, ...)`, for example an image per row, and tramdag moves it to the
+  device of the model. A float output must have the dtype of the model.
   Another dtype is for output that is not float: an `EmbeddingBag` reads
   int64 tokens. tramdag checks the row count and the float dtype, and names
   the source when `load` raises or returns the wrong kind. The batch
-  assembly calls `load` in training and in every query, and the checkpoint
-  holds no data of the source.
-- **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
-  reads the images of the IDs from one `.npy` array, opened memory-mapped
-  at each call. New images go into that file under new IDs.
-- **A new source type.** Subclass `SourceNode` at module level in an
-  importable module and define `load`. The options are the keyword
-  arguments of `__init__`, assigned to `self`. A source holds options only,
-  such as a path, and reads its data at each `load` call, so it pickles
-  small. Options are plain values, which keep the spec safe for YAML, as
-  for `net_kwargs`. Sequences come back as tuples. A
-  path or text column needs such a source, whose `load` maps the IDs into a
-  corpus. The class attribute `style` names a face key of
-  [`plot_dag`][tramdag.plots.plot_dag]; the class name gives the plot label.
+  assembly calls `load` once per batch for all the terms that read the
+  source, in training and in every query. The checkpoint holds no data of
+  the source.
+- **`load_npy`.** [`load_npy(path)`][tramdag.sources.load_npy] gives a
+  loader of the arrays of the IDs in one `.npy` file, opened memory-mapped at
+  each call. New images go into that file under new IDs.
+- **A loader of your own.** A loader holds options only, such as a path,
+  and reads its data at each call, so it pickles small. Bind the options
+  with `functools.partial`. A path or text column needs such a loader, which
+  maps the IDs into a corpus. Define the function at module level in an
+  importable module, so that a checkpoint loads in another process. The
+  keyword `style` of `SourceNode` names a face key of
+  [`plot_dag`][tramdag.plots.plot_dag].
 - **Every frame.** A fit frame and every query frame carry the source
   columns; a missing one raises a `KeyError` that names it.
   `sample(sources=df)` draws one row per row of `df`.
@@ -129,16 +129,18 @@ the DAG, such as an image, that a network reads.
   with `+`. Two shift terms with the same key raise. A name holds no `.`,
   because a module name cannot.
 - **Checkpoints and YAML.** A spec writes a source as
-  `{"kind": "source", "source": <class>, "options": {...}}`. The class is the
-  name of a built-in class or the import path of any other. So a spec with
-  sources has a YAML form. `ImageSourceNode` holds the absolute
-  `data_path`, so a loaded checkpoint reads the images from that path. The
-  flow holds the sources, so `Node.save` refuses a node that reads one; save
-  the flow.
-- **Plots.** `plot_dag` draws a source as a dashed box.
+  `{"kind": "source", "load": <loader>, "style": <key>}`. A module-level
+  function writes its import path, so a spec with such a loader has a YAML
+  form. A `partial`, such as the loader of `load_npy`, or another callable
+  serializes through pickle only, so the spec has a checkpoint but no YAML
+  form. `save` refuses a lambda. The loader of `load_npy` holds the absolute
+  path, so a loaded checkpoint reads the images from that path. The flow
+  holds the sources, so `Node.save` refuses a node that reads one; save the
+  flow.
+- **Plots.** `plot_dag` draws a source as a dashed box, labelled `given`.
   [`to_matrix`][tramdag.flow.CausalFlowDAG.to_matrix] shows the nodes only.
 - **An example.** The [image notebook](../notebooks/image_shift.py) fits an
-  image shift through an `ImageSourceNode` and a `CNN`, adds a source of
+  image shift through a `load_npy` source and a `CNN`, adds a loader of
   your own, and runs an image swap.
 
 ## Input scaling

@@ -48,35 +48,6 @@ def _build_network(
 
 
 # %% public functions ------------------------------------------------------------------
-def load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
-    """Give ``source.load(x)`` for the source ``name``, checked.
-
-    ``x`` is the ID column, shape ``(n, 1)``.
-
-    Raises
-    ------
-    ValueError
-        If ``load`` fails, or does not return a tensor with one row for each
-        row of ``x``, or returns a floating tensor in another dtype than ``x``.
-    """
-    label = f"source {name!r}: {type(source).__name__}.load"
-    try:
-        out = source.load(x)
-    except Exception as err:
-        raise ValueError(f"{label} failed on its IDs: {err!r}") from err
-    if not (isinstance(out, Tensor) and out.shape[:1] == x.shape[:1]):
-        got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
-        raise ValueError(
-            f"{label} must return a torch.Tensor with {len(x)} rows, got {got}"
-        )
-    if out.is_floating_point() and out.dtype != x.dtype:
-        raise ValueError(
-            f"{label} must return a floating tensor in the model dtype "
-            f"{x.dtype}, got {out.dtype}"
-        )
-    return out
-
-
 def run_network(
     net: nn.Module, label: str, n_out: int, x: Tensor, *context: Tensor
 ) -> Tensor:

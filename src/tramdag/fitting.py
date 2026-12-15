@@ -27,7 +27,8 @@ from torch import Tensor
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
 from .callbacks import Callback
-from .modules import VaryingCoefficientModule, load_source
+from .modules import VaryingCoefficientModule
+from .sources import load_source
 
 if TYPE_CHECKING:
     from .flow import CausalFlowDAG

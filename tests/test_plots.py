@@ -42,6 +42,10 @@ def _every_term_spec():
     }
 
 
+def _identity(ids):
+    return ids
+
+
 def _layout_names(spec):
     from tramdag.plots import _place_nodes
 
@@ -338,21 +342,21 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
 
 
 @pytest.mark.parametrize("style", ["light", "dark"])
-def test_plot_dag_draws_a_source_of_any_type_by_its_family(style):
-    """A source type that the plot does not know draws dashed, in the source
-    face, with its label and a legend entry; its edges keep the term styles.
+def test_plot_dag_draws_a_source_by_its_family(style):
+    """A source draws dashed, in the source face, with its label and a
+    legend entry; its edges keep the term styles.
     """
     import matplotlib.pyplot as plt
 
     spec = {
-        "scan": ScanSourceNode(),
+        "scan": SourceNode(_identity),
         "x": ContinuousNode(),
         "z": ContinuousNode(),
         "y": ContinuousNode(CS("x", "scan", net=_Net) + LS("z")),
     }
     ax = plot_dag(spec, style=style)
     texts = {t.get_text() for t in ax.texts}
-    assert {"scan", "scan · given", "CS joint", "LS"} <= texts
+    assert {"scan", "given", "CS joint", "LS"} <= texts
     source = ax.patches[list(_layout_names(spec)).index("scan")]
     assert source.get_linestyle() == "--"
     face = mpl.colors.to_rgba(STYLES[style]["node_face"]["source"])
@@ -372,7 +376,7 @@ def test_a_wide_source_legend_does_not_squeeze_a_small_dag():
     import matplotlib.pyplot as plt
 
     spec = {
-        "scan": ScanSourceNode(),
+        "scan": SourceNode(_identity),
         "x": ContinuousNode(),
         "y": ContinuousNode(CI("x") + CS("scan", net=_Net)),
     }
@@ -389,17 +393,16 @@ def test_a_wide_source_legend_does_not_squeeze_a_small_dag():
 @pytest.mark.parametrize(
     ("key", "face"), [("ordinal", "ordinal"), ("nope", "source"), (None, "source")]
 )
-def test_a_source_class_names_its_face(key, face):
+def test_a_source_names_its_face(key, face):
     import matplotlib.pyplot as plt
 
-    cls = type("KeySourceNode", (ScanSourceNode,), {"style": key})
-    spec = {"k": cls(), "y": ContinuousNode(CS("k", net=_Net))}
+    spec = {"k": SourceNode(_identity, key), "y": ContinuousNode(CS("k", net=_Net))}
     ax = plot_dag(spec)
     patch = ax.patches[list(_layout_names(spec)).index("k")]
     assert patch.get_facecolor() == mpl.colors.to_rgba(
         STYLES["light"]["node_face"][face]
     )
-    assert "key · given" in {t.get_text() for t in ax.texts}
+    assert "given" in {t.get_text() for t in ax.texts}
     plt.close("all")
 
 
@@ -415,15 +418,6 @@ def test_plot_dag_draws_on_a_vector_backend(backend):
     finally:
         plt.close("all")
         plt.switch_backend("Agg")
-
-
-# %% public classes --------------------------------------------------------------------
-class ScanSourceNode(SourceNode):
-    """A source type that no plot code names."""
-
-    def load(self, x):
-        """Give ``x``."""
-        return x
 
 
 # %% private classes -------------------------------------------------------------------

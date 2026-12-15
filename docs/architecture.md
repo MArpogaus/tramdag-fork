@@ -11,7 +11,7 @@ framework code.
 graph TD
     subgraph data["spec"]
         spec["spec.py<br/>DSL: Term + one subclass per term<br/>(Intercept LinearShift ComplexShift<br/>VaryingCoefficient = I LS CS VC),<br/>each holding its module class;<br/>nodes, normalization, topological sort, (de)serialization"]
-        sources["sources.py<br/>SourceNode: a given input,<br/>ImageSourceNode"]
+        sources["sources.py<br/>SourceNode: a given input<br/>and its loader, load_npy,<br/>load_source"]
     end
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
@@ -174,8 +174,9 @@ of the batch. `reps` holds the representation of each parent
 ## Node kinds
 
 A spec holds two families of entries. The modelled nodes are
-`ContinuousNode` and `OrdinalNode`. A source is a `SourceNode` subclass, a
-given input that the spec does not model ([networks.md](networks.md#sources)).
+`ContinuousNode` and `OrdinalNode`. A source is a `SourceNode` with its
+loader, a given input that the spec does not model
+([networks.md](networks.md#sources)).
 
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context

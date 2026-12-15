@@ -101,9 +101,9 @@ def _measure_node_width(name: str, node: NodeSpec, scale: float) -> float:
 
 
 def _format_kind_label(node: NodeSpec) -> str:
-    """Give the node's kind sub-label; a source gives its class name and ``given``."""
+    """Give the node's kind sub-label; a source gives ``given``."""
     if node.kind == "source":
-        return f"{type(node).__name__.removesuffix('SourceNode').lower()} · given"
+        return "given"
     if node.kind == "continuous":
         return "continuous"
     return f"ordinal · {node.levels} levels"
