@@ -736,6 +736,8 @@ class Node(nn.Module):
         | Callable[[Node], torch.optim.Optimizer]
         | None = None,
         callbacks: Iterable[Callback] = (),
+        num_workers: int = 0,
+        prefetch_factor: int | None = None,
     ) -> Node:
         """Fit the node by maximum likelihood with one minibatch loop, Adam by default.
 
@@ -803,6 +805,14 @@ class Node(nn.Module):
             The callbacks of the fit, by default none. A
             [`Callback`][tramdag.callbacks.Callback] hooks all three points of
             the fit; its docstring is the contract.
+        num_workers : int, optional
+            Processes that load the sources of the batches, by default 0:
+            the fit loads them itself. A ``torch.utils.data.DataLoader``
+            runs them over the batches of the seeded shuffle, so the weights
+            do not depend on it. It loads nothing for a fit without sources.
+        prefetch_factor : int | None, optional
+            Batches that each loading process loads ahead, by default None,
+            the default of ``DataLoader``. It needs ``num_workers > 0``.
 
         Returns
         -------
@@ -868,6 +878,8 @@ class Node(nn.Module):
             batch_size=batch_size,
             verbose=verbose,
             seed=seed,
+            num_workers=num_workers,
+            prefetch_factor=prefetch_factor,
         )
         return self
 

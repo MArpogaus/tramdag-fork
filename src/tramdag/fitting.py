@@ -18,6 +18,7 @@ import math
 import multiprocessing
 import zlib
 from collections.abc import Callable, Iterable
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -25,6 +26,7 @@ import pandas as pd
 import torch
 from torch import Tensor
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
+from torch.utils.data import DataLoader
 
 from .callbacks import Callback
 from .modules import VaryingCoefficientModule
@@ -80,11 +82,67 @@ def _list_penalized_modules(nodes: list) -> list:
     ]
 
 
+def _load_batch(
+    sources: dict[str, SourceNode], ids: dict[str, Tensor], idx: Tensor
+) -> dict[str, Tensor]:
+    """Give the load of each source for the rows ``idx``, from its CPU IDs."""
+    return {k: load_source(k, s, ids[k][idx].view(-1, 1)) for k, s in sources.items()}
+
+
+def _load_batches(
+    batches: list[Tensor],
+    values: dict[str, Tensor],
+    sources: dict[str, SourceNode],
+    num_workers: int,
+    prefetch_factor: int | None,
+) -> Iterable[dict[str, Tensor]]:
+    """Give the loads of the sources for each batch of row indices, in order.
+
+    A ``DataLoader`` over the index lists runs the loads, in ``num_workers``
+    processes, each ``prefetch_factor`` batches ahead. Its own generator
+    keeps it from drawing from torch's global stream. Without sources there
+    is nothing to load.
+    """
+    if not sources:
+        return [{}] * len(batches)
+    ids = {k: values[k].cpu() for k in sources}
+    return DataLoader(
+        [idx.cpu() for idx in batches],
+        batch_size=None,
+        collate_fn=partial(_load_batch, sources, ids),
+        num_workers=num_workers,
+        prefetch_factor=prefetch_factor,
+        generator=torch.Generator(),
+    )
+
+
+def _take_step(
+    nodes: list,
+    batch: dict[str, Tensor],
+    reps: dict[str, Tensor],
+    opt: torch.optim.Optimizer,
+    penalized: list,
+    n: int,
+) -> dict[str, Tensor]:
+    """Take one optimizer step on a batch; give the mean NLL of each node.
+
+    The loss is the sum of the nodes' mean NLLs plus each penalty over ``n``.
+    """
+    nlls = {nd.name: -nd.row_log_prob(batch, reps).mean() for nd in nodes}
+    loss = sum(nlls.values())
+    for m in penalized:
+        loss = loss + m.regularizer() / n
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+    return nlls
+
+
 def _fit_epoch(
     nodes: list,
     values: dict[str, Tensor],
     readers: dict[str, Callable[[Tensor], Tensor]],
-    sources: dict[str, SourceNode],
+    load: Callable[[list[Tensor]], Iterable[dict[str, Tensor]]],
     opt: torch.optim.Optimizer,
     batch_size: int,
     penalized: list,
@@ -94,30 +152,24 @@ def _fit_epoch(
 
     The loss of a step is the sum of the nodes' mean NLLs, so one node is
     ``Node.fit`` and all nodes are ``fit_jointly``. Each batch takes its rows
-    of every column, then the representation of each reader's column and
-    the load of each source, once for all nodes. The mean runs over the
-    rows stepped on, not over ``n``. A skipped trailing row would otherwise
-    scale the epoch NLL down by 1/n. The penalty joins the loss but not the
-    history.
+    of every column, the representation of each reader's column and, from
+    ``load``, the load of each source, once for all nodes. A batch of one row
+    is skipped, before its load. The mean runs over the rows stepped on, not
+    over ``n``. A skipped trailing row would otherwise scale the epoch NLL
+    down by 1/n. The penalty joins the loss but not the history.
     """
     column = values[nodes[0].name]
     n = len(column)
     acc = dict.fromkeys([nd.name for nd in nodes], 0.0)
     trained = 0
     perm = torch.randperm(n, generator=generator).to(column.device)
-    for idx in perm.split(batch_size):
-        if idx.numel() < 2:
-            continue
+    batches = [idx for idx in perm.split(batch_size) if idx.numel() >= 2]
+    for idx, loaded in zip(batches, load(batches), strict=True):
         trained += int(idx.numel())
         batch = {k: v[idx] for k, v in values.items()}
-        reps = represent(batch, readers, sources)
-        nlls = {nd.name: -nd.row_log_prob(batch, reps).mean() for nd in nodes}
-        loss = sum(nlls.values())
-        for m in penalized:
-            loss = loss + m.regularizer() / n
-        opt.zero_grad()
-        loss.backward()
-        opt.step()
+        reps = represent(batch, readers, {})
+        reps |= {k: v.to(column.device) for k, v in loaded.items()}
+        nlls = _take_step(nodes, batch, reps, opt, penalized, n)
         for k, v in nlls.items():
             acc[k] += float(v.detach()) * idx.numel()
     if trained == 0:
@@ -332,18 +384,30 @@ def train_loop(
     batch_size: int,
     verbose: int,
     seed: int | None,
+    num_workers: int,
+    prefetch_factor: int | None,
 ) -> None:
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
     names it in the progress line. ``readers`` and ``sources`` give the
-    network inputs of each batch ([`represent`][]). ``validate`` gives the
-    validation NLL per node, or None without validation. Each node's history
-    gets its own entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
-    torch's global stream for the loop, keyed ``fit/<label>``.
+    network inputs of each batch ([`represent`][]). The sources load in
+    ``num_workers`` processes, ``prefetch_factor`` batches ahead, through a
+    ``DataLoader`` over the batches of the seeded shuffle. ``validate`` gives
+    the validation NLL per node, or None without validation. Each node's
+    history gets its own entries. ``seed`` seeds the minibatch shuffle and,
+    through ``seeded``, torch's global stream for the loop, keyed
+    ``fit/<label>``.
     """
     callbacks = list(callbacks)
     generator = None if seed is None else torch.Generator().manual_seed(seed)
+    load = partial(
+        _load_batches,
+        values=values,
+        sources=sources,
+        num_workers=num_workers,
+        prefetch_factor=prefetch_factor,
+    )
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
         for nd in nodes:
@@ -353,7 +417,7 @@ def train_loop(
         for epoch in range(1, epochs + 1):
             target.train()
             train = _fit_epoch(
-                nodes, values, readers, sources, opt, batch_size, penalized, generator
+                nodes, values, readers, load, opt, batch_size, penalized, generator
             )
             target.eval()
             val = validate()
@@ -581,6 +645,8 @@ class FitMixin:
         optimizer: Callable[[Node], torch.optim.Optimizer] | dict | None = None,
         callbacks: Iterable[Callback] | dict = (),
         n_jobs: int = 1,
+        num_workers: int = 0,
+        prefetch_factor: int | None = None,
     ) -> CausalFlowDAG:
         """Fit every node by maximum likelihood, node by node.
 
@@ -651,6 +717,12 @@ class FitMixin:
             its result equals a serial fit on one thread; with more threads a
             network can differ in the last bits. Callback state stays in the workers;
             read ``node.history`` instead.
+        num_workers : int, optional
+            As in [`Node.fit`][tramdag.nodes.Node.fit]: processes that load
+            the sources, by default 0. It needs ``n_jobs=1``, because a
+            forked worker cannot start processes.
+        prefetch_factor : int | None, optional
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
 
         Returns
         -------
@@ -674,7 +746,8 @@ class FitMixin:
         ValueError
             See [`Node.fit`][tramdag.nodes.Node.fit]. Every frame is checked
             before the first node fits. Also if
-            a node gets both a ``learning_rate`` and an ``optimizer``.
+            a node gets both a ``learning_rate`` and an ``optimizer``, or
+            ``n_jobs > 1`` comes with ``num_workers > 0``.
         """
         if isinstance(optimizer, torch.optim.Optimizer):
             raise TypeError(
@@ -686,6 +759,11 @@ class FitMixin:
             train_df, validation_data, validation_split
         )
         self._check_frames(train_df, validation_data)
+        if n_jobs > 1 and num_workers:
+            raise ValueError(
+                f"fit(n_jobs={n_jobs}) forks workers that cannot start the "
+                f"num_workers={num_workers} loading processes; pass one of them"
+            )
         if seed is None and n_jobs > 1:
             seed = int(torch.randint(2**62, ()))
         if not isinstance(callbacks, dict):
@@ -704,6 +782,8 @@ class FitMixin:
                 verbose=verbose,
                 seed=seed,
                 marginal_init=marginal_init,
+                num_workers=num_workers,
+                prefetch_factor=prefetch_factor,
             ),
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
@@ -786,6 +866,8 @@ class FitMixin:
         | Callable[[CausalFlowDAG], torch.optim.Optimizer]
         | None = None,
         callbacks: Iterable[Callback] = (),
+        num_workers: int = 0,
+        prefetch_factor: int | None = None,
     ) -> CausalFlowDAG:
         """Fit all nodes together: one optimizer, one minibatch loop.
 
@@ -834,6 +916,11 @@ class FitMixin:
             As in [`Node.fit`][tramdag.nodes.Node.fit], but every hook gets
             the flow instead of a node. ``EarlyStopping`` then tracks the
             summed validation NLL and restores the whole flow.
+        num_workers : int, optional
+            As in [`Node.fit`][tramdag.nodes.Node.fit]. A batch loads each
+            source once for all the nodes that read it.
+        prefetch_factor : int | None, optional
+            As in [`Node.fit`][tramdag.nodes.Node.fit].
 
         Returns
         -------
@@ -873,6 +960,8 @@ class FitMixin:
             ),
             opt,
             callbacks,
+            num_workers=num_workers,
+            prefetch_factor=prefetch_factor,
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,

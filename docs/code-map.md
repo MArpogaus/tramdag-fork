@@ -122,7 +122,10 @@ nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
 one loop; it shares `train_loop` with `Node.fit`. `represent` assembles the
 network inputs of a batch: one representation per column and one `load` per
-source, whatever the number of terms and nodes that read it. The mechanics
+source, whatever the number of terms and nodes that read it. A
+`DataLoader` over the batches of the seeded shuffle runs the loads, in
+`num_workers` processes. `map_chunks` runs the validation and the queries
+in chunks of rows. The mechanics
 are in [fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`

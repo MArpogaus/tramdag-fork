@@ -75,6 +75,13 @@ the final weights unless a callback restores others. The
   Every node freezes its data-dependent state there: the intercept its
   `range_q` quantiles and an `input_scale=` its statistics. A loaded
   checkpoint is never recalibrated.
+- **Sources.** Each batch loads each source once, for all the terms and
+  nodes that read it. `num_workers=` loads the sources of the next batches in
+  that many processes, `prefetch_factor=` batches ahead each, through a
+  `torch.utils.data.DataLoader` over the batches of the seeded shuffle. The
+  weights do not depend on it. The default 0 loads in the fitting process. A
+  fit with `n_jobs > 1` takes no `num_workers`
+  ([networks.md](networks.md#sources)).
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`
   takes the last rows unshuffled, so shuffle the frame first if its row order

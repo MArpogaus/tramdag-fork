@@ -11,6 +11,7 @@ import copy
 import math
 import pickle
 import re
+import time
 from functools import partial
 
 import matplotlib.pyplot as plt
@@ -102,6 +103,25 @@ def _count(ids):
 
 def _times(factor, ids):
     return ids * factor
+
+
+def _slow(ids):
+    time.sleep(0.1)
+    return ids
+
+
+def _timed_fit(fit, num_workers):
+    spec = {
+        "c": SourceNode(_slow),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    start = time.perf_counter()
+    getattr(flow, fit)(
+        _frame(400), epochs=1, batch_size=50, seed=0, num_workers=num_workers
+    )
+    return time.perf_counter() - start, flow.state_dict()
 
 
 def _at_most(ids):
@@ -238,6 +258,26 @@ def test_a_fit_with_validation_and_every_query_run_in_chunks(fit):
     for got, want in pairs:
         np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
     assert len(flow.nodes["y"].history["val"]) == 2
+
+
+@pytest.mark.parametrize("fit", ["fit", "fit_jointly"])
+def test_loading_workers_shorten_an_epoch_and_keep_the_weights(fit):
+    """Eight batches of a loader that sleeps 0.1 s each: two loading processes
+    shorten the epoch, and the weights stay those of the fit that loads alone.
+    A first fit with workers pays the start of the worker machinery untimed.
+    """
+    _timed_fit(fit, 2)
+    workers, weights_workers = _timed_fit(fit, 2)
+    alone, weights = _timed_fit(fit, 0)
+    assert workers < 0.75 * alone
+    for k, v in weights.items():
+        assert torch.equal(v, weights_workers[k]), k
+
+
+def test_loading_workers_need_one_fit_process():
+    flow, _ = _twins()
+    with pytest.raises(ValueError, match=r"n_jobs=2.*num_workers=2"):
+        flow.fit(_frame(), epochs=1, n_jobs=2, num_workers=2)
 
 
 def test_a_source_read_by_two_nodes_loads_once_per_batch():
