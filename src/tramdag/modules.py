@@ -148,7 +148,8 @@ class _InputTransform(nn.Module):
     frozen training data, never the batch's. ``cols`` are the transformed
     columns in the term's column order. The buffers group the columns by
     method, in that order, and each method computes its statistics on its
-    block of columns. ``methods`` names the method of each column.
+    block of columns. ``methods`` names the method of each column and
+    ``index`` its position in the block of its method.
     """
 
     def __init__(self, transforms: dict[str, object]):
@@ -162,6 +163,7 @@ class _InputTransform(nn.Module):
             m: [c for c in self.cols if self.methods[c] == m]
             for m in ("minmax", "standardize", "callable")
         }
+        self.index = {c: self.blocks[self.methods[c]].index(c) for c in self.cols}
         if self.blocks["minmax"]:
             k = len(self.blocks["minmax"])
             self.register_buffer("lo", torch.zeros(k))
@@ -187,12 +189,12 @@ class _InputTransform(nn.Module):
                 self.mean.copy_(block.mean(0))
                 self.std.copy_(block.std(0))
             else:
-                self._buffers["train_cols"] = block.detach().to(self.train_cols.device)
+                self.train_cols = block.detach().to(self.train_cols.device)
 
     def forward(self, x: Tensor, col: str) -> Tensor:
         """Transform the column ``col``, shape ``(n, 1)``, by its method."""
         method = self.methods[col]
-        i = self.blocks[method].index(col)
+        i = self.index[col]
         if method == "minmax":
             return (x - self.lo[i]) / (self.hi[i] - self.lo[i])
         if method == "standardize":
