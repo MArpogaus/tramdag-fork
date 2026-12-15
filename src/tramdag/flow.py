@@ -760,6 +760,6 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         flow = cls(spec_from_dict(ckpt["spec"]), device, seed=0, init=ckpt["init"])
         flow.load_state_dict(ckpt["state_dict"])
         for name, history in ckpt["history"].items():
-            flow.nodes[name].history = history
+            flow.nodes[name].history |= history
         flow.meta = ckpt["meta"]
         return flow.eval()

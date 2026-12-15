@@ -950,6 +950,6 @@ class Node(nn.Module):
         spec = spec_from_dict({name: ckpt["node_spec"]})[name]
         node = cls(name, spec, ckpt["schema"], seed=0).to(device)
         node.load_state_dict(ckpt["state_dict"])
-        node.history = ckpt["history"]
+        node.history |= ckpt["history"]
         node.meta = ckpt["meta"]
         return node.eval()
