@@ -17,7 +17,7 @@ import contextlib
 import math
 import multiprocessing
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -267,7 +267,7 @@ def train_loop(
     values: dict[str, Tensor],
     validate: Callable[[], dict[str, float] | None],
     opt: torch.optim.Optimizer,
-    callbacks: Sequence[Callback],
+    callbacks: Iterable[Callback],
     *,
     epochs: int,
     batch_size: int,
@@ -282,6 +282,7 @@ def train_loop(
     entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
     torch's global stream for the loop, keyed ``fit/<label>``.
     """
+    callbacks = list(callbacks)
     generator = None if seed is None else torch.Generator().manual_seed(seed)
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
@@ -516,7 +517,7 @@ class FitMixin:
         seed: int | None = None,
         marginal_init: bool = False,
         optimizer: Callable[[Node], torch.optim.Optimizer] | dict | None = None,
-        callbacks: Sequence[Callback] | dict = (),
+        callbacks: Iterable[Callback] | dict = (),
         n_jobs: int = 1,
     ) -> CausalFlowDAG:
         """Fit every node by maximum likelihood, node by node.
@@ -574,12 +575,12 @@ class FitMixin:
             a dict of factories or optimizer instances by node name. The
             default (None) is ``Adam(lr=1e-2)``. One optimizer instance
             cannot serve every node, so the dict holds the instances.
-        callbacks : Sequence[Callback] | dict, optional
-            The callbacks of every node, or a dict of lists by node name, by
-            default none, as in [`Node.fit`][tramdag.nodes.Node.fit]. A shared
-            shipped callback
-            resets at every node's fit begin, so its attributes describe the
-            last node only; a dict keeps one instance per node.
+        callbacks : Iterable[Callback] | dict, optional
+            The callbacks of every node, or a dict of callback lists by node
+            name, by default none, as in [`Node.fit`][tramdag.nodes.Node.fit].
+            A shared shipped callback resets at every node's fit begin, so its
+            attributes describe the last node only; a dict gives each node its
+            own instances.
         n_jobs : int, optional
             Number of processes, by default 1 (serial, topological order).
             ``n_jobs > 1`` forks ``n_jobs`` workers, one task per node (Linux
@@ -624,6 +625,8 @@ class FitMixin:
         self._check_frames(train_df, validation_data)
         if seed is None and n_jobs > 1:
             seed = int(torch.randint(2**62, ()))
+        if not isinstance(callbacks, dict):
+            callbacks = list(callbacks)
         jobs = _build_node_jobs(
             self.order,
             epochs,
@@ -708,7 +711,7 @@ class FitMixin:
         optimizer: torch.optim.Optimizer
         | Callable[[CausalFlowDAG], torch.optim.Optimizer]
         | None = None,
-        callbacks: Sequence[Callback] = (),
+        callbacks: Iterable[Callback] = (),
     ) -> CausalFlowDAG:
         """Fit all nodes together: one optimizer, one minibatch loop.
 
@@ -752,7 +755,7 @@ class FitMixin:
             A torch optimizer over ``flow.parameters()``, or a factory
             ``f(flow) -> Optimizer``. The default (None) is
             ``Adam(lr=1e-2)``.
-        callbacks : Sequence[Callback], optional
+        callbacks : Iterable[Callback], optional
             As in [`Node.fit`][tramdag.nodes.Node.fit], but every hook gets
             the flow instead of a node. ``EarlyStopping`` then tracks the
             summed validation NLL and restores the whole flow.

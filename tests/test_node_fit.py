@@ -10,6 +10,7 @@ import pytest
 import torch
 
 from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, Node, OrdinalNode
+from tramdag.callbacks import Callback
 
 # %% global variables ------------------------------------------------------------------
 _LINUX = pytest.mark.skipif(sys.platform != "linux", reason="n_jobs forks: Linux only")
@@ -143,6 +144,21 @@ def test_a_node_that_refuses_calibration_leaves_no_node_fitted():
         flow.fit(df, epochs=3)
     assert flow.nodes["x1"].history["train"] == []
     assert not any(bool(nd.calibrated) for nd in flow.nodes.values())
+
+
+def test_a_generator_of_callbacks_reaches_every_node(ls_chain):
+    class StopAt2(Callback):
+        def on_epoch_end(self, node, epoch, opt):
+            return epoch >= 2
+
+    df = ls_chain["draw"](300, 8)[["x1", "x2"]]
+    spec = {"x1": ContinuousNode(), "x2": ContinuousNode(LS("x1"))}
+    per_node = {n: (c for c in [StopAt2()]) for n in spec}
+    for callbacks in (per_node, (c for c in [StopAt2()])):
+        flow = CausalFlowDAG(spec, seed=0).fit(
+            df, epochs=50, callbacks=callbacks, seed=0
+        )
+        assert [len(nd.history["train"]) for nd in flow.nodes.values()] == [2, 2]
 
 
 def test_parameter_groups_give_every_parameter_once_by_role():

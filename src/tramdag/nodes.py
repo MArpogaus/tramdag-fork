@@ -14,7 +14,7 @@ import copy
 import pickle
 import time
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -571,7 +571,7 @@ class Node(nn.Module):
         optimizer: torch.optim.Optimizer
         | Callable[[Node], torch.optim.Optimizer]
         | None = None,
-        callbacks: Sequence[Callback] = (),
+        callbacks: Iterable[Callback] = (),
     ) -> Node:
         """Fit the node by maximum likelihood with one minibatch loop, Adam by default.
 
@@ -635,7 +635,7 @@ class Node(nn.Module):
             A torch optimizer over ``node.parameters()``, or a factory
             ``f(node) -> Optimizer`` (for example to split the parameters into
             groups). The default (None) is ``Adam(lr=1e-2)``.
-        callbacks : Sequence[Callback], optional
+        callbacks : Iterable[Callback], optional
             The callbacks of the fit, by default none. A
             [`Callback`][tramdag.callbacks.Callback] hooks all three points of
             the fit; its docstring is the contract.
