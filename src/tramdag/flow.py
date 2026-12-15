@@ -300,25 +300,21 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     ) -> tuple[Tensor, Tensor]:
         """Evaluate one node's transform parameters and shift.
 
-        The side columns join here, so every query that reaches a node's
-        parameters gets them. A query that composed the call itself would drop
-        a centered term's propensity column by omission, which is the failure
-        ``VaryingCoefficientModule`` has to catch at run time.
-
-        ``feats`` is passed in rather than derived, because a caller looping
-        over the nodes encodes the parents once for all of them.
+        The sources and the side columns join ``feats`` here. ``feats`` holds
+        the encoded parents, which a caller that loops over the nodes encodes
+        once for all of them.
         """
         return nd.theta_shift(feats | self._gather_side_columns(nd, values, n), n)
 
     def _gather_side_columns(
         self, nd: Node, values: dict[str, Tensor], n: int
     ) -> dict[str, Tensor]:
-        """Give the node's side columns: frozen from ``values``, else live.
+        """Give the node's sources and its side columns, frozen or live.
 
-        Training frames carry them as ordinary columns; queries recompute
-        them from the fitted flow (``TermModule._compute_live_side``).
+        Training frames carry the side columns as ordinary columns; queries
+        recompute them from the fitted flow (``TermModule._compute_live_side``).
         """
-        out = {}
+        out = {c: values[c] for c in nd.context}
         for m in nd._list_term_modules():
             cols = m._list_side_columns()
             if all(c in values for c in cols):
@@ -334,8 +330,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         parents and sources of the treatment nodes (which cannot be centered
         themselves, so one level is all there is).
         """
-        cols = [p for m in nd._list_term_modules() for p in m._list_extra_columns(self)]
-        return [c for c in dict.fromkeys(cols) if c not in nd.parents]
+        extra = [
+            p for m in nd._list_term_modules() for p in m._list_extra_columns(self)
+        ]
+        return [c for c in dict.fromkeys([*nd.context, *extra]) if c not in nd.parents]
 
     @torch.no_grad()
     def _compute_propensity(

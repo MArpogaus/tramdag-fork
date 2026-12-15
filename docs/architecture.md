@@ -94,7 +94,8 @@ classDiagram
         _attach_inputs(term, schema, parents)
         _gather_inputs(feats, parents)
         parameter_groups()
-        side columns: _list_side_columns(), _list_extra_columns(flow), _compute_live_side(...)
+        side columns: _list_side_columns(), _check_side_columns(...),
+            _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
         __init__(term): sets parents

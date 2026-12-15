@@ -201,7 +201,7 @@ def test_do_recomputes_centered_regressor(confounded):
     u_back = flow.abduct(cf.assign(T=1.0), seed=0)["Y"].values
     np.testing.assert_allclose(u_back, u["Y"].values, atol=1e-3)
 
-    with pytest.raises(RuntimeError, match="propensity"):
+    with pytest.raises(KeyError, match="ps"):
         nd.theta_shift(feats, len(fresh))
 
 

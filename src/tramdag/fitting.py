@@ -389,42 +389,28 @@ class NodeFitMixin:
     """The two fitting paths of one node, mixed into [`Node`][tramdag.nodes.Node]."""
 
     def _list_side_columns(self) -> list[str]:
-        """Name the frame columns the node's terms need beyond the parents."""
+        """Name the side columns of the node's terms, such as a propensity."""
         cols = [c for m in self._list_term_modules() for c in m._list_side_columns()]
         return list(dict.fromkeys(cols))
 
-    def _check_side_columns(self, train_df: pd.DataFrame) -> list[str]:
-        r"""Check the terms' side columns in the frame; give their names.
+    def _list_fit_columns(self) -> tuple[str, ...]:
+        """Name the columns a fit reads: own, parents, sources, side columns."""
+        return (self.name, *self.parents, *self.context, *self._list_side_columns())
 
-        A centered ``VC`` needs its propensity column
-        $P(t = 1 \mid \mathrm{pa}_t)$ per row, merged into the frame as an
-        ordinary column. ``docs/varying-coefficients.md`` says how to compute
-        the column out of fold. A missing source raises a ``KeyError``
-        first.
-        """
-        from .nodes import check_columns
-
-        check_columns(train_df, self.context)
+    def _check_side_columns(self, train_df: pd.DataFrame) -> None:
+        """Check the side columns of every term in the training frame."""
         for m in self._list_term_modules():
-            for col in m._list_side_columns():
-                if col not in train_df.columns:
-                    raise ValueError(
-                        f"the centered VC on node {self.name!r} needs its "
-                        f"propensity column {col!r} in the training frame; "
-                        "compute P(t=1|pa_t) out of fold and merge it as a column"
-                    )
-                m._check_column(self.name, col, train_df[col].to_numpy())
-        return self._list_side_columns()
+            m._check_side_columns(self.name, train_df)
 
     def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
         """Give ``log p(x | pa)`` per row of already tensorized columns.
 
-        ``values`` holds the node's column, its parents' columns and its side
-        columns, each shape ``(n,)``.
+        ``values`` holds the node's column, its parents' columns, its sources
+        and its side columns, each shape ``(n,)``.
         """
         n = len(values[self.name])
         feats = self.features(values) | {
-            c: values[c] for c in self._list_side_columns()
+            c: values[c] for c in (*self.context, *self._list_side_columns())
         }
         theta, shift = self.theta_shift(feats, n)
         return self.log_prob(theta, shift, values[self.name])
@@ -433,12 +419,10 @@ class NodeFitMixin:
     def nll(self, df: pd.DataFrame) -> float:
         """Give the node's mean negative log-likelihood over the rows of ``df``.
 
-        ``df`` holds the node's column, its parents' columns and its side
-        columns (a centered VC's propensity).
+        ``df`` holds the node's column, its parents' columns, its sources and
+        its side columns (a centered VC's propensity).
         """
-        values = self.tensorize(
-            df, (self.name, *self.parents, *self._list_side_columns())
-        )
+        values = self.tensorize(df, self._list_fit_columns())
         return float(-self.row_log_prob(values).mean())
 
     def fit(
@@ -562,7 +546,8 @@ class NodeFitMixin:
         train_df, validation_data = _split_validation(
             train_df, validation_data, validation_split
         )
-        cols = (self.name, *self.parents, *self._check_side_columns(train_df))
+        self._check_side_columns(train_df)
+        cols = self._list_fit_columns()
         values = self.tensorize(train_df, cols)
         val_values = (
             self.tensorize(validation_data, cols)
@@ -1012,7 +997,7 @@ class FitMixin:
             later = []
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
-            jobs[name]["validation_data"] = self._assign_live_side(
+            jobs[name]["validation_data"] = self._replace_side_columns(
                 name, validation_data
             )
         self._fit_nodes(train_df, {n: jobs[n] for n in later}, n_jobs)
@@ -1050,7 +1035,7 @@ class FitMixin:
             self.nodes[name].history = history
             self.nodes[name].eval()
 
-    def _assign_live_side(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
+    def _replace_side_columns(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
         """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
         cols = dict.fromkeys([*nd.parents, *self._list_query_side_columns(nd)])
@@ -1142,7 +1127,9 @@ class FitMixin:
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         nodes = [self.nodes[name] for name in self.order]
         side = [c for nd in nodes for c in nd._list_side_columns()]
-        values = self._tensorize(train_df, [*self.order, *dict.fromkeys(side)])
+        values = self._tensorize(
+            train_df, [*self.order, *self.sources, *dict.fromkeys(side)]
+        )
         opt = _make_optimizer(self, optimizer, learning_rate)
         _train_loop(
             self,

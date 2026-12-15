@@ -487,12 +487,6 @@ class Node(NodeFitMixin, nn.Module):
         tuple[Tensor, Tensor]
             The transform parameters, shape ``(n, P)``, and the total
             shift, shape ``(n,)``.
-
-        Raises
-        ------
-        RuntimeError
-            If a centered VC term is evaluated without its propensity
-            column in ``feats``.
         """
         theta = self.intercept(feats, n)
         shift = torch.zeros(n, dtype=theta.dtype, device=theta.device)

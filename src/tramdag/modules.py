@@ -213,8 +213,9 @@ class TermModule(nn.Module):
     """What every term module shares: input transform, calibration, side columns.
 
     ``context`` names the sources the term's network reads; none by
-    default. The side-column hooks give them: a term reads its side columns
-    from the frame in training and in queries.
+    default. A side column is a frame column that a term reads beyond its
+    parents and sources, such as the propensity of a centered ``VC``. The
+    side-column hooks give none by default.
     """
 
     context: tuple[str, ...] = ()
@@ -296,24 +297,23 @@ class TermModule(nn.Module):
         tr.set_stats(torch.tensor(cols, dtype=buf.dtype, device=buf.device))
 
     def _list_side_columns(self) -> tuple[str, ...]:
-        """Name the data-frame columns this term needs beyond the parents.
+        """Name the side columns of this term.
 
-        Training reads them from ``train_df`` like any other column (so the
-        validation split and the minibatch slicing come for free). These are
-        the sources, unless a term overrides this.
+        Training reads them from ``train_df`` like any other column, so the
+        validation split and the minibatch slicing come for free.
         """
-        return self.context
+        return ()
 
-    def _check_column(self, node_name: str, col: str, values) -> None:
-        """Validate one side column's values at fit time."""
+    def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
+        """Check the side columns of this term in the training frame."""
 
     def _compute_live_side(self, flow, values: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
     def _list_extra_columns(self, flow) -> list[str]:
-        """List the extra columns queries must tensorize: the sources."""
-        return list(self.context)
+        """List the columns a query needs to recompute the side columns."""
+        return []
 
 
 class ShiftModule(TermModule, ABC):
@@ -667,12 +667,6 @@ class VaryingCoefficientModule(ShiftModule):
         propensity column (the regressor ``t - e_hat(x)`` of Robinson, 1988). It is
         also the score of ``beta0``, so ``score_columns`` reads it here.
         """
-        if self.propensity_col and self.propensity_col not in feats:
-            raise RuntimeError(
-                f"centered VC term on {self.key!r} needs its propensity "
-                f"column {self.propensity_col!r}. Internal callers inject it; "
-                "never evaluate a centered term without its propensity."
-            )
         t = feats[self.key][:, -1:] if self.t_is_ord else feats[self.key]
         if self.propensity_col:
             t = t - feats[self.propensity_col].view(-1, 1)
@@ -718,8 +712,22 @@ class VaryingCoefficientModule(ShiftModule):
         """Name the propensity column a centered term reads from the frame."""
         return (self.propensity_col,) if self.propensity_col else ()
 
-    def _check_column(self, node_name: str, col: str, values) -> None:
-        """Propensities are probabilities."""
+    def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
+        """Require the propensity column of a centered term, with probabilities.
+
+        ``docs/varying-coefficients.md`` says how to compute the column out of
+        fold.
+        """
+        col = self.propensity_col
+        if not col:
+            return
+        if col not in df.columns:
+            raise ValueError(
+                f"the centered VC on node {node_name!r} needs its "
+                f"propensity column {col!r} in the training frame; "
+                "compute P(t=1|pa_t) out of fold and merge it as a column"
+            )
+        values = df[col].to_numpy()
         if not ((values >= 0) & (values <= 1)).all():
             raise ValueError(
                 f"column {col!r} (centered VC on node {node_name!r}) must "
