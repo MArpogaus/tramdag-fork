@@ -191,7 +191,7 @@ def test_do_recomputes_centered_regressor(confounded):
     e = flow.pmf(fresh, "T")[:, 1]
     with torch.no_grad():
         _, s_live = nd.theta_shift(
-            feats | flow._gather_side_columns(nd, vals, len(fresh)), len(fresh)
+            feats | flow._gather_node_inputs(nd, vals, len(fresh)), len(fresh)
         )
         _, s_zero = nd.theta_shift(feats | {"ps": torch.zeros(len(fresh))}, len(fresh))
     np.testing.assert_allclose((s_live - s_zero).numpy(), -beta * e, atol=1e-5)
@@ -201,7 +201,7 @@ def test_do_recomputes_centered_regressor(confounded):
     u_back = flow.abduct(cf.assign(T=1.0), seed=0)["Y"].values
     np.testing.assert_allclose(u_back, u["Y"].values, atol=1e-3)
 
-    with pytest.raises(RuntimeError, match="propensity"):
+    with pytest.raises(KeyError, match="ps"):
         nd.theta_shift(feats, len(fresh))
 
 
@@ -267,7 +267,7 @@ def test_centered_fit_with_managed_validation(confounded):
     df = confounded["draw"](800, 3)
     val = confounded["draw"](300, 30)
     flow = CausalFlowDAG(_misspecified_spec(True), seed=0)
-    stops = defaultdict(EarlyStopping)
+    stops = defaultdict(lambda: [EarlyStopping()])
     flow.fit(
         df.assign(ps=_oof_propensity(df)[0]),
         epochs=8,
@@ -277,8 +277,8 @@ def test_centered_fit_with_managed_validation(confounded):
     )
     assert len(flow.history["val"]) == 8
     for name, nll in flow.nll(val).items():
-        assert np.isfinite(stops[name].best_nll)
-        assert nll == pytest.approx(stops[name].best_nll, rel=1e-6)
+        assert np.isfinite(stops[name][0].best_nll)
+        assert nll == pytest.approx(stops[name][0].best_nll, rel=1e-6)
 
 
 def test_stray_propensity_column_is_ignored_on_an_uncentered_fit(confounded):

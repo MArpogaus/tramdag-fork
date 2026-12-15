@@ -14,7 +14,7 @@ the DAG, such as an image, that a network reads.
   a class in [`networks`][tramdag.networks]. The spec holds the class, a
   checkpoint and a YAML file its path. An instance, a function or a class
   that is not an `nn.Module` raises a `TypeError`. A path that does not
-  import raises a `ValueError` that names the import error. The class must
+  import raises Python's own import error. The class must
   import from its written path, so define it at module level in an
   importable module ([`spec_to_dict`][tramdag.spec.spec_to_dict]).
 - **The build.** tramdag builds the network as
@@ -107,10 +107,10 @@ the DAG, such as an image, that a network reads.
   example an image per row. A float output must have the dtype of the model.
   Another dtype is for output that is not float: an `EmbeddingBag` reads
   int64 tokens. tramdag checks the row count and the float dtype, and names
-  the source when `load` raises or returns the wrong kind. The `load` is the
-  input transform of that column, so an `input_transform` entry for a source
-  raises. The frozen statistics, the query-time run and the pickling of
-  [input transforms](#input-transforms) apply.
+  the source when `load` raises or returns the wrong kind. The `load`
+  transforms that column, so an `input_transform` entry for a source raises.
+  The term calls `load` in training and in every query, and the checkpoint
+  holds no data of the source.
 - **`ImageSourceNode`.** [`ImageSourceNode`][tramdag.sources.ImageSourceNode]
   reads the images of the IDs from one `.npy` array, opened memory-mapped
   at each call. New images go into that file under new IDs.

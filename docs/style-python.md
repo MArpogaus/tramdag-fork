@@ -34,10 +34,12 @@ holds the setup and the reasons behind the tooling.
 - Use the most obvious name, the same in code, docs, plot labels and the
   paper's notation (`docs/notation.md`). Invent no terms. Guard: review.
 - One concept has one spelling across the public API. Guard: review.
-- A private name starts with an underscore. Everything else in a module's
-  `__all__` or the API pages is public and keeps its name. Guard: review.
+- A private name starts with an underscore. A module's `__all__` is its
+  public API and keeps its names. A helper that another module imports has
+  a plain name outside `__all__`. Guard: `filters: public` in `mkdocs.yml`
+  for the API pages, review for the rest.
 - A function name says what it does: a verb and its object, for example
-  `_import_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
+  `_resolve_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
   abbreviations, no names that only say "helper". Guard: review.
 
 ## Design
@@ -58,7 +60,7 @@ holds the setup and the reasons behind the tooling.
   Guard: review.
 - No registries, no compatibility shims. Guard: review.
 - Node-kind maths lives in the `Node` methods `log_prob`, `sample`, `abduct`
-  and `marginal_theta`, in `nodes.encode` and in `scores._compute_dl_ds`
+  and `marginal_theta`, in `nodes.encode` and in `scores.compute_dl_ds`
   ([architecture.md](architecture.md)). Guard: review.
 - No mechanism for a rare case. Discuss it first. Guard: review.
 - Queries take a data frame and give numpy or pandas back. Guard: review.

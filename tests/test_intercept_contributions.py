@@ -71,7 +71,6 @@ def test_shapes_and_parents():
     assert res["baseline"].shape == (P,)
     for contrib in res["contributions"].values():
         assert contrib.shape == (123, P)
-    assert res["parents"] == {"x1": ("x1",), "x2": ("x2",)}
 
 
 def test_ordinal_additive_ci():
@@ -154,12 +153,11 @@ def test_joint_complex_intercept_single_component():
     df = _data()
     res = flow.intercept_contributions(df, "x3")
     assert set(res["contributions"]) == {"x1+x2"}
-    assert res["parents"] == {"x1+x2": ("x1", "x2")}
     recon = res["baseline"][None, :] + res["contributions"]["x1+x2"]
     nd = flow.nodes["x3"]
     feats = flow._encode_features(flow._tensorize(df))
     with torch.no_grad():
-        theta = nd.intercept(torch.cat([feats["x1"], feats["x2"]], dim=1))
+        theta = nd.intercept(feats, len(df))
     np.testing.assert_allclose(recon, theta.numpy(), rtol=1e-5, atol=1e-5)
 
 

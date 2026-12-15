@@ -271,7 +271,7 @@ def test_shift_curve_matches_the_manual_composition(ls_chain):
     nd = flow.nodes["x2"]
     with torch.no_grad():
         cs = nd.shifts["x1"]
-        manual = cs(cs._gather_inputs({"x1": x}, ("x1",))[0]).numpy().ravel()
+        manual = cs({"x1": x}).numpy().ravel()
     assert np.allclose(flow.shift_curve("x2", "x1", grid), manual)
     with pytest.raises(KeyError, match="available"):
         flow.shift_curve("x2", "nope", grid)

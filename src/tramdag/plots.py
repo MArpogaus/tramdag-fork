@@ -7,6 +7,7 @@ imported on the first call, so importing tramdag never needs it.
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 import numpy as np
@@ -88,14 +89,14 @@ def _pick_edge_style(name: str, st: dict) -> dict:
     return EDGE_STYLE[name] | dict(color=st["edge"][name])
 
 
-def _measure_node_width(name: str, node: NodeSpec | None, scale: float) -> float:
+def _measure_node_width(name: str, node: NodeSpec, scale: float) -> float:
     """Wide enough for the name in bold 10 pt and the kind sub-label.
 
     The width follows the font scale ``scale``.
     """
-    width = max(1.0, 0.13 * len(name) + 0.3)
-    if node is not None:
-        width = max(width, 0.065 * len(_format_kind_label(node)) + 0.2)
+    width = max(
+        1.0, 0.13 * len(name) + 0.3, 0.065 * len(_format_kind_label(node)) + 0.2
+    )
     return width * scale
 
 
@@ -103,9 +104,9 @@ def _format_kind_label(node: NodeSpec) -> str:
     """Give the node's kind sub-label; a source gives its class name and ``given``."""
     if node.kind == "source":
         return f"{type(node).__name__.removesuffix('SourceNode').lower()} · given"
-    return (
-        "continuous" if node.kind == "continuous" else f"ordinal · {node.levels} levels"
-    )
+    if node.kind == "continuous":
+        return "continuous"
+    return f"ordinal · {node.levels} levels"
 
 
 def _pick_node_face(node, st: dict) -> str:
@@ -117,7 +118,7 @@ def _pick_node_face(node, st: dict) -> str:
 
 
 def _place_nodes(
-    spec: dict[str, NodeSpec], scale: float = 1.0
+    spec: dict[str, NodeSpec], scale: float
 ) -> tuple[dict[str, tuple[float, float]], float]:
     """Layered left-to-right positions: a node sits one layer past its parents.
 
@@ -134,10 +135,9 @@ def _place_nodes(
     sources = [n for n, node in spec.items() if node.kind == "source"]
     order = sources + validate_and_sort(spec)
     depth: dict[str, int] = {}
-    for name in order:
-        depth[name] = 1 + max((depth[p] for p in node_parents(spec[name])), default=-1)
     layers: dict[int, list[str]] = defaultdict(list)
     for name in order:
+        depth[name] = 1 + max((depth[p] for p in node_parents(spec[name])), default=-1)
         layers[depth[name]].append(name)
     pos: dict[str, tuple[float, float]] = {}
     for d in sorted(layers):
@@ -151,26 +151,20 @@ def _place_nodes(
     return pos, layer_dx
 
 
-def _list_term_edges(child: str, term) -> list[tuple[str, str, str, bool]]:
-    """Give ``(parent, child, label, joint)`` for the edges one term owns.
-
-    Read off the term's adjacency ``cells``: the tag is the term name (``CI``
-    for an intercept edge, ``VCm`` for a VC modifier) and ``joint`` is the
-    term's own answer; ``cells`` is the per-term authority here.
-    """
-    return [
-        (parent, child, EDGE_LABEL.get(tag, tag), joint)
-        for parent, tag, joint in term.cells()
-    ]
-
-
 def _draw_node(
-    ax, name: str, node: NodeSpec, xy, st: dict, node_kind: bool, scale: float
+    ax,
+    name: str,
+    node: NodeSpec,
+    xy,
+    st: dict,
+    node_kind: bool,
+    scale: float,
+    text_scale: float,
 ):
     from matplotlib.patches import Ellipse, FancyBboxPatch
 
     x, y = xy
-    w = _measure_node_width(name, node if node_kind else None, scale)
+    w = _measure_node_width(name, node, scale)
     h = NODE_H * scale
     face, edge = _pick_node_face(node, st), st["node_edge"]
     if node.kind == "continuous":
@@ -188,7 +182,6 @@ def _draw_node(
             zorder=3,
         )
     ax.add_patch(patch)
-    fs = st["font_scale"]
     name_y = y + 0.06 * scale if node_kind else y
     ax.text(
         x,
@@ -196,7 +189,7 @@ def _draw_node(
         name,
         ha="center",
         va="center",
-        fontsize=10 * fs,
+        fontsize=10 * text_scale,
         weight="bold",
         color=st["text"],
         zorder=4,
@@ -208,7 +201,7 @@ def _draw_node(
             _format_kind_label(node),
             ha="center",
             va="center",
-            fontsize=6.5 * fs,
+            fontsize=6.5 * text_scale,
             color=st["muted"],
             zorder=4,
         )
@@ -231,88 +224,109 @@ def _compute_bulge(pos, layer_dx: float, edge, lane: float) -> float:
     return BULGE * skipped * side + lane
 
 
-def _trace_arc(pos, edge, bulge: float, t) -> np.ndarray:
-    """Give the points at ``t`` along an edge's arc, shape ``(len(t), 2)``.
+def _trace_arc(p0, p1, bulge: float, t) -> np.ndarray:
+    """Give the points at ``t`` along the arc from ``p0`` to ``p1``, ``(len(t), 2)``.
 
     The arc is matplotlib's ``arc3``, a quadratic Bezier curve whose midpoint
     lies ``bulge`` off the chord's midpoint.
     """
-    p0, p2 = np.array(pos[edge[0]]), np.array(pos[edge[1]])
-    d = p2 - p0
+    p0, p1 = np.array(p0), np.array(p1)
+    d = p1 - p0
     normal = np.array([-d[1], d[0]]) / np.hypot(*d)
-    control = (p0 + p2) / 2 + 2 * bulge * normal
+    control = (p0 + p1) / 2 + 2 * bulge * normal
     t = np.asarray(t, dtype=float)[:, None]
-    return (1 - t) ** 2 * p0 + 2 * t * (1 - t) * control + t**2 * p2
+    return (1 - t) ** 2 * p0 + 2 * t * (1 - t) * control + t**2 * p1
 
 
 def _detect_hit(spec, pos, pts, scale: float, skip=()) -> bool:
-    """Say whether any point lies on a node other than those in ``skip``.
-
-    A modifier's target point is no node, so it is not tested.
-    """
+    """Say whether any point lies on a node other than those in ``skip``."""
     return any(
         (
             (np.abs(pts[:, 0] - x) < _measure_node_width(n, spec[n], scale) / 2 + 0.1)
             & (np.abs(pts[:, 1] - y) < NODE_H * scale / 2 + 0.1)
         ).any()
         for n, (x, y) in pos.items()
-        if n in spec and n not in skip
+        if n not in skip
     )
 
 
-def _find_clear_bulge(spec, pos, edge, bulge: float, scale: float) -> float:
-    """Give the smallest bend near ``bulge`` whose arc misses every other node.
+def _find_clear_bulge(spec, pos, p0, p1, bulge: float, scale: float, skip) -> float:
+    """Give the smallest bend near ``bulge`` whose arc misses the nodes not in ``skip``.
 
     Bends on both sides are tried, up to 2 units beyond ``bulge``; when none
-    clears, the edge keeps ``bulge``.
+    clears, the arc keeps ``bulge``.
     """
     t = np.linspace(0.1, 0.9, 25)
     for step in (0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0):
-        if not _detect_hit(
-            spec, pos, _trace_arc(pos, edge, bulge + step, t), scale, edge[:2]
-        ):
+        if not _detect_hit(spec, pos, _trace_arc(p0, p1, bulge + step, t), scale, skip):
             return bulge + step
     return bulge
 
 
-def _draw_edge(
-    ax, patches, spec, pos, edge, labels: bool, bulge: float, st: dict, scale: float
+def _add_arc_arrow(
+    ax,
+    p0,
+    p1,
+    bulge: float,
+    style: dict,
+    patch_a,
+    patch_b=None,
+    head=(6, 3),
+    shrink_b=2,
 ) -> None:
-    """Draw one edge as an arc and, with ``labels``, its term name.
+    """Add an arrow along the arc from ``p0`` to ``p1``.
 
     An ``arc3`` connection bulges by ``rad * length / 2`` to the right of its
-    direction of travel. The label sits toward the child, so crossing edges
-    into different children separate. It moves to the midpoint when that spot
-    lies on a node.
+    direction of travel.
     """
     from matplotlib.patches import FancyArrowPatch
 
-    parent, child, name, joint = edge
-    (x0, y0), (x1, y1) = pos[parent], pos[child]
-    style = _pick_edge_style(name, st)
-    dist = float(np.hypot(x1 - x0, y1 - y0))
-    rad = -2 * bulge / dist
-    arrow = FancyArrowPatch(
-        (x0, y0),
-        (x1, y1),
-        patchA=patches[parent],
-        patchB=patches[child],
-        arrowstyle="-|>,head_length=6,head_width=3",
-        connectionstyle=f"arc3,rad={rad}",
-        shrinkA=2,
-        shrinkB=2,
-        **style,
+    dist = float(np.hypot(p1[0] - p0[0], p1[1] - p0[1]))
+    ax.add_patch(
+        FancyArrowPatch(
+            p0,
+            p1,
+            patchA=patch_a,
+            patchB=patch_b,
+            arrowstyle=f"-|>,head_length={head[0]},head_width={head[1]}",
+            connectionstyle=f"arc3,rad={-2 * bulge / dist}",
+            shrinkA=2,
+            shrinkB=shrink_b,
+            **style,
+        )
     )
-    ax.add_patch(arrow)
+
+
+def _draw_edge(
+    ax,
+    patches,
+    spec,
+    pos,
+    edge,
+    labels: bool,
+    bulge: float,
+    st: dict,
+    scale: float,
+    text_scale: float,
+) -> None:
+    """Draw one edge as an arc and, with ``labels``, its term name.
+
+    The label sits toward the child, so crossing edges into different
+    children separate. It moves to the midpoint when that spot lies on a node.
+    """
+    parent, child, name, joint = edge
+    style = _pick_edge_style(name, st)
+    p0, p1 = pos[parent], pos[child]
+    _add_arc_arrow(ax, p0, p1, bulge, style, patches[parent], patches[child])
     if labels:
         box = st["label_box"]
-        at = _trace_arc(pos, edge, bulge, [0.62])
+        at = _trace_arc(p0, p1, bulge, [0.62])
         if _detect_hit(spec, pos, at, scale):
-            at = _trace_arc(pos, edge, bulge, [0.5])
+            at = _trace_arc(p0, p1, bulge, [0.5])
         ax.text(
             *at[0],
             name + (" joint" if joint else ""),
-            fontsize=6.5 * st["font_scale"],
+            fontsize=6.5 * text_scale,
             color=style["color"],
             ha="center",
             va="center",
@@ -321,39 +335,28 @@ def _draw_edge(
         )
 
 
-def _draw_modifier(ax, patches, pos, edge, bulge: float, st: dict) -> None:
-    """Draw a VC modifier's arrow onto the midpoint of its treatment edge.
+def _draw_modifier(ax, patches, pos, mod: str, mid, bulge: float, st: dict) -> None:
+    """Draw a VC modifier's arrow onto ``mid``, the midpoint of its treatment edge.
 
-    ``edge`` runs from the modifier to the midpoint, whose position ``pos``
-    holds under the edge's own key; ``bulge`` bends it around the nodes.
+    ``bulge`` bends it around the nodes.
     """
-    from matplotlib.patches import FancyArrowPatch
-
-    mod, target = edge
-    (x0, y0), (x1, y1) = pos[mod], pos[target]
     style = _pick_edge_style("VC modifier", st)
-    ax.add_patch(
-        FancyArrowPatch(
-            (x0, y0),
-            (x1, y1),
-            patchA=patches[mod],
-            arrowstyle="-|>,head_length=5,head_width=2.5",
-            connectionstyle=f"arc3,rad={-2 * bulge / np.hypot(x1 - x0, y1 - y0)}",
-            shrinkA=2,
-            shrinkB=3,
-            **style,
-        )
+    _add_arc_arrow(
+        ax, pos[mod], mid, bulge, style, patches[mod], head=(5, 2.5), shrink_b=3
     )
-    ax.plot(x1, y1, "o", ms=3.5, color=style["color"])
+    ax.plot(*mid, "o", ms=3.5, color=style["color"])
 
 
-def _list_dag_edges(spec, modifiers: str) -> tuple[list, list]:
-    """Give the drawn edges and, in ``"edge"`` mode, ``(modifier, treatment edge)``."""
+def _list_dag_edges(spec, modifiers_on_edge: bool) -> tuple[list, list]:
+    """Give the drawn edges and, on edges, the ``(modifier, treatment edge)`` pairs."""
     edges, mods = [], []
     for child, node in spec.items():
         for term in node.terms:
-            term_edges = _list_term_edges(child, term)
-            if modifiers == "edge" and term.name == "VC":
+            term_edges = [
+                (parent, child, EDGE_LABEL.get(tag, tag), joint)
+                for parent, tag, joint in term.cells()
+            ]
+            if modifiers_on_edge and term.name == "VC":
                 treatment = term_edges[0]
                 mods += [(e[0], treatment) for e in term_edges[1:]]
                 term_edges = [treatment]
@@ -370,21 +373,20 @@ def _compute_bulges(spec, pos, layer_dx: float, edges, scale: float) -> dict:
     for pair in parallel.values():
         for k, edge in enumerate(pair):
             lane = 0.35 * (k - (len(pair) - 1) / 2)
+            bulge = _compute_bulge(pos, layer_dx, edge, lane)
             bulges[edge] = _find_clear_bulge(
-                spec, pos, edge, _compute_bulge(pos, layer_dx, edge, lane), scale
+                spec, pos, pos[edge[0]], pos[edge[1]], bulge, scale, edge[:2]
             )
     return bulges
 
 
 def _compute_limits(
-    spec, pos, bulges, scale: float
+    spec, points, arcs, scale: float
 ) -> tuple[float, float, float, float]:
-    """Give the axes limits: the nodes plus room for the arcs."""
-    xs, ys = (np.array(v) for v in zip(*pos.values(), strict=True))
-    arcs = [
-        _trace_arc(pos, e, b, np.linspace(0, 1, 11))[:, 1] for e, b in bulges.items()
-    ]
-    arc_y = np.concatenate([ys, *arcs])
+    """Give the axes limits: the points plus room for the arcs ``(p0, p1, bulge)``."""
+    xs, ys = (np.array(v) for v in zip(*points, strict=True))
+    arc_ys = [_trace_arc(*arc, np.linspace(0, 1, 11))[:, 1] for arc in arcs]
+    arc_y = np.concatenate([ys, *arc_ys])
     half_w = max(_measure_node_width(n, spec[n], scale) for n in spec) / 2
     half_h = NODE_H * scale / 2
     return (
@@ -395,7 +397,9 @@ def _compute_limits(
     )
 
 
-def _draw_legend(ax, names: set[str], st: dict, sources: bool) -> None:
+def _draw_legend(
+    ax, names: set[str], st: dict, sources: bool, text_scale: float
+) -> None:
     """Add a legend of the edge kinds in ``names``, and with ``sources`` of a source."""
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
@@ -414,7 +418,7 @@ def _draw_legend(ax, names: set[str], st: dict, sources: bool) -> None:
             loc="upper center",
             bbox_to_anchor=(0.5, 0.0),
             ncol=len(handles),
-            fontsize=7 * st["font_scale"],
+            fontsize=7 * text_scale,
             frameon=False,
         )
         for text in leg.get_texts():
@@ -509,23 +513,23 @@ def _finish_figure(fig, path, created: bool) -> None:
 
 # %% public functions ------------------------------------------------------------------
 def plot_dag(
-    spec_or_flow,
+    spec: dict,
     *,
     labels: bool = True,
     legend: bool = True,
     node_kind: bool = True,
-    modifiers: str = "edge",
+    modifiers_on_edge: bool = True,
     style=None,
     ax=None,
     path=None,
     title=None,
 ):
-    """Draw the labelled DAG of a spec (or of a fitted flow).
+    """Draw the labelled DAG of a spec; pass ``flow.spec`` for a fitted flow.
 
     Layers run left to right, a node one layer past its parents. Continuous
     nodes are ellipses, ordinal nodes rounded boxes with their level count.
     A source is a dashed box in the face ``node_face["source"]``, or in the
-    face that its class names in ``style``, with its ``label``. A legend
+    face that its ``style`` attribute names. A legend
     entry says that the spec does not model its causes and its links to the
     other nodes.
     Each edge is drawn by the term that owns it: ``LS`` thin gray, ``CS`` thick
@@ -535,27 +539,23 @@ def plot_dag(
     ``EDGE_STYLE`` draws dotted gray. ``EDGE_LABEL`` maps the ``to_matrix`` tag
     ``VCm`` to the label ``VC modifier``.
 
-    The layout units are ``NODE_H`` for the node height and ``ROW_DY`` for the
-    distance between rows. A new figure measures ``INCH_PER_UNIT`` inches per
-    unit, and the fonts fit it. An edge that skips a layer bends out by
-    ``BULGE`` per skipped layer; between nodes of the middle row, it bends up
-    from an even layer and down from an odd one. Given axes shrink the fonts
-    with the space they have per layout unit. A modifier points at the
-    midpoint of its treatment edge, a position of its own.
+    A new figure takes its size from the layout, and the fonts fit it. Given
+    axes shrink the fonts with the space they have. An edge bends around the
+    nodes it would cross.
 
     Parameters
     ----------
-    spec_or_flow : dict[str, NodeSpec | SourceNode] | CausalFlowDAG
-        The DAG to draw. A flow draws its ``spec``.
+    spec : dict[str, NodeSpec | SourceNode]
+        The DAG to draw.
     labels : bool, optional
         Write the term name on each edge, by default True.
     legend : bool, optional
         Add a legend of the terms used, by default True.
     node_kind : bool, optional
         Write the node kind under each name, by default True.
-    modifiers : str, optional
-        ``"edge"`` (default) points a VC modifier at the midpoint of its
-        treatment edge; ``"node"`` draws it as an edge into the outcome node.
+    modifiers_on_edge : bool, optional
+        Point a VC modifier at the midpoint of its treatment edge, by default
+        True; False draws it as an edge into the outcome node.
     style : str | dict | None, optional
         ``"light"`` (default) or ``"dark"``, or a dict over the light preset
         with any of the keys of ``tramdag.plots.STYLES["light"]``: ``text``,
@@ -581,26 +581,28 @@ def plot_dag(
         If the spec has no node.
     """
     plt = _import_pyplot()
-    spec = getattr(spec_or_flow, "spec", spec_or_flow)
     if not spec:
         raise ValueError("plot_dag needs a spec with at least one node")
     st = _resolve_style(style)
     scale = st["font_scale"]
     pos, layer_dx = _place_nodes(spec, scale)
-    edges, mods = _list_dag_edges(spec, modifiers)
+    edges, mods = _list_dag_edges(spec, modifiers_on_edge)
     bulges = _compute_bulges(spec, pos, layer_dx, edges, scale)
-    pos_all = pos | {
-        (mod, t_edge): tuple(_trace_arc(pos, t_edge, bulges[t_edge], [0.5])[0])
-        for mod, t_edge in mods
-    }
-    mod_bulges = {
-        (mod, (mod, t_edge)): _find_clear_bulge(
-            spec, pos_all, (mod, (mod, t_edge)), 0.0, scale
-        )
-        for mod, t_edge in mods
-    }
-    x_lo, x_hi, y_lo, y_hi = _compute_limits(spec, pos_all, bulges | mod_bulges, scale)
+    mod_arcs = []
+    for mod, t_edge in mods:
+        p0, p1 = pos[t_edge[0]], pos[t_edge[1]]
+        mid = tuple(_trace_arc(p0, p1, bulges[t_edge], [0.5])[0])
+        bulge = _find_clear_bulge(spec, pos, pos[mod], mid, 0.0, scale, (mod,))
+        mod_arcs.append((mod, mid, bulge))
+    x_lo, x_hi, y_lo, y_hi = _compute_limits(
+        spec,
+        [*pos.values(), *(mid for _, mid, _ in mod_arcs)],
+        [(pos[e[0]], pos[e[1]], b) for e, b in bulges.items()]
+        + [(pos[mod], mid, b) for mod, mid, b in mod_arcs],
+        scale,
+    )
     created = ax is None
+    text_scale = scale
     if created:
         _, ax = plt.subplots(
             figsize=(
@@ -612,18 +614,19 @@ def plot_dag(
         box = ax.get_position()
         w, h = ax.figure.get_size_inches()
         per_unit = min(box.width * w / (x_hi - x_lo), box.height * h / (y_hi - y_lo))
-        st = st | dict(font_scale=st["font_scale"] * per_unit / INCH_PER_UNIT)
+        text_scale = scale * per_unit / INCH_PER_UNIT
     patches = {
-        name: _draw_node(ax, name, spec[name], xy, st, node_kind, scale)
+        name: _draw_node(ax, name, spec[name], xy, st, node_kind, scale, text_scale)
         for name, xy in pos.items()
     }
     for edge, bulge in bulges.items():
-        _draw_edge(ax, patches, spec, pos, edge, labels, bulge, st, scale)
-    for edge, bulge in mod_bulges.items():
-        _draw_modifier(ax, patches, pos_all, edge, bulge, st)
+        _draw_edge(ax, patches, spec, pos, edge, labels, bulge, st, scale, text_scale)
+    for mod, mid, bulge in mod_arcs:
+        _draw_modifier(ax, patches, pos, mod, mid, bulge, st)
     if legend:
         names = {e for _, _, e, _ in bulges} | ({"VC modifier"} if mods else set())
-        _draw_legend(ax, names, st, any(n.kind == "source" for n in spec.values()))
+        sources = any(n.kind == "source" for n in spec.values())
+        _draw_legend(ax, names, st, sources, text_scale)
         if created:
             _fit_legend(ax.figure, ax)
     ax.set_xlim(x_lo, x_hi)
@@ -693,7 +696,7 @@ def plot_marginals(
     sample = flow.sample(seed=seed, sources=df)
     created = ax is None
     if created:
-        nrows = -(-len(flow.order) // ncols)
+        nrows = math.ceil(len(flow.order) / ncols)
         fig, axes = plt.subplots(
             nrows, ncols, figsize=(3.6 * ncols, 2.8 * nrows), squeeze=False
         )
@@ -721,7 +724,7 @@ def plot_marginals(
     return axes
 
 
-def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
+def plot_training(flow, *, stops=False, ax=None, path=None, title="training"):
     """Draw the summed train and validation NLL per epoch.
 
     ``flow.history`` accumulates across ``fit`` calls, so the curves cover
@@ -753,7 +756,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
     path : str | Path | None, optional
         Save the figure here (150 dpi) after drawing, by default None (not
         saved).
-    title : str | None, optional
+    title : str, optional
         Axes title, by default ``"training"``.
 
     Returns
@@ -763,16 +766,12 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
 
     Raises
     ------
-    TypeError
-        If ``stops`` is not a bool.
     ValueError
         If ``flow.history`` is empty.
     """
-    if not isinstance(stops, bool):
-        raise TypeError(f"stops must be a bool, got {stops!r}")
     plt = _import_pyplot()
     hist = flow.history
-    if not hist.get("train"):
+    if not hist["train"]:
         raise ValueError("plot_training needs a fitted flow; its history is empty")
     train = np.array([sum(d.values()) for d in hist["train"]])
     curves = {"train": (np.arange(1, len(train) + 1), train)}
@@ -784,11 +783,9 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
         _, ax = plt.subplots(figsize=(7.5, 3.6))
     for label, (x, curve) in curves.items():
         ax.plot(x, curve, label=f"{label} NLL (total)")
+    tails = [c[len(c) // 10 :] for _, c in curves.values()]
     lo = min(c[np.isfinite(c)].min() for _, c in curves.values())
-    hi = max(
-        c[len(c) // 10 :][np.isfinite(c[len(c) // 10 :])].max()
-        for _, c in curves.values()
-    )
+    hi = max(tail[np.isfinite(tail)].max() for tail in tails)
     if hi > lo:
         ax.set_ylim(lo - 0.05 * (hi - lo), hi)
     if stops:
@@ -796,7 +793,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
     ax.set_xlabel("epoch")
     ax.set_ylabel("NLL")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False)
-    ax.set_title(title or "training", loc="left")
+    ax.set_title(title, loc="left")
     _finish_figure(ax.figure, path, created)
     return ax
 
@@ -807,8 +804,8 @@ def plot_varying_coefficients(
     r"""Draw a VC term's effect $\beta(x)$ along one modifier.
 
     The grid spans ``by`` over its range in ``df``, or its levels for an
-    ordinal ``by``; every other node column is held at an observed median
-    in ``df``, so an ordinal value stays a level. The values come from
+    ordinal ``by``. Every other modifier stays at an observed median in
+    ``df``, so an ordinal value stays a level. The values come from
     [`varying_coefficients`][tramdag.flow.CausalFlowDAG.varying_coefficients],
     on the node's latent scale. A dotted line marks $\beta = 0$.
 
@@ -842,19 +839,22 @@ def plot_varying_coefficients(
         If ``by`` is not a modifier of the node's VC term.
     """
     plt = _import_pyplot()
-    _, t_name, mods = flow._find_vc_term(node, t)
-    if by not in mods:
+    vc = flow._find_vc_module(node, t)
+    if by not in vc.mods:
         raise ValueError(
-            f"{by!r} is not a modifier of the VC term on {t_name!r} of node "
-            f"{node!r} (has {list(mods)})"
+            f"{by!r} is not a modifier of the VC term on {vc.key!r} of node "
+            f"{node!r} (has {list(vc.mods)})"
         )
     if flow.nodes[by].kind == "ordinal":
         grid = np.unique(df[by])
     else:
         grid = np.linspace(df[by].min(), df[by].max(), 200)
-    nodes = [c for c in flow.order if c in df.columns]
-    medians = {c: df[c].quantile(0.5, interpolation="nearest") for c in nodes}
-    rows = pd.DataFrame({c: np.full(len(grid), m) for c, m in medians.items()})
+    rows = pd.DataFrame(
+        {
+            m: np.full(len(grid), df[m].quantile(0.5, interpolation="nearest"))
+            for m in vc.mods
+        }
+    )
     rows[by] = grid
     beta = flow.varying_coefficients(rows, node, t=t)
     created = ax is None

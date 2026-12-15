@@ -83,6 +83,10 @@ zero.
 - The largest distance of a Brownian bridge from zero has a known
   distribution, the Kolmogorov distribution. It gives the `p_value` without
   simulation.
+- The `p_value` sums 100 terms of the Kolmogorov series, and a small `stat`
+  needs all of them. The k-th term is $\exp(-2 k^2 \mathrm{stat}^2)$. At
+  `stat` 0.02, a cut after 10 terms gives 0.084 where the full series gives
+  0.9997. A stable coefficient would then look significant.
 - A `stat` above 1.358, the 5 % critical value, sets `flag`.
 
 The p-value is approximate. The scan uses the raw treatment score. The full
@@ -140,8 +144,8 @@ $\beta_0$.
 `df` and one column per interpretable shift coefficient of the node. A `CS`
 term has no single coefficient and so no column. The scores also serve
 influence analyses and robust standard errors. The
-[`effect_modifier_scan`][tramdag.scores.effect_modifier_scan] and
-[`node_scores`][tramdag.scores.node_scores] docstrings give the options and
+[`effect_modifier_scan`][tramdag.flow.CausalFlowDAG.effect_modifier_scan] and
+[`scores`][tramdag.flow.CausalFlowDAG.scores] docstrings give the options and
 the column names.
 
 ## How the code computes the scores

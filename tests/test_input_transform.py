@@ -53,7 +53,7 @@ def test_invalid_value_rejected():
 def test_simple_intercept_rejects_the_option():
     from tramdag import SI
 
-    with pytest.raises(TypeError, match=r"no network.*\['input_transform'\]"):
+    with pytest.raises(TypeError, match=r"no network.*input_transform='"):
         CausalFlowDAG({"a": ContinuousNode(SI(input_transform="minmax"))})
 
 
@@ -84,6 +84,51 @@ def test_standardize_freezes_train_mean_and_std():
     x = torch.tensor(df["x1"].to_numpy(), dtype=torch.float32)
     expected = (x - x.mean()) / x.std(correction=1)
     assert torch.allclose(z.ravel(), expected, atol=1e-5)
+
+
+def test_a_float64_flow_freezes_float64_statistics():
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform="standardize")),
+        "x3": ContinuousNode(CS("x1", units=[4], input_transform=_halve)),
+    }
+    flow = CausalFlowDAG(spec, seed=0).double()
+    flow._calibrate(df)
+    x1 = df["x1"].to_numpy()
+    tr = flow.nodes["x2"].intercept.input_transform
+    np.testing.assert_allclose(tr.mean.item(), x1.mean(), rtol=1e-14, atol=0)
+    np.testing.assert_allclose(tr.std.item(), x1.std(ddof=1), rtol=1e-14, atol=0)
+    train = flow.nodes["x3"].shifts["x1"].input_transform.train_cols
+    assert train.dtype == torch.float64
+    np.testing.assert_array_equal(train.numpy().ravel(), x1)
+
+
+def test_transformed_parents_may_run_against_the_frame_order():
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(CS("x2", "x1", units=[4], input_transform="standardize")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(df)
+    tr = flow.nodes["x3"].shifts["x2+x1"].input_transform
+    np.testing.assert_allclose(tr.mean.numpy(), df[["x2", "x1"]].mean(), rtol=1e-6)
+
+
+def test_load_gives_the_frozen_train_column_the_model_dtype(tmp_path):
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CS("x1", units=[4], input_transform=_halve)),
+    }
+    flow = CausalFlowDAG(spec, seed=0).double()
+    flow._calibrate(df)
+    flow.save(tmp_path / "f.pt")
+    back = CausalFlowDAG.load(tmp_path / "f.pt")
+    train = back.nodes["x2"].shifts["x1"].input_transform.train_cols
+    assert train.dtype == torch.float32
 
 
 def test_callable_gets_the_frozen_train_column():

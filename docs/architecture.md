@@ -17,13 +17,13 @@ graph TD
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width, _InputTransform;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, save/load"]
+        nodes["nodes.py<br/>Node: intercept + shifts,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
-        fitting["fitting.py<br/>NodeFitMixin: fit (Adam loop, callbacks),<br/>fit_classical (L-BFGS), nll;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
-        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, contributions,<br/>design_matrix, shift_curve"]
-        scores["scores.py<br/>node_scores,<br/>effect_modifier_scan"]
+        fitting["fitting.py<br/>train_loop (Adam loop, callbacks),<br/>Newton polish, seeded;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
+        readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, intercept_contributions,<br/>design_matrix, shift_curve,<br/>scores, effect_modifier_scan"]
+        scores["scores.py<br/>compute_dl_ds, CRIT_5PCT,<br/>list_default_candidates,<br/>sup_bb_pvalue"]
     end
     callbacks["callbacks.py<br/>Callback, EarlyStopping"]
     plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]
@@ -37,15 +37,17 @@ graph TD
     nodes --> transforms
     nodes --> fitting
     nodes --> modules
+    nodes --> callbacks
     flow --> nodes
     flow --> modules
     flow --> spec
     flow --> transforms
     flow --> fitting
     flow --> readouts
-    flow --> scores
     fitting --> callbacks
+    fitting --> modules
     readouts --> modules
+    readouts --> scores
     scores --> transforms
     plots --> spec
 ```
@@ -53,11 +55,10 @@ graph TD
 `modules.py` imports nothing from `spec.py` at run time: it reads the node's
 parent schema, `{parent: "continuous" | n_levels}`, and a term's `parents` and
 options. That is what lets each term class hold its module class directly
-(`LinearShift.module is LinearShiftModule`). `fitting.py` and `readouts.py` are
-mixins: `Node` composes `NodeFitMixin`, and `CausalFlowDAG` composes `FitMixin`
-and `ReadoutsMixin`. `fitting` imports `flow` and `nodes` under `TYPE_CHECKING`
-only, and `nodes.seeded` and `nodes.check_columns` inside its functions at
-call time, so the import graph is acyclic at module load.
+(`LinearShift.module is LinearShiftModule`). `CausalFlowDAG` composes the
+mixins `FitMixin` of `fitting.py` and `ReadoutsMixin` of `readouts.py`.
+`nodes.py` imports the loop helpers of `fitting.py`, and `fitting` imports
+`flow` and `nodes` under `TYPE_CHECKING` only, so the import graph is acyclic.
 
 ## The term contract
 ```mermaid
@@ -94,25 +95,25 @@ classDiagram
         _attach_inputs(term, schema, parents)
         _gather_inputs(feats, parents)
         parameter_groups()
-        side columns: _list_side_columns(), _list_extra_columns(flow), _compute_live_side(...)
+        side columns: _list_side_columns(), _check_side_columns(node_name, df),
+            _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
         __init__(term): sets parents
         key: parents and sources, joined by +
         order
-        shift_value(node, feats)
+        forward(feats): the shift
         post_init()
         zero_shift()
         regularizer() -> Tensor | None
-        finalize(node, feats)
-        score_columns(node, feats, dlds)
+        finalize(feats)
+        score_columns(feats, dlds)
     }
     class InterceptModule {
         __init__(term, schema, n_params): intercept_module picks the class
         groups, ci_parents: the flat groups
-        calibrate_intercept(train_df, own, ut)
-        theta_value(node, feats, n)
-        split_theta(node, feats, n): one part per network
+        forward(feats, n): theta
+        split_theta(feats, n): one part per network
         marginal_start(theta)
     }
     TermModule <|-- ShiftModule
@@ -135,7 +136,8 @@ one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which calls
   `super().__init__(term)` and builds the network from the parent schema.
-  The subclass defines `shift_value`;
+  It calls `_attach_inputs(term, schema, parents)` to read its sources and
+  its input transform. The subclass defines `forward(feats)`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
@@ -147,9 +149,22 @@ one of two paths. A shift is
   `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
-`__init__(term, schema, n_params)` and `theta_value`, and a
+`__init__(term, schema, n_params)` and `forward(feats, n)`, and a
 `tramdag.Intercept` subclass that names it as `module`. The normalization
 finds the intercept of a formula by `isinstance(term, Intercept)`.
+
+The hooks of a term module have these meanings:
+
+- `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
+  features after the input transform, and one tensor per source.
+- `finalize(feats)` runs after the `on_fit_end` callbacks, on the encoded
+  parents of the training rows.
+- `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
+- A side column is a frame column beyond the parents and sources, such as
+  the propensity of a centered `VC`. `_list_side_columns()` names them,
+  `_check_side_columns(node_name, df)` refuses a bad training frame with a
+  `ValueError`, and `_compute_live_side` recomputes them in a query from
+  the columns that `_list_extra_columns` names.
 
 ## Node kinds
 
@@ -159,11 +174,11 @@ given input that the spec does not model ([networks.md](networks.md#sources)).
 
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context
-path, `net(x, *sources)`. The `load` of the source becomes the input transform
-of that column. So the nodes, the term modules, the fits and the scores see
-the context path only. `flow.spec` keeps the written form for `save`, the
-plot and equality. The topological order and `to_matrix` leave out the
-sources.
+path, `net(x, *sources)`. The copy maps each source to its `SourceNode`, and
+the term module calls its `load` on the column. So the nodes, the term
+modules, the fits and the scores see the context path only. `flow.spec` keeps
+the written form for `save`, the plot and equality. The topological order and
+`to_matrix` leave out the sources.
 
 The two modelled node kinds are continuous and ordinal. The maths that
 differs by kind is an if/else in three places.

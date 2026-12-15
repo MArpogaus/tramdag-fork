@@ -71,6 +71,7 @@ plugins:
         paths: [src]
         options:
           docstring_style: numpy
+          filters: public
           show_source: true
           members_order: source
           show_root_heading: true

@@ -2,18 +2,22 @@
 
 Coefficients (`ls_coefficients`), effect curves (`shift_curve`,
 `varying_coefficients`), the intercept decomposition (`intercept_contributions`),
-the meta-adjacency view (`to_matrix`) and the classical design matrix
-(`design_matrix`).
+the meta-adjacency view (`to_matrix`), the classical design matrix
+(`design_matrix`), the scores (`scores`) and the effect-modifier scan
+(`effect_modifier_scan`).
 """
 
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pandas as pd
 import torch
 
 from .modules import VaryingCoefficientModule
+from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -30,8 +34,8 @@ class ReadoutsMixin:
         The parent runs over ``grid`` with the term's other inputs absent, so the
         term must read exactly this one parent and no source (an
         ``LS``, or a ``CS`` of one parent and no source).
-        The evaluation runs through the term's own ``shift_value``, so custom
-        terms work too. The grid is copied, as in ``_tensorize``: torch warns on
+        The evaluation runs through the term's own ``forward``, so custom
+        terms work too. The grid is copied: torch warns on
         a non-writable numpy array, which a broadcast or read-only grid is.
 
         Parameters
@@ -66,11 +70,11 @@ class ReadoutsMixin:
                 f"available: {sorted(nd.shifts)}"
             )
         term = nd.shifts[parent]
-        inputs = (*term.parents, *term.context)
         if term.parents != (parent,):
             raise ValueError(
-                f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
-                "of a term that reads exactly one node parent and no source"
+                f"shift_curve: term {parent!r} reads "
+                f"{(*term.parents, *term.context)!r}; pass the key of a term that "
+                "reads exactly one node parent and no source"
             )
         if self.spec[parent].kind == "ordinal":
             raise ValueError(
@@ -80,15 +84,16 @@ class ReadoutsMixin:
                 "instead, whose weights are the level contrasts."
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
-        x = x.view(-1, 1)
-        curve = nd.shifts[parent].shift_value(nd, {parent: x})
-        return curve.cpu().numpy().ravel()
+        return term({parent: x.view(-1, 1)}).cpu().numpy().ravel()
 
-    def _find_vc_term(self, node: str, t: str | None) -> tuple:
-        """Find the node, treatment name and modifiers of one VC term."""
+    def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
+        """Find the VC module of ``node`` on the treatment ``t``.
+
+        ``t`` may be ``None`` when the node has one VC term.
+        """
         nd = self._find_node(node)
         vcs = {
-            m.key: m.mods
+            m.key: m
             for m in nd.shifts.values()
             if isinstance(m, VaryingCoefficientModule)
         }
@@ -103,7 +108,7 @@ class ReadoutsMixin:
             t = next(iter(vcs))
         if t not in vcs:
             raise KeyError(f"node {node!r} has no VC term on {t!r} (has {sorted(vcs)})")
-        return nd, t, vcs[t]
+        return vcs[t]
 
     @torch.no_grad()
     def varying_coefficients(
@@ -141,12 +146,10 @@ class ReadoutsMixin:
             If the node has no VC term, or if ``t`` is omitted while the
             node has several VC terms.
         """
-        nd, t, mods = self._find_vc_term(node, t)
-        vc = nd.shifts[t]
-        feats = self._encode_features(self._tensorize(df, mods)) if mods else {}
+        vc = self._find_vc_module(node, t)
+        feats = self._encode_features(self._tensorize(df, vc.mods))
         return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
 
-    @torch.no_grad()
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
 
@@ -204,13 +207,12 @@ class ReadoutsMixin:
             contributions. Must contain every parent and source of
             the intercept.
         node : str
-            Name of a node whose intercept term has parents or sources
-            columns.
+            Name of a node whose intercept term has parents or sources.
 
         Returns
         -------
         dict
-            Three keys. ``"baseline"`` is the absorbed constant, a ``(P,)``
+            Two keys. ``"baseline"`` is the absorbed constant, a ``(P,)``
             array: the sum of the per-term means. ``P`` is the node's
             transform-parameter count: ``ut.n_params`` for a continuous
             node, ``levels - 1`` cutpoint parameters for an ordinal node.
@@ -218,7 +220,6 @@ class ReadoutsMixin:
             term's mean-centered contribution at each row, columns summing
             to about zero over the rows. ``term_label`` is the network's
             parents, then its sources, joined by ``"+"``.
-            ``"parents"`` is ``{term_label: tuple(input_names)}``.
 
         Raises
         ------
@@ -236,8 +237,7 @@ class ReadoutsMixin:
         unconstrained parameter space, before the monotonicity constraint.
         """
         nd = self._find_node(node)
-        groups = nd.intercept.groups
-        if not groups:
+        if not nd.intercept.groups:
             raise ValueError(
                 f"node {node!r} has no complex-intercept (I) terms with parents "
                 "or sources. "
@@ -246,22 +246,15 @@ class ReadoutsMixin:
         context = nd.intercept.context
         values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
         feats = self._encode_features(values) | {c: values[c] for c in context}
-        raws = nd.intercept.split_theta(nd, feats, len(df))
-        groups = [(*grp, *context) for grp in groups]
-
-        contributions: dict[str, np.ndarray] = {}
-        parents: dict[str, tuple] = {}
-        baseline = None
-        for raw, grp in zip(raws, groups, strict=True):
-            mean = raw.mean(dim=0, keepdim=True)
-            label = "+".join(grp)
-            contributions[label] = (raw - mean).cpu().numpy()
-            parents[label] = grp
-            baseline = mean if baseline is None else baseline + mean
+        raws = nd.intercept.split_theta(feats, len(df))
+        groups = [(*grp, *context) for grp in nd.intercept.groups]
+        means = [raw.mean(dim=0) for raw in raws]
         return {
-            "baseline": baseline.cpu().numpy().ravel(),
-            "contributions": contributions,
-            "parents": parents,
+            "baseline": sum(means).cpu().numpy(),
+            "contributions": {
+                "+".join(g): (r - m).cpu().numpy()
+                for g, r, m in zip(groups, raws, means, strict=True)
+            },
         }
 
     @torch.no_grad()
@@ -311,3 +304,164 @@ class ReadoutsMixin:
                 for k in range(1 if drop_first else 0, arr.shape[1]):
                     cols[f"{p}[{k}]"] = arr[:, k]
         return pd.DataFrame(cols, index=df.index)
+
+    @torch.no_grad()
+    def scores(self, df: pd.DataFrame, node: str) -> pd.DataFrame:
+        r"""Give the scores $\psi_i = \partial \ell_i / \partial \beta$ per observation.
+
+        The scores cover every ``LS`` weight and the ``beta0`` of every ``VC``
+        term. ``CS`` terms carry no interpretable coefficient, so this method
+        skips them.
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Observations. Must contain the node, its parents, its sources, and
+            the propensity inputs of centered VC terms.
+        node : str
+            Name of the node whose coefficients are scored.
+
+        Returns
+        -------
+        pd.DataFrame
+            One column per coefficient, shape ``(n, k)``, indexed like ``df``.
+            A continuous ``LS`` parent gives one column, named after the
+            parent. An ordinal ``LS`` parent gives one column per one-hot
+            level, named ``"{parent}[{k}]"``; a row's score sits in the column
+            of its level and the other columns are 0. A ``VC`` term gives one
+            column named after its treatment, which holds the ``beta0`` score.
+            For a binary ordinal treatment that score belongs to the identified
+            contrast of level 1 against level 0. ``CS`` and ``CI`` terms give no
+            column.
+
+        Notes
+        -----
+        The scores are not free of ``y``, because the derivative of the log-likelihood
+        needs the node column ``x``. The scores also need the ``e_hat`` inputs of
+        centered terms.
+
+        Raises
+        ------
+        KeyError
+            If ``node`` is unknown, or if a needed column is missing from
+            ``df``.
+        ValueError
+            If the node has no ``LS`` or ``VC`` term.
+        """
+        nd = self._find_node(node)
+        needed = [*nd.parents, node, *self._list_query_columns(nd)]
+        values = self._tensorize(df, needed)
+        feats = nd.features(values)
+        feats |= self._gather_node_inputs(nd, values, len(df))
+        dlds = compute_dl_ds(nd, feats, values[node])
+
+        cols: dict[str, np.ndarray] = {}
+        for m in nd.shifts.values():
+            cols.update(m.score_columns(feats, dlds))
+        if not cols:
+            raise ValueError(
+                f"node {node!r} has no LS or VC terms. Shift scores need "
+                "at least one interpretable shift coefficient."
+            )
+        return pd.DataFrame(cols, index=df.index)
+
+    @torch.no_grad()
+    def effect_modifier_scan(
+        self,
+        df: pd.DataFrame,
+        node: str,
+        *,
+        t: str,
+        candidates: list[str] | None = None,
+        column: str | None = None,
+    ) -> pd.DataFrame:
+        r"""Scan the ``t``-coefficient scores for effect-modifier drift.
+
+        This is the M-fluctuation test of Zeileis & Hornik (2007) on the raw
+        treatment score, without the decorrelation from the other coefficients.
+        For each candidate covariate the scan orders the treatment coefficient's
+        scores by it, forms the scaled cumulative sum
+        $B_j = \sum_{i \le j} \psi_{(i)} / (\mathrm{sd}(\psi)\sqrt{n})$ and reports
+        $\sup_j |B_j|$ with its Kolmogorov p-value and the 5% critical value.
+
+        Parameters
+        ----------
+        df : pd.DataFrame
+            Observations, as for [`scores`][tramdag.flow.CausalFlowDAG.scores].
+        node : str
+            Name of the outcome node.
+        t : str
+            Name of the treatment. Its scores column is ``t`` itself for a
+            continuous ``LS`` parent or a VC term (the ``beta0`` score), and the
+            identified level-1 column
+            ``"{t}[1]"`` for a binary ordinal LS parent.
+        candidates : list[str] | None, optional
+            Candidate covariates. Defaults to every node that is not ``t``,
+            not ``node`` and not a descendant of ``t``: a modifier is fixed
+            before the treatment, and a descendant would pick up the effect
+            itself.
+        column : str | None, optional
+            Score column to scan, overriding the ``t``-derived choice. This is the
+            way to scan one level contrast of a multi-level ordinal
+            treatment (e.g. ``"t[2]"``), which has no single default column.
+
+        Returns
+        -------
+        pd.DataFrame
+            Indexed by candidate, sorted by ``stat`` descending, with columns
+            ``stat``, ``p_value``, ``crit_5pct`` and ``flag``
+            (``stat > crit_5pct``).
+
+        Raises
+        ------
+        KeyError
+            If no score column exists for ``t`` on ``node``.
+        ValueError
+            If the score column is constant.
+        """
+        psi_df = self.scores(df, node)
+        if column is not None:
+            if column not in psi_df.columns:
+                raise KeyError(
+                    f"no score column {column!r} on node {node!r} "
+                    f"(have {list(psi_df.columns)})"
+                )
+            col = column
+        elif t in psi_df.columns:
+            col = t
+        elif f"{t}[1]" in psi_df.columns and f"{t}[2]" not in psi_df.columns:
+            col = f"{t}[1]"
+        else:
+            raise KeyError(
+                f"no score column for treatment {t!r} on node {node!r} "
+                f"(have {list(psi_df.columns)}). For a multi-level ordinal "
+                "treatment pass column= with the level contrast to scan."
+            )
+        psi = psi_df[col].to_numpy()
+        n = len(psi)
+        sd = psi.std()
+        if sd == 0:
+            raise ValueError(
+                f"score column {col!r} is constant; there is nothing to scan"
+            )
+
+        if candidates is None:
+            candidates = list_default_candidates(self, node, t)
+        scale = sd * math.sqrt(n)
+        orders = {c: np.argsort(df[c].to_numpy(), kind="stable") for c in candidates}
+        stat = pd.Series(
+            {
+                c: float(np.abs(np.cumsum(psi[o]) / scale).max())
+                for c, o in orders.items()
+            },
+            dtype=float,
+        )
+        out = pd.DataFrame(
+            {
+                "stat": stat,
+                "p_value": stat.map(sup_bb_pvalue),
+                "crit_5pct": CRIT_5PCT,
+                "flag": stat > CRIT_5PCT,
+            }
+        )
+        return out.sort_values("stat", ascending=False)

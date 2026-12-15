@@ -158,7 +158,7 @@ def test_a_network_keyword_reaches_a_user_class():
 
 
 def test_a_simple_intercept_refuses_network_keywords():
-    with pytest.raises(TypeError, match=r"I\(\) has no network.*\['n_coeffs'\]"):
+    with pytest.raises(TypeError, match=r"I term has no network.*\['n_coeffs'\]"):
         I(n_coeffs=31)
 
 
@@ -213,13 +213,13 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
 @pytest.mark.parametrize(
     ("net", "error", "match"),
     [
-        (MLP(1, 1, (), "relu", False), TypeError, "net takes a .*Module subclass"),
-        (lambda n_in, n_out: None, TypeError, "net takes a .*Module subclass"),
-        (dict, TypeError, "net takes a .*Module subclass"),
-        ("builtins.range", TypeError, "Module subclass .*got 'builtins.range'"),
-        ("torch.nn.Module", TypeError, "Module subclass .*got 'torch.nn.Module'"),
-        ("Nope", ValueError, "unknown net 'Nope'.*net class, module.ClassName"),
-        ("tramdag.networks.Nope", ValueError, "unknown net .*Nope"),
+        (MLP(1, 1, (), "relu", False), TypeError, "expected a Module subclass"),
+        (lambda n_in, n_out: None, TypeError, "expected a Module subclass"),
+        (dict, TypeError, "expected a Module subclass"),
+        ("builtins.range", TypeError, "Module subclass .*got <class 'range'>"),
+        ("torch.nn.Module", TypeError, "Module subclass .*got <class 'torch"),
+        ("Nope", AttributeError, "'tramdag.networks' has no attribute 'Nope'"),
+        ("tramdag.networks.Nope", AttributeError, "has no attribute 'Nope'"),
     ],
 )
 def test_net_takes_an_nn_module_class_or_its_path(net, error, match):
@@ -234,7 +234,7 @@ def test_a_failing_import_of_a_net_names_its_cause(tmp_path, monkeypatch):
     (pkg / "__init__.py").write_text("")
     (pkg / "nets.py").write_text("import a_missing_dependency_xyz\n")
     monkeypatch.syspath_prepend(str(tmp_path))
-    with pytest.raises(ValueError, match="No module named 'a_missing_dependency_xyz'"):
+    with pytest.raises(ImportError, match="No module named 'a_missing_dependency_xyz'"):
         CS("a", net="netpkg_broken.nets.Net")
 
 
@@ -263,11 +263,6 @@ def test_the_output_shape_error_names_the_network_class():
         flow.log_prob(df)
 
 
-def test_an_unimportable_net_path_says_where_a_class_loads():
-    with pytest.raises(ValueError, match="loads only where it is defined"):
-        CS("a", net="__main__.NoSuchNet")
-
-
 def test_zero_shift_networks_needs_zero_output_on_a_cs_net():
     spec = {"a": ContinuousNode(), "y": ContinuousNode(CS("a", net=_Wide))}
     with pytest.raises(AttributeError, match="zero_output"):
@@ -275,8 +270,21 @@ def test_zero_shift_networks_needs_zero_output_on_a_cs_net():
 
 
 @pytest.mark.parametrize("init", ["glorot", "normal"])
+def test_init_redraws_the_mlp_layers_and_keeps_a_user_linear(init):
+    spec = {
+        "a": ContinuousNode(),
+        "b": ContinuousNode(),
+        "y": ContinuousNode(CS("a", net=nn.Linear) + CS("b")),
+    }
+    plain = CausalFlowDAG(spec, seed=0).nodes["y"].shifts
+    drawn = CausalFlowDAG(spec, seed=0, init=init).nodes["y"].shifts
+    assert torch.equal(drawn["a"].net.weight, plain["a"].net.weight)
+    assert not torch.equal(drawn["b"].net[0].weight, plain["b"].net[0].weight)
+
+
+@pytest.mark.parametrize("init", ["glorot", "normal"])
 def test_a_vc_with_a_user_net_starts_at_beta0(init):
-    """``post_init`` re-zeroes a user head that ``init`` re-drew."""
+    """A user head with ``zero_output`` starts at zero under every ``init``."""
     spec = {
         "m": ContinuousNode(),
         "t": ContinuousNode(),
@@ -343,7 +351,7 @@ class _WideZero(_Wide):
 
 
 class _ZeroLinear(nn.Linear):
-    """A user head that ``init=`` re-draws, because it is an ``nn.Linear``."""
+    """A user head that is an ``nn.Linear`` with ``zero_output``."""
 
     def __init__(self, n_in, n_out):
         super().__init__(n_in, n_out, bias=False)

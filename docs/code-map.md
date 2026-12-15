@@ -44,7 +44,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 seeds each node's weights from the constructor seed and the node's name. A node
 starts from the same weights in every spec that contains it. `Node(seed=)` uses
 the same stream, so a lone node starts from the weights it has in the flow.
-Without a seed, the weights come from torch's global RNG. `nodes.seeded` holds
+Without a seed, the weights come from torch's global RNG. `fitting.seeded` holds
 this seeding. It runs in `torch.random.fork_rng`, so construction does not
 change torch's global RNG state. Each random act takes its own seed: the
 constructor for the weights and `fit(seed=)` for the shuffle of every node.
@@ -65,11 +65,11 @@ methods.
   sources. `abduct` recovers the latents. `pmf` and
   `density` give the analytic conditionals.
 - `save` and `load` write checkpoints with the nodes' histories and
-  provenance. `load` requires a complete checkpoint and fails loudly
-  otherwise.
+  provenance. `load` refills the histories and needs the weights of every
+  node in the checkpoint.
 - The flow calibrates every node before the first fit and rolls the flags
-  back when a node refuses the frame. The flow fits the binary propensity of a
-  centered `VC`.
+  back when a node refuses the frame. The flow computes the binary propensity
+  of a centered `VC` from the fitted treatment node.
 
 ## `modules.py`: the term modules
 
@@ -104,32 +104,36 @@ on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
 methods `log_prob`, `sample`, `abduct` and `marginal_theta`
 ([architecture.md](architecture.md#node-kinds)). The shared helpers (`encode`,
-`schema_entry`, `tensorize`, the column checks and the checkpoint IO) serve
+`schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
 both the node and the flow.
 
-## `fitting.py`: `NodeFitMixin` and `FitMixin`
+## `fitting.py`: the loop helpers and `FitMixin`
 
 [`Node.fit()`][tramdag.nodes.Node.fit] and
-[`Node.fit_classical()`][tramdag.nodes.Node.fit_classical] fit one node,
-through `NodeFitMixin`. The flow's [`fit()`][tramdag.flow.CausalFlowDAG.fit] and
+[`Node.fit_classical()`][tramdag.nodes.Node.fit_classical] fit one node with
+the helpers of this module. The flow's
+[`fit()`][tramdag.flow.CausalFlowDAG.fit] and
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `_train_loop` with `Node.fit`. The
-mechanics are in [fitting.md](fitting.md).
+one loop; it shares `train_loop` with `Node.fit`. The mechanics are in
+[fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 
 The read-out methods (`varying_coefficients`, `ls_coefficients`, `to_matrix`,
-`intercept_contributions`, `design_matrix`, `shift_curve`) live here
-once and are methods of the flow through the mixin.
-
-## `scores.py`: effect-modifier detection
-
-[`node_scores()`][tramdag.scores.node_scores] and
-[`effect_modifier_scan()`][tramdag.scores.effect_modifier_scan] are the
-analytic scores and the fluctuation scan ([scores.md](scores.md)). The
+`intercept_contributions`, `design_matrix`, `shift_curve`, `scores`,
+`effect_modifier_scan`) live here once and are methods of the flow through the
+mixin. [`scores()`][tramdag.flow.CausalFlowDAG.scores] and
+[`effect_modifier_scan()`][tramdag.flow.CausalFlowDAG.effect_modifier_scan]
+are the analytic scores and the fluctuation scan ([scores.md](scores.md)). The
 per-term score columns come from each term's `score_columns` hook.
+
+## `scores.py`: the score helpers
+
+The module holds the closed-form score derivative `compute_dl_ds`, the default
+candidates of the scan and [`sup_bb_pvalue()`][tramdag.scores.sup_bb_pvalue],
+the p-value of the scan statistic.
 
 ## `callbacks.py`: the shipped `fit` callbacks
 

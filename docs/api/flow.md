@@ -15,3 +15,5 @@
         - to_matrix
         - intercept_contributions
         - design_matrix
+        - scores
+        - effect_modifier_scan

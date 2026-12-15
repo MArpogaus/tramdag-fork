@@ -23,7 +23,9 @@ docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Mapping
 from graphlib import CycleError, TopologicalSorter
+from types import MappingProxyType
 
 from torch import nn
 
@@ -67,44 +69,26 @@ def _format_import_path(cls: type) -> str:
     return f"{cls.__module__}.{cls.__name__}"
 
 
-def _import_class(
-    value: type | str, base: type, what: str, home: str | None = None
-) -> type:
-    """Give the ``base`` subclass that ``value`` names: the class or its import path.
+def _resolve_class(default_module: str, value: type | str, base: type) -> type:
+    """Give the ``base`` subclass that ``value`` names.
 
-    A dotted path ``module.ClassName`` is imported with ``importlib``, so the
-    error of a failing import names its real cause. A bare name is an
-    attribute of the module ``home``, by default the module that defines
-    ``base``. ``what`` names the value in errors.
+    ``value`` is the class, its import path ``module.ClassName``, or a bare
+    class name in ``default_module``. A failing import raises Python's own
+    error.
 
     Raises
     ------
-    ValueError
-        If the name does not import.
     TypeError
-        If ``value`` is not a ``base`` subclass, such as an instance, a
-        function or ``base`` itself.
+        If ``value`` names no ``base`` subclass, or ``base`` itself.
     """
-    cls = value
     if isinstance(value, str):
-        module_name, _, attr = value.rpartition(".")
-        try:
-            module = importlib.import_module(module_name or home or base.__module__)
-            cls = getattr(module, attr)
-        except (ImportError, AttributeError, ValueError) as err:
-            hint = (
-                "a class defined in a script or notebook loads only where it "
-                "is defined; define it in an importable module"
-                if module_name == "__main__"
-                else f"write the full import path of the {what} class, module.ClassName"
-            )
-            raise ValueError(f"unknown {what} {value!r}: {err!r}; {hint}") from err
-    if not (isinstance(cls, type) and issubclass(cls, base)) or cls is base:
+        module, _, name = value.rpartition(".")
+        value = getattr(importlib.import_module(module or default_module), name)
+    if not (isinstance(value, type) and issubclass(value, base)) or value is base:
         raise TypeError(
-            f"{what} takes a {_format_import_path(base)} subclass or its import "
-            f"path, got {value!r}"
+            f"expected a {base.__name__} subclass or its import path, got {value!r}"
         )
-    return cls
+    return value
 
 
 def _convert_sequences(value, seq: type):
@@ -335,7 +319,7 @@ def _deserialize_term(
     name: str, entry: dict, ordinal: bool, schema: dict, strict: bool
 ) -> Term:
     """Rebuild one term; ``strict`` refuses an omitted acting option."""
-    cls = _import_class(entry["term"], Term, "term")
+    cls = _resolve_class(__name__, entry["term"], Term)
     term = cls.from_serialized(tuple(entry["parents"]), entry["options"])
     acting = term.acting_options(ordinal, schema)
     if strict and (gap := [k for k in acting if k not in entry["options"]]):
@@ -349,7 +333,7 @@ def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
     """Rebuild one source; ``strict`` refuses an omitted ``__init__`` option."""
     who = entry["source"]
     options = _convert_sequences(entry["options"], tuple)
-    source = _import_class(who, SourceNode, "source")(**options)
+    source = _resolve_class("tramdag.sources", who, SourceNode)(**options)
     if strict and (gap := vars(source).keys() - options.keys()):
         raise ValueError(f"node {name!r}: source {who!r} omits option {min(gap)!r}")
     return source
@@ -526,8 +510,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     Raises
     ------
     ValueError
-        If the entry names a term or source that does not import, a term's
-        checks refuse it, or ``strict`` finds an omitted option.
+        If a term's checks refuse the entry, or ``strict`` finds an omitted
+        option.
     TypeError
         If the entry names a class that is no term or source, or the class
         does not take the options the entry names.
@@ -584,9 +568,9 @@ class Term:
         Whether a parent of the term may be a source. A joint ``I`` and a
         ``CS`` say yes; ``LS``, ``VC``, an additive ``I`` and a custom term
         by default say no.
-    context : tuple[str, ...]
-        The source parents, which the flow moves out of ``parents`` on its
-        copy of the term; empty in a written spec.
+    context : Mapping[str, SourceNode]
+        The source parents by name, which the flow moves out of ``parents``
+        on its copy of the term; empty in a written spec.
     classical : bool
         Whether the exact classical fit (``fit_classical``) handles the
         term. ``LS`` and the simple intercept say yes.
@@ -602,7 +586,7 @@ class Term:
 
     reads_sources = False
     classical = False
-    context: tuple[str, ...] = ()
+    context: Mapping[str, SourceNode] = MappingProxyType({})
     net: type | None = None
     input_transform: object = None
 
@@ -621,19 +605,16 @@ class Term:
         **net_kwargs,
     ):
         self.parents = tuple(parents)
-        if net is None:
-            given = list(net_kwargs)
-            if input_transform is not None:
-                given.append("input_transform")
-            if given:
-                raise TypeError(
-                    f"{self.name}({', '.join(map(repr, self.parents))}) has no "
-                    f"network and takes no network keywords, got {given!r}"
-                )
-            return
-        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
-        self.net_kwargs = _convert_sequences(net_kwargs, tuple)
-        self.input_transform = _validate_input_transform(self, input_transform)
+        if net is not None:
+            self.net = _resolve_class(MLP.__module__, net, nn.Module)
+            self.net_kwargs = _convert_sequences(net_kwargs, tuple)
+            self.input_transform = _validate_input_transform(self, input_transform)
+        elif net_kwargs or input_transform is not None:
+            raise TypeError(
+                f"the {self.name} term has no network here, so it takes no "
+                f"network keywords; got {sorted(net_kwargs)} and "
+                f"input_transform={input_transform!r}"
+            )
 
     def acting_options(
         self, ordinal: bool, schema: dict[str, str | int]
@@ -785,8 +766,7 @@ class Intercept(Term):
     ------
     ValueError
         If ``allow_interaction=False`` comes with fewer than two parents (an
-        interaction to disallow needs two), or a ``net`` path does not
-        import.
+        interaction to disallow needs two).
     TypeError
         If ``net`` is no ``nn.Module`` class, or a term without parents gets
         network keywords or ``input_transform``. Without parents the term has
@@ -906,7 +886,7 @@ class ComplexShift(Term):
     Raises
     ------
     ValueError
-        If no parent is given, or a ``net`` path does not import.
+        If no parent is given.
     TypeError
         If ``net`` is no ``nn.Module`` class.
     """
@@ -974,8 +954,7 @@ class VaryingCoefficient(Term):
     Raises
     ------
     ValueError
-        If ``t`` is also a modifier, ``penalty`` is negative, or a ``net``
-        path does not import.
+        If ``t`` is also a modifier, or ``penalty`` is negative.
     TypeError
         If ``propensity`` is neither a string nor None, or ``net`` is no
         ``nn.Module`` class.

@@ -180,7 +180,7 @@ flow.fit(
     validation_data=val,
     verbose=50,
     learning_rate=1e-1,
-    callbacks=EarlyStopping(patience=40),
+    callbacks=[EarlyStopping(patience=40)],
     seed=0,
 )
 t_fit = time.perf_counter() - t0

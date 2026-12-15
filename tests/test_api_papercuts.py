@@ -48,6 +48,28 @@ def test_no_seed_still_works():
     )
 
 
+def test_load_completes_a_history_without_some_keys(tmp_path):
+    """A checkpoint whose histories lack keys still loads, reports and fits."""
+    df = pd.DataFrame({"x1": np.random.default_rng(0).standard_normal(100)})
+    flow = CausalFlowDAG({"x1": ContinuousNode()}, seed=0)
+    p = tmp_path / "flow.pt"
+    flow.save(p)
+    ckpt = torch.load(p, weights_only=False)
+    ckpt["history"] = {"x1": {"train": [1.0]}}
+    torch.save(ckpt, p)
+    loaded = CausalFlowDAG.load(p)
+    loaded.fit(df, epochs=1, seed=0)
+    assert len(loaded.history["train"]) == 2
+    assert len(loaded.nodes["x1"].history["lr"]) == 1
+    flow.nodes["x1"].save(p)
+    ckpt = torch.load(p, weights_only=False)
+    ckpt["history"] = {"train": [1.0]}
+    torch.save(ckpt, p)
+    node = Node.load(p)
+    node.fit(df, epochs=1, seed=0)
+    assert len(node.history["lr"]) == 1
+
+
 def test_save_load_round_trips_history(tmp_path):
     rng = np.random.default_rng(0)
     df = pd.DataFrame(

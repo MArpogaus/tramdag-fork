@@ -42,8 +42,8 @@ same losses in one loop.
 ## One node alone
 
 A [`Node`][tramdag.nodes.Node] is a TRAM regression of one variable on its
-parents, and it needs no DAG. It fits, scores and saves like the flow, for
-one node. [`notebooks/training_strategies.py`](../notebooks/training_strategies.py)
+parents, and it needs no DAG. It fits, reports its NLL and saves like the
+flow, for one node. [`notebooks/training_strategies.py`](../notebooks/training_strategies.py)
 fits one with Adam, and
 [`notebooks/classical_fit_tram_dag.py`](../notebooks/classical_fit_tram_dag.py)
 fits one classically against R `glm`. A lone node built with `seed=` starts from
@@ -64,9 +64,9 @@ the final weights unless a callback restores others. The
 - **Epochs.** `epochs` has no default. A fixed budget under-spends on one
   workload and wastes on the next, so every caller states its own.
 - **Per-node arguments.** `epochs`, `learning_rate`, `optimizer` and
-  `callbacks` take one value for every node or a dict by node name. A
-  missing name gets the default; for `epochs` it raises. A
-  `collections.defaultdict` gives its own fallback.
+  `callbacks` take one value for every node or a dict by node name; a
+  `callbacks` dict holds one list per node. A missing name gets the default;
+  for `epochs` it raises. A `collections.defaultdict` gives its own fallback.
 - **Shuffle.** Every node shuffles its rows from the fit's `seed=`. So a
   node fits as `Node.fit` with that seed, and `fit_jointly` sees the same
   row order. The seed also keys the random draws of the networks, such as
@@ -79,8 +79,10 @@ the final weights unless a callback restores others. The
   records each node's validation NLL after every epoch. `validation_split`
   takes the last rows unshuffled, so shuffle the frame first if its row order
   means anything.
-- **Callbacks.** A callback gets the node (under `fit_jointly`, the flow)
-  at fit begin, after every epoch and at fit end. A `True` return after an epoch
+- **Callbacks.** `callbacks=` takes a list of
+  [`Callback`][tramdag.callbacks.Callback] instances. A callback gets the
+  node (under `fit_jointly`, the flow) at fit begin, after every epoch and at
+  fit end. A `True` return after an epoch
   stops that node. The shipped callback is
   [`EarlyStopping`][tramdag.callbacks.EarlyStopping], which restores the
   best-validation weights. A learning-rate scheduler is a few lines of
@@ -148,10 +150,11 @@ Three details are easy to get wrong.
 
 - A second `fit` call continues training and `history` accumulates. That is
   what makes a multi-phase schedule a loop of `fit` calls.
-- A callback instance passed to the flow's `fit` serves every node in turn,
-  so its attributes describe the last node only. Use a dict by node name, or
-  a `defaultdict`, to keep one instance per node. Under `n_jobs` the
-  callbacks stay in the workers; read `node.history` instead.
+- A callback list passed to the flow's `fit` serves every node in turn, so
+  the attributes of its callbacks describe the last node only. Use a dict of
+  lists by node name, or a `defaultdict`, to keep one instance per node.
+  Under `n_jobs` the callbacks stay in the workers; read `node.history`
+  instead.
 - A post-fit `load_state_dict` skips the `VC` re-centering. Restore weights
   from `on_fit_end` instead, as `EarlyStopping` does.
 
@@ -170,9 +173,18 @@ docstring holds the options and the report.
 - **The model stays float32.** Read-outs use the fitted values rounded by
   about 1e-7 relative. Compare the report's float64 `coefficients` with other
   software.
-- **Unidentified directions do not move.** The
-  [`fit_classical`][tramdag.nodes.Node.fit_classical] docstring names them and
-  says how to compare them with other software.
+- **The Newton decrement ends the fit.** The decrement is the decrease of
+  the mean NLL that a Newton step still expects. It does not depend on the
+  scale of the parents, which the gradient norm does. A Bernstein NLL
+  converges only linearly in its weakly curved tail coefficients, so the
+  polish can take many steps. A spline NLL is only piecewise smooth. At a
+  kink its Hessian is indefinite, no step lowers the NLL, and the decrement
+  stays above the bound.
+- **Unidentified directions do not move.** The Newton step skips the
+  eigenvalues of the Hessian at the float64 rounding level. So it does not
+  move along a direction with zero curvature. The one-hot of an ordinal
+  parent shares such a direction with the cutpoints. Compare the contrasts
+  `w[k] - w[0]` with other software.
 
 A converged `fit_classical` leaves the model at the MLE. A `fit` call from
 there stays put, which makes it a warm start. `Node.warm_start` uses it for

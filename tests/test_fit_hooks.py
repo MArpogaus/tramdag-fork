@@ -49,7 +49,8 @@ def test_fit_improves_and_records_train_nll(ls_chain):
 
 def test_callbacks_all_run_and_any_stops(ls_chain):
     """Every callback runs even on the stop epoch (no short-circuit); a
-    Callback instance gets all three hooks, a bare callable is on_epoch_end.
+    Callback gets all three hooks, and one that defines only on_epoch_end
+    gets that hook.
     """
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
@@ -69,10 +70,11 @@ def test_callbacks_all_run_and_any_stops(ls_chain):
         def on_fit_end(self, nd, opt):
             calls.append(("end", 0))
 
-    def logger(nd, epoch, opt):
-        calls.append(("log", epoch))
+    class Logger(Callback):
+        def on_epoch_end(self, nd, epoch, opt):
+            calls.append(("log", epoch))
 
-    node.fit(df, epochs=10, callbacks=[Recorder(), logger], seed=0)
+    node.fit(df, epochs=10, callbacks=[Recorder(), Logger()], seed=0)
     assert calls == [
         ("begin", 0),
         ("stop?", 1),
@@ -83,12 +85,17 @@ def test_callbacks_all_run_and_any_stops(ls_chain):
     ]
 
 
-def test_a_bare_hook_serves_every_node_of_the_flow(ls_chain):
-    """A bare callable is an ``on_epoch_end`` hook, as in ``Node.fit``."""
+def test_a_callback_list_serves_every_node_of_the_flow(ls_chain):
+    """One list of callbacks hooks every node in turn."""
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     seen = []
-    flow.fit(df, epochs=2, callbacks=lambda nd, e, opt: seen.append((nd.name, e)))
+
+    class Seen(Callback):
+        def on_epoch_end(self, nd, e, opt):
+            seen.append((nd.name, e))
+
+    flow.fit(df, epochs=2, callbacks=[Seen()])
     assert seen == [("x1", 1), ("x1", 2), ("x2", 1), ("x2", 2)]
 
 
@@ -97,11 +104,16 @@ def test_a_dict_gives_each_node_its_value_or_the_default(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     seen = []
+
+    class Seen(Callback):
+        def on_epoch_end(self, nd, e, opt):
+            seen.append(nd.name)
+
     flow.fit(
         df,
         epochs={"x1": 2, "x2": 3},
         learning_rate={"x2": 0.5},
-        callbacks={"x2": lambda nd, e, opt: seen.append(nd.name)},
+        callbacks={"x2": [Seen()]},
     )
     assert flow.nodes["x1"].history["lr"] == [{0: 1e-2}] * 2
     assert flow.nodes["x2"].history["lr"] == [{0: 0.5}] * 3
@@ -123,7 +135,7 @@ def test_a_defaultdict_gives_its_own_fallback(ls_chain):
 def test_an_epochs_dict_without_a_node_fails_before_any_node_fits(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
-    with pytest.raises(KeyError, match="no entry for node 'x2'"):
+    with pytest.raises(KeyError, match="'x2'"):
         flow.fit(df, epochs={"x1": 2})
     assert not any(bool(nd.calibrated) for nd in flow.nodes.values())
 
@@ -132,7 +144,7 @@ def test_a_dict_key_that_names_no_node_fails_before_any_node_fits(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     with pytest.raises(KeyError, match="callbacks= names no node"):
-        flow.fit(df, epochs=2, callbacks={"X2": EarlyStopping()})
+        flow.fit(df, epochs=2, callbacks={"X2": [EarlyStopping()]})
     assert not any(bool(nd.calibrated) for nd in flow.nodes.values())
 
 
@@ -220,10 +232,11 @@ def test_restore_best_matches_the_manual_six_line_callback(ls_chain):
     node = CausalFlowDAG(_two_node_spec(), seed=0).nodes["x2"]
     manual = {"nll": float("inf"), "epoch": 0}
 
-    def keep_best(nd, epoch, opt):
-        nll = nd.nll(val)
-        if nll < manual["nll"]:
-            manual.update(nll=nll, epoch=epoch)
+    class KeepBest(Callback):
+        def on_epoch_end(self, nd, epoch, opt):
+            nll = nd.nll(val)
+            if nll < manual["nll"]:
+                manual.update(nll=nll, epoch=epoch)
 
     best = EarlyStopping()
     node.fit(
@@ -231,7 +244,7 @@ def test_restore_best_matches_the_manual_six_line_callback(ls_chain):
         epochs=40,
         learning_rate=1e-2,
         validation_data=val,
-        callbacks=[keep_best, best],
+        callbacks=[KeepBest(), best],
         seed=0,
     )
     assert len(node.history["train"]) == 40
@@ -246,9 +259,9 @@ def test_restore_best_resets_between_fits(ls_chain):
     df = ls_chain["draw"](400, 6)[["x1", "x2"]]
     node = CausalFlowDAG(_two_node_spec(), seed=0).nodes["x2"]
     best = EarlyStopping()
-    node.fit(df, epochs=5, validation_data=df, callbacks=best, seed=0)
+    node.fit(df, epochs=5, validation_data=df, callbacks=[best], seed=0)
     first = (best.best_nll, best.best_epoch)
-    node.fit(df, epochs=3, validation_data=df, callbacks=best, seed=0)
+    node.fit(df, epochs=3, validation_data=df, callbacks=[best], seed=0)
     assert best.best_epoch <= 3
     assert best.best_nll <= first[0] + 1e-9
 
@@ -261,7 +274,7 @@ def test_early_stopping_stops_and_restores_the_best(ls_chain):
     val = ls_chain["draw"](400, 8)[["x1", "x2"]]
     node = CausalFlowDAG(_two_node_spec(), seed=0).nodes["x2"]
     early = EarlyStopping(patience=5)
-    node.fit(df, epochs=4000, validation_data=val, callbacks=early, seed=0)
+    node.fit(df, epochs=4000, validation_data=val, callbacks=[early], seed=0)
     ran = len(node.history["train"])
     assert ran < 4000
     assert ran - early.best_epoch == 5
@@ -277,7 +290,7 @@ def test_early_stopping_without_restore_keeps_the_final_weights(ls_chain):
         df,
         epochs=4000,
         validation_data=val,
-        callbacks=defaultdict(lambda: EarlyStopping(patience=5, restore_best=False)),
+        callbacks=defaultdict(lambda: [EarlyStopping(patience=5, restore_best=False)]),
         seed=0,
     )
     final = sum(flow.nll(val).values())
@@ -298,7 +311,7 @@ def test_callbacks_demand_fit_managed_validation(ls_chain):
     df = ls_chain["draw"](100, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     with pytest.raises(RuntimeError, match="validation_data"):
-        flow.fit(df, epochs=2, callbacks=EarlyStopping())
+        flow.fit(df, epochs=2, callbacks=[EarlyStopping()])
 
 
 def test_verbose_prints_every_nth_and_final_epoch(ls_chain, capsys):
@@ -334,7 +347,7 @@ def test_each_node_stops_on_its_own_and_keeps_the_mle(ls_chain):
     """
     df = ls_chain["draw"](2000, 4)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
-    stops = defaultdict(lambda: EarlyStopping(patience=40, min_delta=1e-4))
+    stops = defaultdict(lambda: [EarlyStopping(patience=40, min_delta=1e-4)])
     flow.fit(
         df,
         epochs=4000,
@@ -346,7 +359,7 @@ def test_each_node_stops_on_its_own_and_keeps_the_mle(ls_chain):
     for name, nd in flow.nodes.items():
         ran = len(nd.history["train"])
         assert ran < 4000
-        assert ran - stops[name].best_epoch == 40
+        assert ran - stops[name][0].best_epoch == 40
         assert len(nd.history["lr"]) == ran
     assert len(flow.history["train"]) == max(
         len(nd.history["train"]) for nd in flow.nodes.values()
@@ -361,10 +374,10 @@ def test_callbacks_reject_stale_validation_from_an_earlier_fit(ls_chain):
     """
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
-    flow.fit(df, epochs=2, validation_data=df, callbacks=EarlyStopping(), seed=0)
+    flow.fit(df, epochs=2, validation_data=df, callbacks=[EarlyStopping()], seed=0)
     with pytest.raises(RuntimeError, match="validation_data"):
-        flow.fit(df, epochs=2, callbacks=EarlyStopping())
-    flow.fit(df, epochs=2, validation_data=df, callbacks=EarlyStopping(), seed=0)
+        flow.fit(df, epochs=2, callbacks=[EarlyStopping()])
+    flow.fit(df, epochs=2, validation_data=df, callbacks=[EarlyStopping()], seed=0)
 
 
 def test_each_node_is_restored_at_its_best_epoch(ls_chain):
@@ -379,7 +392,7 @@ def test_each_node_is_restored_at_its_best_epoch(ls_chain):
     val = ls_chain["draw"](150, 2)[["x1", "x2"]]
     spec = {"x1": ContinuousNode(), "x2": ContinuousNode(CS("x1"))}
     flow = CausalFlowDAG(spec, seed=0)
-    stops = defaultdict(lambda: EarlyStopping(patience=60))
+    stops = defaultdict(lambda: [EarlyStopping(patience=60)])
     flow.fit(
         train,
         epochs=600,
@@ -393,29 +406,17 @@ def test_each_node_is_restored_at_its_best_epoch(ls_chain):
     for name, nd in flow.nodes.items():
         curve = nd.history["val"]
         best = min(range(len(curve)), key=curve.__getitem__)
-        assert stops[name].best_epoch == best + 1
+        assert stops[name][0].best_epoch == best + 1
         assert final[name] == pytest.approx(curve[best], rel=1e-6)
-    assert len(flow.nodes["x2"].history["val"]) > stops["x2"].best_epoch
+    assert len(flow.nodes["x2"].history["val"]) > stops["x2"][0].best_epoch
 
 
 def test_early_stopping_min_delta_counts_a_small_gain_as_flat(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     stopping = EarlyStopping(min_delta=1e6)
-    flow.fit(df, epochs=5, validation_data=df, callbacks=stopping, seed=0)
+    flow.fit(df, epochs=5, validation_data=df, callbacks=[stopping], seed=0)
     assert stopping.best_epoch == 1
-
-
-def test_two_restoring_callbacks_are_refused(ls_chain):
-    df = ls_chain["draw"](200, 0)[["x1", "x2"]]
-    flow = CausalFlowDAG(_two_node_spec(), seed=0)
-    with pytest.raises(ValueError, match="restore weights"):
-        flow.fit(
-            df,
-            epochs=2,
-            validation_data=df,
-            callbacks=[EarlyStopping(), EarlyStopping(patience=5)],
-        )
 
 
 def test_torch_plateau_scheduler_preserves_exact_mle(ls_chain):
@@ -442,7 +443,13 @@ def test_torch_plateau_scheduler_preserves_exact_mle(ls_chain):
             self.plateau.step(node.history["train"][-1])
             return opt.param_groups[0]["lr"] <= 1e-5 and epoch > 500
 
-    flow.fit(obs, epochs=4000, batch_size=512, callbacks=defaultdict(Plateau), seed=3)
+    flow.fit(
+        obs,
+        epochs=4000,
+        batch_size=512,
+        callbacks=defaultdict(lambda: [Plateau()]),
+        seed=3,
+    )
     coefs = flow.ls_coefficients()["y"]
     w_t = np.asarray(coefs["t"]).ravel()
     assert float(coefs["x1"][0]) == pytest.approx(res.params["x1"], abs=7e-4)
@@ -472,7 +479,12 @@ def test_fit_jointly_early_stopping_restores_the_summed_best(ls_chain):
     flow = CausalFlowDAG(_ls_spec(), seed=4)
     stop = EarlyStopping(patience=5)
     flow.fit_jointly(
-        df, epochs=400, learning_rate=5e-2, validation_split=0.3, callbacks=stop, seed=4
+        df,
+        epochs=400,
+        learning_rate=5e-2,
+        validation_split=0.3,
+        callbacks=[stop],
+        seed=4,
     )
     lengths = {len(nd.history["train"]) for nd in flow.nodes.values()}
     best = {nd.history["best_epoch"] for nd in flow.nodes.values()}
@@ -488,7 +500,7 @@ def test_fit_jointly_early_stopping_reads_each_node_after_a_warm_start(ls_chain)
     flow.nodes["x1"].fit(df, epochs=2, validation_split=0.2)
     flow.nodes["x2"].fit(df, epochs=6)
     stop = EarlyStopping(patience=2)
-    flow.fit_jointly(df, epochs=5, validation_split=0.2, callbacks=stop)
+    flow.fit_jointly(df, epochs=5, validation_split=0.2, callbacks=[stop])
     assert stop.best_epoch >= 1
 
 
@@ -497,7 +509,7 @@ def test_early_stopping_without_validation_names_no_single_fit_method(ls_chain):
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     with pytest.raises(RuntimeError, match="to the fit call"):
-        flow.fit_jointly(df, epochs=2, callbacks=EarlyStopping(), seed=0)
+        flow.fit_jointly(df, epochs=2, callbacks=[EarlyStopping()], seed=0)
 
 
 def test_history_accumulates_across_fit_calls(ls_chain):
@@ -523,7 +535,7 @@ def test_a_diverged_fit_says_so_instead_of_blaming_the_callback(ls_chain):
             epochs=3,
             learning_rate=1e9,
             validation_split=0.2,
-            callbacks=EarlyStopping(),
+            callbacks=[EarlyStopping()],
         )
 
 
@@ -631,7 +643,7 @@ def test_the_best_epoch_is_on_record_across_fits_and_checkpoints(ls_chain, tmp_p
     flow = CausalFlowDAG(_two_node_spec(), seed=0)
     flow.fit(df, epochs=5, seed=0)
     assert not any("best_epoch" in nd.history for nd in flow.nodes.values())
-    stoppers = defaultdict(lambda: EarlyStopping(patience=5))
+    stoppers = defaultdict(lambda: [EarlyStopping(patience=5)])
     flow.fit(
         df,
         epochs=4000,
@@ -642,7 +654,7 @@ def test_the_best_epoch_is_on_record_across_fits_and_checkpoints(ls_chain, tmp_p
     nll = flow.nll(val)
     for name, nd in flow.nodes.items():
         best = nd.history["best_epoch"]
-        assert best == 5 + stoppers[name].best_epoch == len(nd.history["train"]) - 5
+        assert best == 5 + stoppers[name][0].best_epoch == len(nd.history["train"]) - 5
         held = nd.history["val"][nd.history["val_epoch"].index(best)]
         assert held == min(nd.history["val"])
         rows = flow.history_frame().query("node == @name")
@@ -665,5 +677,5 @@ def test_min_epochs_above_the_epochs_run_is_named_in_the_error(ls_chain):
             df,
             epochs=2,
             validation_split=0.2,
-            callbacks=EarlyStopping(min_epochs=5),
+            callbacks=[EarlyStopping(min_epochs=5)],
         )

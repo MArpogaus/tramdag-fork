@@ -149,7 +149,7 @@ class EarlyStopping(Callback):
         """
         total = 0.0
         for nd in _list_nodes(model):
-            val_epoch = nd.history.get("val_epoch", [])
+            val_epoch = nd.history["val_epoch"]
             if not val_epoch or val_epoch[-1] != len(nd.history["train"]):
                 raise RuntimeError(
                     f"{type(self).__name__} reads node.history['val']; pass "

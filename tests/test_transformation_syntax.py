@@ -221,7 +221,7 @@ def test_malformed_serialized_spec_is_rejected():
         validate_and_sort(spec_from_dict(spec_with(two_parent_ls)))
 
     unknown = {"term": "XX", "parents": ["a"], "options": {}}
-    with pytest.raises(ValueError, match="unknown term"):
+    with pytest.raises(AttributeError, match="has no attribute 'XX'"):
         validate_and_sort(spec_from_dict(spec_with(unknown)))
 
     unknown_parent = {"term": "LS", "parents": ["nope"], "options": {}}

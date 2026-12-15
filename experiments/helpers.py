@@ -36,7 +36,7 @@ def framework_figures(flow: CausalFlowDAG, df, out: Path, figs: dict, seed) -> l
     the file names, in report order.
     """
     names = ["dag.png", "training.png", "marginals.png"]
-    plot_dag(flow, path=out / "plots" / names[0], title=figs[names[0]]["title"])
+    plot_dag(flow.spec, path=out / "plots" / names[0], title=figs[names[0]]["title"])
     plot_training(flow, path=out / "plots" / names[1], title=figs[names[1]]["title"])
     plot_marginals(
         flow,
@@ -101,10 +101,14 @@ def fit_paper(train, val, config: dict, out: Path, record=None):
         def on_epoch_end(self, node, epoch, opt):
             self.scheduler.step(node.history["val"][-1])
 
-    def callbacks(name):
+    class Record(Callback):
+        def on_epoch_end(self, node, epoch, opt):
+            records[node.name].append(record(node))
+
+    def callbacks():
         cbs = [Plateau()] if plateau else []
         if record is not None:
-            cbs.append(lambda node, epoch, _opt: records[name].append(record(node)))
+            cbs.append(Record())
         return cbs
 
     t0 = time.perf_counter()
@@ -112,7 +116,7 @@ def fit_paper(train, val, config: dict, out: Path, record=None):
         train,
         validation_data=val if plateau else None,
         learning_rate=config["learning_rate"],
-        callbacks={name: callbacks(name) for name in flow.order},
+        callbacks={name: callbacks() for name in flow.order},
         marginal_init=config["marginal_init"],
         **config["fit_kwargs"],
     )
