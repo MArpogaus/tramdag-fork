@@ -302,9 +302,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         the encoded parents, which a caller that loops over the nodes encodes
         once for all of them.
         """
-        return nd.theta_shift(feats | self._gather_side_columns(nd, values, n), n)
+        return nd.theta_shift(feats | self._gather_node_inputs(nd, values, n), n)
 
-    def _gather_side_columns(
+    def _gather_node_inputs(
         self, nd: Node, values: dict[str, Tensor], n: int
     ) -> dict[str, Tensor]:
         """Give the node's sources and its side columns, frozen or live.
@@ -321,8 +321,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 out.update(m._compute_live_side(self, values, n))
         return out
 
-    def _list_query_side_columns(self, nd: Node) -> list[str]:
-        """List the extra columns a query needs to recompute live side inputs.
+    def _list_query_columns(self, nd: Node) -> list[str]:
+        """List the extra columns a query of the node needs.
 
         These are the columns beyond ``nd.parents``: the sources, and the
         parents and sources of the treatment nodes (which cannot be centered
@@ -340,8 +340,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         r"""Give $P(\text{node} = 1 \mid \mathrm{pa})$ for a binary ordinal treatment.
 
         $P(x \le 0) = \sigma(\vartheta_0 - s)$, so the answer is
-        $\sigma(s - \vartheta_0)$. Chained centering is refused by the spec, so
-        a treatment node's side columns are its sources only.
+        $\sigma(s - \vartheta_0)$. The spec refuses chained centering, so a
+        treatment node has no side column.
         """
         theta, shift = self._evaluate_theta_shift(nd, nd.features(values), values, n)
         return torch.sigmoid(shift - theta[:, 0])
@@ -358,7 +358,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd = self._find_node(node)
         do = do or {}
         self._check_do(do)
-        side = self._list_query_side_columns(nd)
+        side = self._list_query_columns(nd)
         columns = list(nd.parents) + side
         for name in do:
             if name not in columns:

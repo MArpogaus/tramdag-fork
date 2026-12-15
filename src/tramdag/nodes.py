@@ -14,7 +14,7 @@ import copy
 import pickle
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -468,10 +468,10 @@ class Node(nn.Module):
         Parameters
         ----------
         feats : dict[str, Tensor]
-            Encoded parent features keyed by parent name, plus the terms'
-            side columns: the raw sources, and a centered VC's
-            propensities (frozen from the training frame, injected live by
-            the flow at query time).
+            Encoded parent features keyed by parent name, plus the raw
+            sources and the side columns: a centered VC's propensities
+            (frozen from the training frame, injected live by the flow at
+            query time).
         n : int
             Batch size.
 
@@ -568,7 +568,7 @@ class Node(nn.Module):
         optimizer: torch.optim.Optimizer
         | Callable[[Node], torch.optim.Optimizer]
         | None = None,
-        callbacks: list[Callback] = (),
+        callbacks: Sequence[Callback] = (),
     ) -> Node:
         """Fit the node by maximum likelihood with one minibatch loop, Adam by default.
 
@@ -590,9 +590,9 @@ class Node(nn.Module):
         Parameters
         ----------
         train_df : pd.DataFrame
-            Training rows: the node's column, its parents' columns and its
-            side columns (its sources and a centered VC's
-            propensity). Other columns are ignored.
+            Training rows: the node's column, its parents' columns, its
+            sources and the propensity column of a centered VC. Other
+            columns are ignored.
         epochs : int
             Number of passes over the data. Required; there is no default.
         learning_rate : float, optional
@@ -632,7 +632,7 @@ class Node(nn.Module):
             A torch optimizer over ``node.parameters()``, or a factory
             ``f(node) -> Optimizer`` (for example to split the parameters into
             groups). The default (None) is ``Adam(lr=1e-2)``.
-        callbacks : list[Callback], optional
+        callbacks : Sequence[Callback], optional
             The callbacks of the fit, by default none. A
             [`Callback`][tramdag.callbacks.Callback] hooks all three points of
             the fit; its docstring is the contract.

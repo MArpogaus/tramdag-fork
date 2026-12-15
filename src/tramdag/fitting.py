@@ -17,7 +17,7 @@ import contextlib
 import math
 import multiprocessing
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,7 +27,7 @@ from torch import Tensor
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
 from .callbacks import Callback
-from .spec import VaryingCoefficient
+from .modules import VaryingCoefficientModule
 
 if TYPE_CHECKING:
     from .flow import CausalFlowDAG
@@ -162,7 +162,7 @@ def _build_node_jobs(order: list, per_node: dict, shared: dict) -> dict[str, dic
         if unknown:
             raise KeyError(f"{arg}= names no node of the flow: {unknown!r}")
     jobs = {}
-    epochs = per_node["epochs"]
+    epochs = per_node.pop("epochs")
     for name in order:
         kwargs = {k: _pick_node_value(v, name) for k, v in per_node.items()}
         kwargs["epochs"] = epochs[name] if isinstance(epochs, dict) else epochs
@@ -265,7 +265,7 @@ def train_loop(
     values: dict[str, Tensor],
     validate: Callable[[], dict[str, float] | None],
     opt: torch.optim.Optimizer,
-    cbs: list[Callback],
+    callbacks: Sequence[Callback],
     *,
     epochs: int,
     batch_size: int,
@@ -285,7 +285,7 @@ def train_loop(
         penalized = _list_penalized_modules(nodes)
         for nd in nodes:
             nd.history.pop("best_epoch", None)
-        for cb in cbs:
+        for cb in callbacks:
             cb.on_fit_begin(target, opt)
         for epoch in range(1, epochs + 1):
             target.train()
@@ -293,7 +293,7 @@ def train_loop(
             target.eval()
             val = validate()
             _record_history(nodes, train, val)
-            stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
+            stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in callbacks]
             stop = any(stops)
             for nd in nodes:
                 nd.history["lr"].append(_read_learning_rates(opt))
@@ -308,7 +308,7 @@ def train_loop(
             )
             if stop:
                 break
-        for cb in cbs:
+        for cb in callbacks:
             cb.on_fit_end(target, opt)
         for nd in nodes:
             nd._recenter(values)
@@ -493,8 +493,8 @@ class FitMixin:
         """
         names = [
             name
-            for name, node_spec in self.spec.items()
-            if any(isinstance(t, VaryingCoefficient) for t in node_spec.terms)
+            for name, nd in self.nodes.items()
+            if any(isinstance(m, VaryingCoefficientModule) for m in nd.shifts.values())
         ]
         if not names:
             raise ValueError("the flow has no VC term to warm-start")
@@ -513,7 +513,7 @@ class FitMixin:
         seed: int | None = None,
         marginal_init: bool = False,
         optimizer: Callable[[Node], torch.optim.Optimizer] | dict | None = None,
-        callbacks: list[Callback] | dict = (),
+        callbacks: Sequence[Callback] | dict = (),
         n_jobs: int = 1,
     ) -> CausalFlowDAG:
         """Fit every node by maximum likelihood, node by node.
@@ -571,7 +571,7 @@ class FitMixin:
             a dict of factories or optimizer instances by node name. The
             default (None) is ``Adam(lr=1e-2)``. One optimizer instance
             cannot serve every node, so the dict holds the instances.
-        callbacks : list[Callback] | dict, optional
+        callbacks : Sequence[Callback] | dict, optional
             The callbacks of every node, or a dict of lists by node name, by
             default none, as in [`Node.fit`][tramdag.nodes.Node.fit]. A shared
             shipped callback
@@ -605,8 +605,8 @@ class FitMixin:
             If a frame lacks a node column, a dict ``epochs`` lacks a node, or
             a dict key names no node.
         ValueError
-            See [`Node.fit`][tramdag.nodes.Node.fit]. Every frame and every
-            node's callbacks are checked before the first node fits. Also if
+            See [`Node.fit`][tramdag.nodes.Node.fit]. Every frame is checked
+            before the first node fits. Also if
             a node gets both a ``learning_rate`` and an ``optimizer``.
         """
         if isinstance(optimizer, torch.optim.Optimizer):
@@ -638,9 +638,11 @@ class FitMixin:
             ),
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
-        later = [n for n in self.order if self.nodes[n]._list_side_columns()]
-        if validation_data is None:
-            later = []
+        later = (
+            []
+            if validation_data is None
+            else [n for n in self.order if self.nodes[n]._list_side_columns()]
+        )
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
             jobs[name]["validation_data"] = self._replace_side_columns(
@@ -684,8 +686,8 @@ class FitMixin:
     def _replace_side_columns(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
         """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
-        cols = dict.fromkeys([*nd.parents, *self._list_query_side_columns(nd)])
-        live = self._gather_side_columns(nd, self._tensorize(df, list(cols)), len(df))
+        cols = dict.fromkeys([*nd.parents, *self._list_query_columns(nd)])
+        live = self._gather_node_inputs(nd, self._tensorize(df, list(cols)), len(df))
         return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
 
     def fit_jointly(
@@ -703,7 +705,7 @@ class FitMixin:
         optimizer: torch.optim.Optimizer
         | Callable[[CausalFlowDAG], torch.optim.Optimizer]
         | None = None,
-        callbacks: list[Callback] = (),
+        callbacks: Sequence[Callback] = (),
     ) -> CausalFlowDAG:
         """Fit all nodes together: one optimizer, one minibatch loop.
 
@@ -747,7 +749,7 @@ class FitMixin:
             A torch optimizer over ``flow.parameters()``, or a factory
             ``f(flow) -> Optimizer``. The default (None) is
             ``Adam(lr=1e-2)``.
-        callbacks : list[Callback], optional
+        callbacks : Sequence[Callback], optional
             As in [`Node.fit`][tramdag.nodes.Node.fit], but every hook gets
             the flow instead of a node. ``EarlyStopping`` then tracks the
             summed validation NLL and restores the whole flow.

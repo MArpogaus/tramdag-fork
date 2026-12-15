@@ -191,7 +191,7 @@ def test_do_recomputes_centered_regressor(confounded):
     e = flow.pmf(fresh, "T")[:, 1]
     with torch.no_grad():
         _, s_live = nd.theta_shift(
-            feats | flow._gather_side_columns(nd, vals, len(fresh)), len(fresh)
+            feats | flow._gather_node_inputs(nd, vals, len(fresh)), len(fresh)
         )
         _, s_zero = nd.theta_shift(feats | {"ps": torch.zeros(len(fresh))}, len(fresh))
     np.testing.assert_allclose((s_live - s_zero).numpy(), -beta * e, atol=1e-5)

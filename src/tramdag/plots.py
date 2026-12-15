@@ -230,12 +230,12 @@ def _trace_arc(p0, p1, bulge: float, t) -> np.ndarray:
     The arc is matplotlib's ``arc3``, a quadratic Bezier curve whose midpoint
     lies ``bulge`` off the chord's midpoint.
     """
-    p0, p2 = np.array(p0), np.array(p1)
-    d = p2 - p0
+    p0, p1 = np.array(p0), np.array(p1)
+    d = p1 - p0
     normal = np.array([-d[1], d[0]]) / np.hypot(*d)
-    control = (p0 + p2) / 2 + 2 * bulge * normal
+    control = (p0 + p1) / 2 + 2 * bulge * normal
     t = np.asarray(t, dtype=float)[:, None]
-    return (1 - t) ** 2 * p0 + 2 * t * (1 - t) * control + t**2 * p2
+    return (1 - t) ** 2 * p0 + 2 * t * (1 - t) * control + t**2 * p1
 
 
 def _detect_hit(spec, pos, pts, scale: float, skip=()) -> bool:
@@ -756,7 +756,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title="training"):
     path : str | Path | None, optional
         Save the figure here (150 dpi) after drawing, by default None (not
         saved).
-    title : str | None, optional
+    title : str, optional
         Axes title, by default ``"training"``.
 
     Returns

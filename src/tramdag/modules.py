@@ -140,7 +140,7 @@ def intercept_module(
 class _InputTransform(nn.Module):
     """One term's frozen network-input transform, one method per column.
 
-    ``calibrate`` takes the statistics from the training rows once:
+    ``set_stats`` freezes the statistics from the training rows once:
     ``"minmax"`` freezes per-column lo/hi, ``"standardize"`` mean/std, and a
     callable keeps the raw training column and is applied per batch as
     ``fn(x, train)``, so train statistics inside the callable are always the
@@ -344,9 +344,9 @@ class ShiftModule(TermModule, ABC):
     def forward(self, feats: dict) -> Tensor:
         """Give this term's contribution to the node's shift, shape ``(n,)``.
 
-        ``feats`` holds the node's encoded parents plus this term's side
-        columns (frozen from the data frame during training, injected live
-        by the flow at query time).
+        ``feats`` holds the node's encoded parents, its raw sources and this
+        term's side columns (frozen from the data frame during training,
+        injected live by the flow at query time).
         """
 
     def post_init(self) -> None:
@@ -368,7 +368,9 @@ class ShiftModule(TermModule, ABC):
     def score_columns(self, feats: dict, dlds) -> dict:
         """Give the per-observation score columns of this term's coefficients.
 
-        Empty for a term with no interpretable coefficient (``CS``).
+        ``dlds`` is the derivative of each row's log-likelihood with respect to
+        the node's total shift, shape ``(n,)``. Empty for a term with no
+        interpretable coefficient (``CS``).
         """
         return {}
 
@@ -524,7 +526,7 @@ class LinearShiftModule(ShiftModule):
     def __init__(self, term: Term, schema: dict[str, str | int]):
         super().__init__(term)
         self.fc = nn.Linear(feat_width(schema, self.parents), 1, bias=False)
-        self.ordinal = schema[self.parents[0]] != "continuous"
+        self.parent_is_ord = schema[self.parents[0]] != "continuous"
 
     @property
     def weight(self) -> Tensor:
@@ -547,7 +549,7 @@ class LinearShiftModule(ShiftModule):
         """
         (parent,) = self.parents
         psi = (dlds.unsqueeze(1) * feats[parent]).cpu().numpy()
-        if self.ordinal:
+        if self.parent_is_ord:
             return {f"{parent}[{k}]": psi[:, k] for k in range(psi.shape[1])}
         return {self.key: psi[:, 0]}
 

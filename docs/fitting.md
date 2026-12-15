@@ -64,9 +64,9 @@ the final weights unless a callback restores others. The
 - **Epochs.** `epochs` has no default. A fixed budget under-spends on one
   workload and wastes on the next, so every caller states its own.
 - **Per-node arguments.** `epochs`, `learning_rate`, `optimizer` and
-  `callbacks` take one value for every node or a dict by node name. A
-  missing name gets the default; for `epochs` it raises. A
-  `collections.defaultdict` gives its own fallback.
+  `callbacks` take one value for every node or a dict by node name; a
+  `callbacks` dict holds one list per node. A missing name gets the default;
+  for `epochs` it raises. A `collections.defaultdict` gives its own fallback.
 - **Shuffle.** Every node shuffles its rows from the fit's `seed=`. So a
   node fits as `Node.fit` with that seed, and `fit_jointly` sees the same
   row order. The seed also keys the random draws of the networks, such as

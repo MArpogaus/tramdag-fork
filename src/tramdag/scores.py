@@ -1,4 +1,4 @@
-r"""The helpers of the scores and of the effect-modifier scan.
+r"""The score derivative, the scan candidates and the scan p-value.
 
 The scores $\psi_i = \partial \ell_i / \partial \beta$ are analytic: every shift
 coefficient enters the latent additively, so

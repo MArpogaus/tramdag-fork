@@ -350,10 +350,10 @@ class ReadoutsMixin:
             If the node has no ``LS`` or ``VC`` term.
         """
         nd = self._find_node(node)
-        needed = [*nd.parents, node, *self._list_query_side_columns(nd)]
+        needed = [*nd.parents, node, *self._list_query_columns(nd)]
         values = self._tensorize(df, needed)
         feats = nd.features(values)
-        feats |= self._gather_side_columns(nd, values, len(df))
+        feats |= self._gather_node_inputs(nd, values, len(df))
         dlds = compute_dl_ds(nd, feats, values[node])
 
         cols: dict[str, np.ndarray] = {}
