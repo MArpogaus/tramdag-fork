@@ -39,6 +39,8 @@ from tramdag.modules import ShiftModule
 from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
+CALLS = []
+
 FITS = {
     "fit": lambda f, df: f.fit(df, epochs=3, batch_size=100, seed=0),
     "fit_jointly": lambda f, df: f.fit_jointly(df, epochs=3, batch_size=100, seed=0),
@@ -521,7 +523,7 @@ def test_sources_reach_the_net_in_the_order_written():
     flow = CausalFlowDAG(spec, seed=0)
     shift = flow.nodes["y"].shifts["c2+c1"]
     feats = _tensors(df[["c1", "c2"]], ["c1", "c2"])
-    got = shift(feats)
+    got = shift(flow._represent(feats, ["c1", "c2"]))
     np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
 
 
@@ -548,12 +550,41 @@ def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
     node = flow.nodes["y"]
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
-    shift(node.features(feats) | {"c": feats["c"]})
+    shift(node.term_inputs(shift, feats, flow._represent(feats, ["x", "c"])))
     assert tuple(shift.input_transform.cols) == ("x",)
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
     np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))
     np.testing.assert_allclose(c, cv.view(-1, 1, 1).expand(-1, 2, 2))
+
+
+def test_a_source_read_by_two_nodes_loads_once_per_batch():
+    """A joint fit and a query load a source once per batch for all readers;
+    a per-node fit loads it once per batch of each reading node.
+    """
+    df = _frame().assign(z=lambda d: d["c"] + d["x"])
+    spec = {
+        "c": CountingSourceNode(),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+        "z": ContinuousNode(CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    CALLS.clear()
+    flow.fit_jointly(df, epochs=2, batch_size=100, seed=0)
+    assert CALLS == [100] * 6
+    CALLS.clear()
+    flow.fit(df, epochs=1, batch_size=100, seed=0)
+    assert CALLS == [100] * 6
+    for query in (
+        lambda: flow.log_prob(df),
+        lambda: flow.nll(df),
+        lambda: flow.abduct(df),
+        lambda: flow.sample(sources=df),
+    ):
+        CALLS.clear()
+        query()
+        assert CALLS == [300]
 
 
 # %% public classes --------------------------------------------------------------------
@@ -562,6 +593,15 @@ class ColumnSourceNode(SourceNode):
 
     def load(self, x):
         """Give ``x``."""
+        return x
+
+
+class CountingSourceNode(ColumnSourceNode):
+    """Give the source column and record the number of IDs of each call."""
+
+    def load(self, x):
+        """Give ``x``; append its row count to ``CALLS``."""
+        CALLS.append(len(x))
         return x
 
 

@@ -103,7 +103,9 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
 methods `log_prob`, `sample`, `abduct` and `marginal_theta`
-([architecture.md](architecture.md#node-kinds)). The shared helpers (`encode`,
+([architecture.md](architecture.md#node-kinds)). `represent` gives the
+node's column as the networks of its children read it, and `term_inputs`
+gives each term its view of a batch. The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
 both the node and the flow.
 
@@ -116,8 +118,10 @@ the helpers of this module. The flow's
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `train_loop` with `Node.fit`. The mechanics are in
-[fitting.md](fitting.md).
+one loop; it shares `train_loop` with `Node.fit`. `represent` assembles the
+network inputs of a batch: one representation per column and one `load` per
+source, whatever the number of terms and nodes that read it. The mechanics
+are in [fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 

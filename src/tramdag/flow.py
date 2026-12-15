@@ -17,14 +17,13 @@ import pandas as pd
 import torch
 from torch import Tensor, nn
 
-from .fitting import FitMixin, seeded
+from .fitting import FitMixin, represent, seeded
 from .modules import LinearShiftModule
 from .networks import MLP
 from .nodes import (
     Node,
     check_columns,
     check_level_values,
-    encode,
     schema_entry,
     tensorize,
     write_checkpoint,
@@ -162,6 +161,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 for name in self.order
             }
         )
+        for nd in self.nodes.values():
+            nd.parent_nodes = {p: self.nodes[p] for p in nd.parents}
         self.meta: dict = {}
         self.to(device)
 
@@ -286,39 +287,56 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             if nd.kind == "ordinal":
                 check_level_values(name, [value], nd.entry)
 
-    def _encode_features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
-        return {
-            name: encode(v, self.nodes[name].entry)
-            for name, v in values.items()
-            if name in self.nodes
-        }
+    def _represent(
+        self, values: dict[str, Tensor], names: list[str] | tuple[str, ...]
+    ) -> dict[str, Tensor]:
+        """Give the representation of each named node and the load of each source.
+
+        Each column is read once, however many nodes read it.
+        """
+        readers = {c: self.nodes[c].represent for c in names if c in self.nodes}
+        sources = {c: self.sources[c] for c in names if c in self.sources}
+        return represent(values, readers, sources)
+
+    def _list_input_names(self, nodes: list[Node]) -> list[str]:
+        """Name the columns that the networks of ``nodes`` read in a query.
+
+        These are the parents, the sources, and the inputs of the live side
+        columns ([`_list_query_columns`][]).
+        """
+        return list(
+            dict.fromkeys(
+                c for nd in nodes for c in (*nd.parents, *self._list_query_columns(nd))
+            )
+        )
 
     def _evaluate_theta_shift(
-        self, nd: Node, feats: dict[str, Tensor], values: dict[str, Tensor], n: int
+        self, nd: Node, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
     ) -> tuple[Tensor, Tensor]:
         """Evaluate one node's transform parameters and shift.
 
-        The sources and the side columns join ``feats`` here. ``feats`` holds
-        the encoded parents, which a caller that loops over the nodes encodes
-        once for all of them.
+        The side columns join ``values`` here. ``reps`` holds the network
+        inputs, which a caller that loops over the nodes reads once for all
+        of them.
         """
-        return nd.theta_shift(feats | self._gather_node_inputs(nd, values, n), n)
+        values = values | self._gather_side_columns(nd, values, reps, n)
+        return nd.theta_shift(values, reps, n)
 
-    def _gather_node_inputs(
-        self, nd: Node, values: dict[str, Tensor], n: int
+    def _gather_side_columns(
+        self, nd: Node, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
     ) -> dict[str, Tensor]:
-        """Give the node's sources and its side columns, frozen or live.
+        """Give the node's side columns, frozen or live.
 
         Training frames carry the side columns as ordinary columns; queries
         recompute them from the fitted flow (``TermModule._compute_live_side``).
         """
-        out = {c: values[c] for c in nd.context}
+        out = {}
         for m in nd._list_term_modules():
             cols = m._list_side_columns()
             if all(c in values for c in cols):
                 out.update({c: values[c] for c in cols})
             else:
-                out.update(m._compute_live_side(self, values, n))
+                out.update(m._compute_live_side(self, values, reps, n))
         return out
 
     def _list_query_columns(self, nd: Node) -> list[str]:
@@ -335,7 +353,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
     @torch.no_grad()
     def _compute_propensity(
-        self, nd: Node, values: dict[str, Tensor], n: int
+        self, nd: Node, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
     ) -> Tensor:
         r"""Give $P(\text{node} = 1 \mid \mathrm{pa})$ for a binary ordinal treatment.
 
@@ -343,7 +361,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         $\sigma(s - \vartheta_0)$. The spec refuses chained centering, so a
         treatment node has no side column.
         """
-        theta, shift = self._evaluate_theta_shift(nd, nd.features(values), values, n)
+        theta, shift = self._evaluate_theta_shift(nd, values, reps, n)
         return torch.sigmoid(shift - theta[:, 0])
 
     def _evaluate_conditional(
@@ -369,7 +387,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         df = df.assign(**do)
         n = len(df)
         values = self._tensorize(df, columns)
-        return self._evaluate_theta_shift(nd, nd.features(values), values, n)
+        reps = self._represent(values, columns)
+        return self._evaluate_theta_shift(nd, values, reps, n)
 
     def _calibrate(
         self,
@@ -421,13 +440,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         dict[str, Tensor]
             One log-likelihood tensor per node, each shape ``(n,)``.
         """
-        feats = self._encode_features(values)
         n = next(iter(values.values())).shape[0]
+        nds = [self.nodes[name] for name in (self.order if nodes is None else nodes)]
+        reps = self._represent(values, self._list_input_names(nds))
         out = {}
-        for name in self.order if nodes is None else nodes:
-            nd = self.nodes[name]
-            theta, shift = self._evaluate_theta_shift(nd, feats, values, n)
-            out[name] = nd.log_prob(theta, shift, values[name])
+        for nd in nds:
+            theta, shift = self._evaluate_theta_shift(nd, values, reps, n)
+            out[nd.name] = nd.log_prob(theta, shift, values[nd.name])
         return out
 
     @torch.no_grad()
@@ -540,16 +559,17 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         do = do or {}
         self._check_do(do)
         n, index, values, u_vals = self._sample_inputs(n, u, seed, sources)
+        reps = self._represent(values, list(self.sources))
         for name in self.order:
+            nd = self.nodes[name]
             if name in do:
                 values[name] = torch.full(
                     (n,), float(do[name]), dtype=self._dtype, device=self.device
                 )
-                continue
-            nd = self.nodes[name]
-            feats = nd.features(values)
-            theta, shift = self._evaluate_theta_shift(nd, feats, values, n)
-            values[name] = nd.sample(theta, shift, u_vals[name])
+            else:
+                theta, shift = self._evaluate_theta_shift(nd, values, reps, n)
+                values[name] = nd.sample(theta, shift, u_vals[name])
+            reps[name] = nd.represent(values[name])
         return self._to_frame({name: values[name] for name in self.order}, index)
 
     def _sample_inputs(
@@ -613,12 +633,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """
         gen = self._make_generator(seed)
         values = self._tensorize(df)
-        feats = self._encode_features(values)
+        reps = self._represent(
+            values, self._list_input_names(list(self.nodes.values()))
+        )
         n = len(df)
         u = {}
         for name in self.order:
             nd = self.nodes[name]
-            theta, shift = self._evaluate_theta_shift(nd, feats, values, n)
+            theta, shift = self._evaluate_theta_shift(nd, values, reps, n)
             u[name] = nd.abduct(theta, shift, values[name], generator=gen)
         return pd.DataFrame({k: v.cpu().numpy() for k, v in u.items()}, index=df.index)
 

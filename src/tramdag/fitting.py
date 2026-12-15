@@ -27,11 +27,12 @@ from torch import Tensor
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
 from .callbacks import Callback
-from .modules import VaryingCoefficientModule
+from .modules import VaryingCoefficientModule, load_source
 
 if TYPE_CHECKING:
     from .flow import CausalFlowDAG
     from .nodes import Node
+    from .sources import SourceNode
 
 
 # %% global variables ------------------------------------------------------------------
@@ -81,6 +82,8 @@ def _list_penalized_modules(nodes: list) -> list:
 def _fit_epoch(
     nodes: list,
     values: dict[str, Tensor],
+    readers: dict[str, Callable[[Tensor], Tensor]],
+    sources: dict[str, SourceNode],
     opt: torch.optim.Optimizer,
     batch_size: int,
     penalized: list,
@@ -89,7 +92,9 @@ def _fit_epoch(
     """One shuffled pass over the rows; give the epoch-mean train NLL per node.
 
     The loss of a step is the sum of the nodes' mean NLLs, so one node is
-    ``Node.fit`` and all nodes are ``fit_jointly``. The mean runs over the
+    ``Node.fit`` and all nodes are ``fit_jointly``. Each batch takes its rows
+    of every column, then the representation of each reader's column and
+    the load of each source, once for all nodes. The mean runs over the
     rows stepped on, not over ``n``. A skipped trailing row would otherwise
     scale the epoch NLL down by 1/n. The penalty joins the loss but not the
     history.
@@ -104,7 +109,8 @@ def _fit_epoch(
             continue
         trained += int(idx.numel())
         batch = {k: v[idx] for k, v in values.items()}
-        nlls = {nd.name: -nd.row_log_prob(batch).mean() for nd in nodes}
+        reps = represent(batch, readers, sources)
+        nlls = {nd.name: -nd.row_log_prob(batch, reps).mean() for nd in nodes}
         loss = sum(nlls.values())
         for m in penalized:
             loss = loss + m.regularizer() / n
@@ -217,6 +223,24 @@ def seeded(seed: int | None, name: str):
         yield
 
 
+def represent(
+    values: dict[str, Tensor],
+    readers: dict[str, Callable[[Tensor], Tensor]],
+    sources: dict[str, SourceNode],
+) -> dict[str, Tensor]:
+    """Give the network inputs of a batch, once per column.
+
+    Each reader gives the representation of its column, for example
+    [`Node.represent`][tramdag.nodes.Node.represent]; each source gives
+    the ``load`` of its ID column.
+    """
+    out = {k: fn(values[k]) for k, fn in readers.items()}
+    return out | {
+        k: load_source(k, source, values[k].view(-1, 1))
+        for k, source in sources.items()
+    }
+
+
 def check_learning_rate(learning_rate, optimizer) -> None:
     """Refuse ``learning_rate=`` together with ``optimizer=``."""
     if learning_rate is not None and optimizer is not None:
@@ -265,6 +289,8 @@ def train_loop(
     label: str,
     nodes: list,
     values: dict[str, Tensor],
+    readers: dict[str, Callable[[Tensor], Tensor]],
+    sources: dict[str, SourceNode],
     validate: Callable[[], dict[str, float] | None],
     opt: torch.optim.Optimizer,
     callbacks: Iterable[Callback],
@@ -277,9 +303,10 @@ def train_loop(
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
-    names it in the progress line. ``validate`` gives the validation NLL per
-    node, or None without validation. Each node's history gets its own
-    entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
+    names it in the progress line. ``readers`` and ``sources`` give the
+    network inputs of each batch ([`represent`][]). ``validate`` gives the
+    validation NLL per node, or None without validation. Each node's history
+    gets its own entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
     torch's global stream for the loop, keyed ``fit/<label>``.
     """
     callbacks = list(callbacks)
@@ -292,7 +319,9 @@ def train_loop(
             cb.on_fit_begin(target, opt)
         for epoch in range(1, epochs + 1):
             target.train()
-            train = _fit_epoch(nodes, values, opt, batch_size, penalized, generator)
+            train = _fit_epoch(
+                nodes, values, readers, sources, opt, batch_size, penalized, generator
+            )
             target.eval()
             val = validate()
             _record_history(nodes, train, val)
@@ -693,7 +722,9 @@ class FitMixin:
         """Give a copy of ``df`` with the node's side columns at their live values."""
         nd = self.nodes[name]
         cols = [*nd.parents, *self._list_query_columns(nd)]
-        live = self._gather_node_inputs(nd, self._tensorize(df, cols), len(df))
+        values = self._tensorize(df, cols)
+        reps = self._represent(values, cols)
+        live = self._gather_side_columns(nd, values, reps, len(df))
         return df.assign(**{c: live[c].cpu().numpy() for c in nd._list_side_columns()})
 
     def fit_jointly(
@@ -789,6 +820,8 @@ class FitMixin:
             "joint",
             nodes,
             values,
+            {name: nd.represent for name, nd in zip(self.order, nodes, strict=True)},
+            self.sources,
             lambda: None if validation_data is None else self.nll(validation_data),
             opt,
             callbacks,

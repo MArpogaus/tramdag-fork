@@ -41,8 +41,18 @@ if TYPE_CHECKING:
 
 
 # %% private functions -----------------------------------------------------------------
-def _load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
-    """Give ``source.load(x)`` for the source ``name``.
+def _build_network(
+    term: Term, schema: dict[str, str | int], parents: tuple[str, ...], n_out: int
+) -> nn.Module:
+    """Build the term's network over ``parents``, ``term.net(n_in, n_out, ...)``."""
+    return term.net(feat_width(schema, parents), n_out, **term.net_kwargs)
+
+
+# %% public functions ------------------------------------------------------------------
+def load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
+    """Give ``source.load(x)`` for the source ``name``, checked.
+
+    ``x`` is the ID column, shape ``(n, 1)``.
 
     Raises
     ------
@@ -68,14 +78,6 @@ def _load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
     return out
 
 
-def _build_network(
-    term: Term, schema: dict[str, str | int], parents: tuple[str, ...], n_out: int
-) -> nn.Module:
-    """Build the term's network over ``parents``, ``term.net(n_in, n_out, ...)``."""
-    return term.net(feat_width(schema, parents), n_out, **term.net_kwargs)
-
-
-# %% public functions ------------------------------------------------------------------
 def column_transforms(
     value, cols: tuple[str, ...], schema: dict[str, str | int]
 ) -> dict[str, object]:
@@ -216,12 +218,16 @@ class TermModule(nn.Module):
     """What every term module shares: input transform, calibration, side columns.
 
     ``context`` maps each source the term's network reads to its
-    ``SourceNode``; none by default. A side column is a frame column that a
-    term reads beyond its parents and sources, such as the propensity of a
-    centered ``VC``. The side-column hooks give none by default.
+    ``SourceNode``; none by default. ``raw_parents`` names the parents
+    that the term reads outside its network, as raw or one-hot columns: the
+    parent of an ``LS`` and the treatment of a ``VC``; none by default. A
+    side column is a frame column that a term reads beyond its parents and
+    sources, such as the propensity of a centered ``VC``. The side-column
+    hooks give none by default.
     """
 
     context: Mapping[str, SourceNode] = MappingProxyType({})
+    raw_parents: tuple[str, ...] = ()
 
     @property
     def input_transform(self):
@@ -251,11 +257,13 @@ class TermModule(nn.Module):
     ) -> tuple[Tensor, list[Tensor]]:
         """Give a network's inputs: the joined parents ``x`` and the sources.
 
-        A parent column with an input transform goes through it, with the
-        statistics frozen at calibration. Without parents ``x`` is ``(n, 0)``.
-        Each source enters as the output of its ``load``. Training and the
-        read-outs read the network inputs here, so a query sees the model that
-        was fitted.
+        ``feats`` holds the representation of each parent and the loaded
+        sources, which the batch assembly builds once per batch. A parent
+        column with an input transform goes through it, with the statistics
+        frozen at calibration. Without parents ``x`` is ``(n, 0)``, in the
+        dtype of the module's parameters, or in torch's default dtype for a
+        module without one. Training and the read-outs read the network
+        inputs here, so a query sees the model that was fitted.
         """
         tr = self.input_transform
         if parents:
@@ -268,11 +276,9 @@ class TermModule(nn.Module):
             )
         else:
             first = feats[next(iter(self.context))]
-            x = first.new_zeros((len(first), 0))
-        return x, [
-            _load_source(c, source, feats[c].view(-1, 1))
-            for c, source in self.context.items()
-        ]
+            dtype = next(self.parameters(), torch.empty(0)).dtype
+            x = torch.zeros((len(first), 0), dtype=dtype, device=first.device)
+        return x, [feats[c] for c in self.context]
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the term's parameters by role; all of them are ``"networks"`` here.
@@ -308,7 +314,7 @@ class TermModule(nn.Module):
     def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
         """Check the side columns of this term in the training frame."""
 
-    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
         """Recompute the side columns from the fitted flow, at query time."""
         return {}
 
@@ -335,6 +341,9 @@ class ShiftModule(TermModule, ABC):
     def __init__(self, term: Term):
         super().__init__()
         self.parents = tuple(term.parents)
+        self.raw_parents = tuple(
+            p for p in term.parents if p not in term.network_parents
+        )
 
     @property
     def key(self) -> str:
@@ -345,9 +354,11 @@ class ShiftModule(TermModule, ABC):
     def forward(self, feats: dict) -> Tensor:
         """Give this term's contribution to the node's shift, shape ``(n,)``.
 
-        ``feats`` holds the node's encoded parents, its raw sources and this
-        term's side columns (frozen from the data frame during training,
-        injected live by the flow at query time).
+        ``feats`` is the term's view of a batch
+        ([`Node.term_inputs`][tramdag.nodes.Node.term_inputs]): the
+        representation of each parent and source, the raw encoding of each
+        of ``raw_parents``, and this term's side columns (frozen from the data
+        frame during training, injected live by the flow at query time).
         """
 
     def post_init(self) -> None:
@@ -366,7 +377,8 @@ class ShiftModule(TermModule, ABC):
     def finalize(self, feats: dict) -> None:
         """Run the term's post-fit step (after the after-fit callbacks).
 
-        ``feats`` holds the node's encoded parents over the training rows.
+        ``feats`` holds the representation of the node's parents over the
+        training rows, without the sources.
         """
 
     def score_columns(self, feats: dict, dlds) -> dict:
@@ -731,7 +743,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def _compute_live_side(self, flow, values: dict, n: int) -> dict:
+    def _compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
         """Give the full-data propensity from the flow's own treatment node.
 
         Detached (no gradient reaches the treatment node from this node's
@@ -741,7 +753,7 @@ class VaryingCoefficientModule(ShiftModule):
         """
         if not self.propensity_col:
             return {}
-        p1 = flow._compute_propensity(flow.nodes[self.key], values, n).detach()
+        p1 = flow._compute_propensity(flow.nodes[self.key], values, reps, n).detach()
         return {self.propensity_col: p1}
 
     def _list_extra_columns(self, flow) -> list[str]:

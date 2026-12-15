@@ -16,6 +16,7 @@ import time
 import warnings
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -30,12 +31,19 @@ from .fitting import (
     compute_newton_step,
     make_optimizer,
     polish_with_newton,
+    represent,
     run_lbfgs,
     seeded,
     split_validation,
     train_loop,
 )
-from .modules import LinearShiftModule, VaryingCoefficientModule, column_transforms
+from .modules import (
+    LinearShiftModule,
+    TermModule,
+    VaryingCoefficientModule,
+    column_transforms,
+)
+from .sources import SourceNode
 from .spec import (
     Intercept,
     LinearShift,
@@ -272,6 +280,10 @@ class Node(nn.Module):
         The sources that the node's terms read, in term order.
     entry : str | int
         The node's schema entry: ``"continuous"`` or its level count.
+    parent_nodes : dict[str, Node]
+        The parent nodes by name, which the flow sets. Each represents its
+        own column for this node's networks ([`represent`][]). A lone node
+        has none and encodes its parents by the schema.
     """
 
     def __init__(
@@ -311,6 +323,7 @@ class Node(nn.Module):
         self.register_buffer("calibrated", torch.tensor(False))
         self.history: dict = {"train": [], "val": [], "val_epoch": [], "lr": []}
         self.meta: dict = {}
+        self.parent_nodes: dict[str, Node] = {}
 
     def _list_term_modules(self) -> tuple[nn.Module, ...]:
         """Give the intercept module, then the shift modules in formula order."""
@@ -325,6 +338,61 @@ class Node(nn.Module):
     def features(self, values: dict[str, Tensor]) -> dict[str, Tensor]:
         """Encode this node's parents out of a raw tensor dict."""
         return {p: encode(values[p], self.schema[p]) for p in self.parents}
+
+    def represent(self, x: Tensor) -> Tensor:
+        """Give the node's column as the networks of its children read it.
+
+        ``x`` is the column, shape ``(n,)``. A continuous node gives it as
+        ``(n, 1)``, an ordinal node one-hot over its levels.
+        """
+        return encode(x, self.entry)
+
+    def _list_readers(self) -> dict[str, Callable[[Tensor], Tensor]]:
+        """Give the representation function of each parent.
+
+        A parent node of the flow represents its own column; a lone node
+        encodes its parents by the schema.
+        """
+        return {
+            p: self.parent_nodes[p].represent
+            if p in self.parent_nodes
+            else partial(encode, entry=self.schema[p])
+            for p in self.parents
+        }
+
+    def _map_sources(self) -> dict[str, SourceNode]:
+        """Give the sources that the node's terms read, by name."""
+        return {c: s for m in self._list_term_modules() for c, s in m.context.items()}
+
+    def term_inputs(
+        self, m: TermModule, values: dict[str, Tensor], reps: dict[str, Tensor]
+    ) -> dict[str, Tensor]:
+        """Give one term module its view of a batch.
+
+        The view holds every entry of ``reps``, the term's side columns from
+        ``values``, and the raw encoding of each of the term's
+        ``raw_parents``, which the term reads outside its network.
+
+        Parameters
+        ----------
+        m : TermModule
+            One term module of this node.
+        values : dict[str, Tensor]
+            The raw columns of the batch, each shape ``(n,)``.
+        reps : dict[str, Tensor]
+            The representation of each parent ([`represent`][]) and the
+            loaded sources.
+
+        Returns
+        -------
+        dict[str, Tensor]
+            The ``feats`` that the term's hooks read.
+        """
+        return (
+            reps
+            | {c: values[c] for c in m._list_side_columns()}
+            | {p: encode(values[p], self.schema[p]) for p in m.raw_parents}
+        )
 
     def tensorize(self, df: pd.DataFrame, cols=None) -> dict[str, Tensor]:
         """DataFrame columns -> one ``(n,)`` tensor each, in the node's dtype.
@@ -462,19 +530,23 @@ class Node(nn.Module):
             return ordinal_marginal_init_theta(counts)
         return self.ut.marginal_init_theta(column)
 
-    def theta_shift(self, feats: dict[str, Tensor], n: int) -> tuple[Tensor, Tensor]:
+    def theta_shift(
+        self, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
+    ) -> tuple[Tensor, Tensor]:
         """Compute the transform parameters and the total shift of the node.
 
         The shifts add in ``order``, plain shifts first and VC last; shifts
-        with the same ``order`` add in formula order.
+        with the same ``order`` add in formula order. Each term reads its
+        view of the batch ([`term_inputs`][]).
 
         Parameters
         ----------
-        feats : dict[str, Tensor]
-            Encoded parent features keyed by parent name, plus the raw
-            sources and the side columns: a centered VC's propensities
-            (frozen from the training frame, injected live by the flow at
-            query time).
+        values : dict[str, Tensor]
+            The raw columns, each shape ``(n,)``: the parents and the side
+            columns, a centered VC's propensities (frozen from the training
+            frame, injected live by the flow at query time).
+        reps : dict[str, Tensor]
+            The representation of each parent and the loaded sources.
         n : int
             Batch size.
 
@@ -484,10 +556,10 @@ class Node(nn.Module):
             The transform parameters, shape ``(n, P)``, and the total
             shift, shape ``(n,)``.
         """
-        theta = self.intercept(feats, n)
+        theta = self.intercept(self.term_inputs(self.intercept, values, reps), n)
         shift = torch.zeros(n, dtype=theta.dtype, device=theta.device)
         for m in sorted(self.shifts.values(), key=lambda m: m.order):
-            shift = shift + m(feats)
+            shift = shift + m(self.term_inputs(m, values, reps))
         return theta, shift
 
     def ls_coefficients(self) -> dict[str, np.ndarray]:
@@ -533,17 +605,19 @@ class Node(nn.Module):
         for m in self._list_term_modules():
             m._check_side_columns(self.name, train_df)
 
-    def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
+    def row_log_prob(
+        self, values: dict[str, Tensor], reps: dict[str, Tensor] | None = None
+    ) -> Tensor:
         """Give ``log p(x | pa)`` per row of already tensorized columns.
 
         ``values`` holds the node's column, its parents' columns, its sources
-        and its side columns, each shape ``(n,)``.
+        and its side columns, each shape ``(n,)``. ``reps`` holds the
+        representation of each parent and the loaded sources; ``None``
+        computes them from ``values``.
         """
-        n = len(values[self.name])
-        feats = self.features(values) | {
-            c: values[c] for c in (*self.context, *self._list_side_columns())
-        }
-        theta, shift = self.theta_shift(feats, n)
+        if reps is None:
+            reps = represent(values, self._list_readers(), self._map_sources())
+        theta, shift = self.theta_shift(values, reps, len(values[self.name]))
         return self.log_prob(theta, shift, values[self.name])
 
     @torch.no_grad()
@@ -695,6 +769,8 @@ class Node(nn.Module):
             self.name,
             [self],
             values,
+            self._list_readers(),
+            self._map_sources(),
             validate,
             opt,
             callbacks,
@@ -711,9 +787,9 @@ class Node(nn.Module):
         A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.
         """
-        feats = self.features(values)
+        reps = represent(values, self._list_readers(), {})
         for m in self.shifts.values():
-            m.finalize(feats)
+            m.finalize(reps)
 
     def fit_classical(
         self,

@@ -84,7 +84,9 @@ class ReadoutsMixin:
                 "instead, whose weights are the level contrasts."
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
-        return term({parent: x.view(-1, 1)}).cpu().numpy().ravel()
+        values = {parent: x}
+        feats = nd.term_inputs(term, values, self._represent(values, [parent]))
+        return term(feats).cpu().numpy().ravel()
 
     def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
         """Find the VC module of ``node`` on the treatment ``t``.
@@ -147,8 +149,8 @@ class ReadoutsMixin:
             node has several VC terms.
         """
         vc = self._find_vc_module(node, t)
-        feats = self._encode_features(self._tensorize(df, vc.mods))
-        return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
+        reps = self._represent(self._tensorize(df, vc.mods), vc.mods)
+        return vc.beta(vc.gather_modifiers(reps), len(df)).cpu().numpy()
 
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
@@ -244,8 +246,9 @@ class ReadoutsMixin:
                 "Its intercept is unconditional, so there is nothing to decompose."
             )
         context = nd.intercept.context
-        values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
-        feats = self._encode_features(values) | {c: values[c] for c in context}
+        cols = [*nd.intercept.ci_parents, *context]
+        values = self._tensorize(df, cols)
+        feats = nd.term_inputs(nd.intercept, values, self._represent(values, cols))
         raws = nd.intercept.split_theta(feats, len(df))
         groups = [(*grp, *context) for grp in nd.intercept.groups]
         means = [raw.mean(dim=0) for raw in raws]
@@ -351,13 +354,13 @@ class ReadoutsMixin:
         nd = self._find_node(node)
         needed = [*nd.parents, node, *self._list_query_columns(nd)]
         values = self._tensorize(df, needed)
-        feats = nd.features(values)
-        feats |= self._gather_node_inputs(nd, values, len(df))
-        dlds = compute_dl_ds(nd, feats, values[node])
+        reps = self._represent(values, self._list_input_names([nd]))
+        values |= self._gather_side_columns(nd, values, reps, len(df))
+        dlds = compute_dl_ds(nd, values, reps, values[node])
 
         cols: dict[str, np.ndarray] = {}
         for m in nd.shifts.values():
-            cols.update(m.score_columns(feats, dlds))
+            cols.update(m.score_columns(nd.term_inputs(m, values, reps), dlds))
         if not cols:
             raise ValueError(
                 f"node {node!r} has no LS or VC terms. Shift scores need "

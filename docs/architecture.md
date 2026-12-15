@@ -91,6 +91,7 @@ classDiagram
     class TermModule {
         <<modules.py, nn.Module>>
         context: the source columns
+        raw_parents: the parents read outside a network
         input_transform / calibrate(train_df)
         _attach_inputs(term, schema, parents)
         _gather_inputs(feats, parents)
@@ -153,12 +154,18 @@ An intercept is an `InterceptModule` subclass with
 `tramdag.Intercept` subclass that names it as `module`. The normalization
 finds the intercept of a formula by `isinstance(term, Intercept)`.
 
-The hooks of a term module have these meanings:
+The hooks of a term module read `feats`, the term's view of a batch.
+`Node.term_inputs` builds it from two dicts. `values` holds the raw columns
+of the batch. `reps` holds the representation of each parent
+(`Node.represent`) and the `load` of each source, which the batch assembly
+(`fitting.represent`) computes once for all terms and nodes. The view holds
+`reps`, the term's side columns, and the raw encoding of each of its
+`raw_parents`: the parent of an `LS` and the treatment of a `VC`.
 
 - `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
   features after the input transform, and one tensor per source.
-- `finalize(feats)` runs after the `on_fit_end` callbacks, on the encoded
-  parents of the training rows.
+- `finalize(feats)` runs after the `on_fit_end` callbacks, on the
+  representation of the parents over the training rows.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
 - A side column is a frame column beyond the parents and sources, such as
   the propensity of a centered `VC`. `_list_side_columns()` names them,
@@ -175,10 +182,11 @@ given input that the spec does not model ([networks.md](networks.md#sources)).
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context
 path, `net(x, *sources)`. The copy maps each source to its `SourceNode`, and
-the term module calls its `load` on the column. So the nodes, the term
+the batch assembly calls its `load` on the column. So the nodes, the term
 modules, the fits and the scores see the context path only. `flow.spec` keeps
 the written form for `save`, the plot and equality. The topological order and
-`to_matrix` leave out the sources.
+`to_matrix` leave out the sources. The constructor also gives each node its
+`parent_nodes`, so the node reads each parent as the parent represents it.
 
 The two modelled node kinds are continuous and ordinal. The maths that
 differs by kind is an if/else in three places.
