@@ -308,7 +308,7 @@ class Node(nn.Module):
                     )
                 self.shifts[m.key] = m
         self.register_buffer("calibrated", torch.tensor(False))
-        self.history: dict = {"train": []}
+        self.history: dict = {"train": [], "val": [], "val_epoch": [], "lr": []}
         self.meta: dict = {}
 
     def _list_term_modules(self) -> tuple[nn.Module, ...]:

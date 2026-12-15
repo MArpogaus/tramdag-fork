@@ -132,8 +132,8 @@ def _record_history(nodes: list, train: dict, val: dict | None) -> None:
     for nd in nodes:
         nd.history["train"].append(train[nd.name])
         if val is not None:
-            nd.history.setdefault("val", []).append(val[nd.name])
-            nd.history.setdefault("val_epoch", []).append(len(nd.history["train"]))
+            nd.history["val"].append(val[nd.name])
+            nd.history["val_epoch"].append(len(nd.history["train"]))
 
 
 def _pick_node_value(arg: str, value, name: str):
@@ -319,7 +319,7 @@ def train_loop(
             _record_history(nodes, train, val)
             stops = [bool(cb.on_epoch_end(target, epoch, opt)) for cb in cbs]
             for nd in nodes:
-                nd.history.setdefault("lr", []).append(_read_learning_rates(opt))
+                nd.history["lr"].append(_read_learning_rates(opt))
             _log_epoch(
                 label,
                 sum(train.values()),
@@ -423,12 +423,12 @@ class FitMixin:
         """
         out = {}
         for key in ("train", "val", "lr"):
-            rows = {name: nd.history.get(key, []) for name, nd in self.nodes.items()}
+            rows = {name: nd.history[key] for name, nd in self.nodes.items()}
             if key == "train" or any(rows.values()):
                 out[key] = _pad_with_last(rows)
         if "val" in out:
             out["val_epoch"] = max(
-                (nd.history.get("val_epoch", []) for nd in self.nodes.values()),
+                (nd.history["val_epoch"] for nd in self.nodes.values()),
                 key=len,
             )
         return out
@@ -455,7 +455,7 @@ class FitMixin:
             h = nd.history
             epochs = range(1, len(h["train"]) + 1)
             best = h.get("best_epoch", len(epochs))
-            val = dict(zip(h.get("val_epoch", []), h.get("val", []), strict=True))
+            val = dict(zip(h["val_epoch"], h["val"], strict=True))
             frame = pd.DataFrame(
                 {
                     "node": name,
@@ -465,7 +465,7 @@ class FitMixin:
                     "best": [e == best for e in epochs],
                 }
             )
-            lr = pd.DataFrame(h.get("lr", [])).rename(columns="lr[{}]".format)
+            lr = pd.DataFrame(h["lr"]).rename(columns="lr[{}]".format)
             frames.append(pd.concat([frame, lr], axis=1))
         return pd.concat(frames, ignore_index=True)
 
