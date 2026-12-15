@@ -102,7 +102,7 @@ spec = {
 }
 flow = CausalFlowDAG(spec, seed=0)
 print(flow.sources)
-plot_dag(flow)
+plot_dag(flow.spec)
 plt.show()
 
 # %% [markdown]

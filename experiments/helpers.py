@@ -36,7 +36,7 @@ def framework_figures(flow: CausalFlowDAG, df, out: Path, figs: dict, seed) -> l
     the file names, in report order.
     """
     names = ["dag.png", "training.png", "marginals.png"]
-    plot_dag(flow, path=out / "plots" / names[0], title=figs[names[0]]["title"])
+    plot_dag(flow.spec, path=out / "plots" / names[0], title=figs[names[0]]["title"])
     plot_training(flow, path=out / "plots" / names[1], title=figs[names[1]]["title"])
     plot_marginals(
         flow,

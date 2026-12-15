@@ -347,8 +347,8 @@ def _draw_modifier(ax, patches, pos, mod: str, mid, bulge: float, st: dict) -> N
     ax.plot(*mid, "o", ms=3.5, color=style["color"])
 
 
-def _list_dag_edges(spec, modifiers: str) -> tuple[list, list]:
-    """Give the drawn edges and, in ``"edge"`` mode, ``(modifier, treatment edge)``."""
+def _list_dag_edges(spec, modifiers_on_edge: bool) -> tuple[list, list]:
+    """Give the drawn edges and, on edges, the ``(modifier, treatment edge)`` pairs."""
     edges, mods = [], []
     for child, node in spec.items():
         for term in node.terms:
@@ -356,7 +356,7 @@ def _list_dag_edges(spec, modifiers: str) -> tuple[list, list]:
                 (parent, child, EDGE_LABEL.get(tag, tag), joint)
                 for parent, tag, joint in term.cells()
             ]
-            if modifiers == "edge" and term.name == "VC":
+            if modifiers_on_edge and term.name == "VC":
                 treatment = term_edges[0]
                 mods += [(e[0], treatment) for e in term_edges[1:]]
                 term_edges = [treatment]
@@ -513,18 +513,18 @@ def _finish_figure(fig, path, created: bool) -> None:
 
 # %% public functions ------------------------------------------------------------------
 def plot_dag(
-    spec_or_flow,
+    spec: dict,
     *,
     labels: bool = True,
     legend: bool = True,
     node_kind: bool = True,
-    modifiers: str = "edge",
+    modifiers_on_edge: bool = True,
     style=None,
     ax=None,
     path=None,
     title=None,
 ):
-    """Draw the labelled DAG of a spec (or of a fitted flow).
+    """Draw the labelled DAG of a spec; pass ``flow.spec`` for a fitted flow.
 
     Layers run left to right, a node one layer past its parents. Continuous
     nodes are ellipses, ordinal nodes rounded boxes with their level count.
@@ -539,27 +539,23 @@ def plot_dag(
     ``EDGE_STYLE`` draws dotted gray. ``EDGE_LABEL`` maps the ``to_matrix`` tag
     ``VCm`` to the label ``VC modifier``.
 
-    The layout units are ``NODE_H`` for the node height and ``ROW_DY`` for the
-    distance between rows. A new figure measures ``INCH_PER_UNIT`` inches per
-    unit, and the fonts fit it. An edge that skips a layer bends out by
-    ``BULGE`` per skipped layer; between nodes of the middle row, it bends up
-    from an even layer and down from an odd one. Given axes shrink the fonts
-    with the space they have per layout unit. A modifier points at the
-    midpoint of its treatment edge, a position of its own.
+    A new figure takes its size from the layout, and the fonts fit it. Given
+    axes shrink the fonts with the space they have. An edge bends around the
+    nodes it would cross.
 
     Parameters
     ----------
-    spec_or_flow : dict[str, NodeSpec | SourceNode] | CausalFlowDAG
-        The DAG to draw. A flow draws its ``spec``.
+    spec : dict[str, NodeSpec | SourceNode]
+        The DAG to draw.
     labels : bool, optional
         Write the term name on each edge, by default True.
     legend : bool, optional
         Add a legend of the terms used, by default True.
     node_kind : bool, optional
         Write the node kind under each name, by default True.
-    modifiers : str, optional
-        ``"edge"`` (default) points a VC modifier at the midpoint of its
-        treatment edge; ``"node"`` draws it as an edge into the outcome node.
+    modifiers_on_edge : bool, optional
+        Point a VC modifier at the midpoint of its treatment edge, by default
+        True; False draws it as an edge into the outcome node.
     style : str | dict | None, optional
         ``"light"`` (default) or ``"dark"``, or a dict over the light preset
         with any of the keys of ``tramdag.plots.STYLES["light"]``: ``text``,
@@ -585,13 +581,12 @@ def plot_dag(
         If the spec has no node.
     """
     plt = _import_pyplot()
-    spec = getattr(spec_or_flow, "spec", spec_or_flow)
     if not spec:
         raise ValueError("plot_dag needs a spec with at least one node")
     st = _resolve_style(style)
     scale = st["font_scale"]
     pos, layer_dx = _place_nodes(spec, scale)
-    edges, mods = _list_dag_edges(spec, modifiers)
+    edges, mods = _list_dag_edges(spec, modifiers_on_edge)
     bulges = _compute_bulges(spec, pos, layer_dx, edges, scale)
     mod_arcs = []
     for mod, t_edge in mods:
@@ -729,7 +724,7 @@ def plot_marginals(
     return axes
 
 
-def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
+def plot_training(flow, *, stops=False, ax=None, path=None, title="training"):
     """Draw the summed train and validation NLL per epoch.
 
     ``flow.history`` accumulates across ``fit`` calls, so the curves cover
@@ -771,13 +766,9 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
 
     Raises
     ------
-    TypeError
-        If ``stops`` is not a bool.
     ValueError
         If ``flow.history`` is empty.
     """
-    if not isinstance(stops, bool):
-        raise TypeError(f"stops must be a bool, got {stops!r}")
     plt = _import_pyplot()
     hist = flow.history
     if not hist.get("train"):
@@ -802,7 +793,7 @@ def plot_training(flow, *, stops=False, ax=None, path=None, title=None):
     ax.set_xlabel("epoch")
     ax.set_ylabel("NLL")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2, frameon=False)
-    ax.set_title(title or "training", loc="left")
+    ax.set_title(title, loc="left")
     _finish_figure(ax.figure, path, created)
     return ax
 
@@ -813,8 +804,8 @@ def plot_varying_coefficients(
     r"""Draw a VC term's effect $\beta(x)$ along one modifier.
 
     The grid spans ``by`` over its range in ``df``, or its levels for an
-    ordinal ``by``; every other node column is held at an observed median
-    in ``df``, so an ordinal value stays a level. The values come from
+    ordinal ``by``. Every other modifier stays at an observed median in
+    ``df``, so an ordinal value stays a level. The values come from
     [`varying_coefficients`][tramdag.flow.CausalFlowDAG.varying_coefficients],
     on the node's latent scale. A dotted line marks $\beta = 0$.
 
@@ -858,9 +849,12 @@ def plot_varying_coefficients(
         grid = np.unique(df[by])
     else:
         grid = np.linspace(df[by].min(), df[by].max(), 200)
-    nodes = [c for c in flow.order if c in df.columns]
-    medians = {c: df[c].quantile(0.5, interpolation="nearest") for c in nodes}
-    rows = pd.DataFrame({c: np.full(len(grid), m) for c, m in medians.items()})
+    rows = pd.DataFrame(
+        {
+            m: np.full(len(grid), df[m].quantile(0.5, interpolation="nearest"))
+            for m in vc.mods
+        }
+    )
     rows[by] = grid
     beta = flow.varying_coefficients(rows, node, t=t)
     created = ax is None

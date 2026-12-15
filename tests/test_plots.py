@@ -62,11 +62,11 @@ def test_plot_dag_draws_every_node_and_edge():
     assert len(ax.lines) == 1
     legend = {t.get_text() for t in ax.get_legend().get_texts()}
     assert "VC modifier" in legend
-    node_mode = plot_dag(spec, modifiers="node")
+    node_mode = plot_dag(spec, modifiers_on_edge=False)
     assert "VC modifier" in {t.get_text() for t in node_mode.texts}
     assert not node_mode.lines
     flow = CausalFlowDAG(spec, seed=0)
-    ax2 = plot_dag(flow, labels=False, legend=False, title="d")
+    ax2 = plot_dag(flow.spec, labels=False, legend=False, title="d")
     assert ax2.get_title() == "d"
     assert len(ax2.patches) == len(ax.patches)
     assert ax2.get_legend() is None
@@ -115,8 +115,6 @@ def test_marginals_and_training_draw_from_a_fitted_flow(ls_chain, tmp_path):
     flow2 = CausalFlowDAG(spec, seed=0)
     flow2.fit(df, epochs=3, batch_size=100, seed=0)
     assert len(plot_training(flow2).lines) == 1
-    with pytest.raises(TypeError, match="stops"):
-        plot_training(flow, stops={"a": 1})
 
 
 def test_plots_refuse_nothing_to_draw():
@@ -322,7 +320,7 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
     assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
     pos, layer_dx = _place_nodes(spec, 1.0)
-    edges, _ = _list_dag_edges(spec, "edge")
+    edges, _ = _list_dag_edges(spec, True)
     bulges = _compute_bulges(spec, pos, layer_dx, edges, 1.0)
     along = np.linspace(0, 1, 200)
     for edge, bulge in bulges.items():
