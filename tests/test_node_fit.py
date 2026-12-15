@@ -112,12 +112,12 @@ def test_the_flow_history_repeats_a_stopped_nodes_last_entry(ls_chain):
 
 
 @_LINUX
-def test_a_forked_fit_loads_a_callable_transform_and_leaves_eval_mode(ls_chain):
+def test_a_forked_fit_loads_a_callable_scale_and_leaves_eval_mode(ls_chain):
     """The parent takes the workers' state, train columns of any shape included."""
     df = ls_chain["draw"](300, 5)[["x1", "x2"]]
     spec = {
-        "x1": ContinuousNode(),
-        "x2": ContinuousNode(CI("x1", units=[4], input_transform=_scale)),
+        "x1": ContinuousNode(input_scale=_scale),
+        "x2": ContinuousNode(CI("x1", units=[4])),
     }
     flow = CausalFlowDAG(spec, seed=0).fit(
         df, epochs=2, batch_size=128, n_jobs=2, seed=0

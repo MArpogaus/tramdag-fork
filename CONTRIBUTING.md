@@ -67,8 +67,8 @@ you change anything in `src/tramdag/`.
 Four implementation conventions are easy to get wrong, and tests pin each:
 
 - the latent-scale signs ([`docs/notation.md`](docs/notation.md));
-- the raw continuous against one-hot ordinal parent encoding
-  ([`docs/model.md`](docs/model.md));
+- the parent encoding: continuous raw or through its node's `input_scale`,
+  ordinal one-hot ([`docs/model.md`](docs/model.md));
 - the log-space ordinal likelihood ([`docs/model.md`](docs/model.md));
 - the seeding ([`docs/code-map.md`](docs/code-map.md)).
 

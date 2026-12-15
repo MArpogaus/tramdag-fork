@@ -16,7 +16,9 @@ import numpy as np
 import pandas as pd
 import torch
 
+from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
+from .nodes import encode
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 
 # %% global variables ------------------------------------------------------------------
@@ -84,7 +86,9 @@ class ReadoutsMixin:
                 "instead, whose weights are the level contrasts."
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
-        return term({parent: x.view(-1, 1)}).cpu().numpy().ravel()
+        values = {parent: x}
+        feats = nd.term_inputs(term, values, self._represent(values, [parent]))
+        return term(feats).cpu().numpy().ravel()
 
     def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
         """Find the VC module of ``node`` on the treatment ``t``.
@@ -112,7 +116,12 @@ class ReadoutsMixin:
 
     @torch.no_grad()
     def varying_coefficients(
-        self, df: pd.DataFrame, node: str, *, t: str | None = None
+        self,
+        df: pd.DataFrame,
+        node: str,
+        *,
+        t: str | None = None,
+        batch_size: int | None = None,
     ) -> np.ndarray:
         r"""Evaluate the fitted effect function $\beta(x)$ of a ``VC`` term.
 
@@ -130,6 +139,9 @@ class ReadoutsMixin:
         t : str | None, optional
             Treatment name of the VC term. Optional when the node has
             exactly one VC term.
+        batch_size : int | None, optional
+            Rows per chunk; ``None``, the default, runs all rows at once. The
+            rows of the result do not depend on it.
 
         Returns
         -------
@@ -147,8 +159,12 @@ class ReadoutsMixin:
             node has several VC terms.
         """
         vc = self._find_vc_module(node, t)
-        feats = self._encode_features(self._tensorize(df, vc.mods))
-        return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
+
+        def rows(chunk: dict[str, torch.Tensor], m: int) -> torch.Tensor:
+            return vc.beta(vc.gather_modifiers(self._represent(chunk, vc.mods)), m)
+
+        values = self._tensorize(df, vc.mods)
+        return map_chunks(rows, values, len(df), batch_size).cpu().numpy()
 
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
@@ -192,7 +208,9 @@ class ReadoutsMixin:
         return m
 
     @torch.no_grad()
-    def intercept_contributions(self, df: pd.DataFrame, node: str) -> dict:
+    def intercept_contributions(
+        self, df: pd.DataFrame, node: str, *, batch_size: int | None = None
+    ) -> dict:
         r"""Decompose a complex intercept into mean-centered per-parent parts.
 
         Each network's output over the rows of ``df`` is centered to mean zero
@@ -208,6 +226,8 @@ class ReadoutsMixin:
             the intercept.
         node : str
             Name of a node whose intercept term has parents or sources.
+        batch_size : int | None, optional
+            As in [`varying_coefficients`][].
 
         Returns
         -------
@@ -244,9 +264,13 @@ class ReadoutsMixin:
                 "Its intercept is unconditional, so there is nothing to decompose."
             )
         context = nd.intercept.context
-        values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
-        feats = self._encode_features(values) | {c: values[c] for c in context}
-        raws = nd.intercept.split_theta(feats, len(df))
+        cols = [*nd.intercept.ci_parents, *context]
+
+        def rows(chunk: dict[str, torch.Tensor], m: int) -> tuple:
+            feats = nd.term_inputs(nd.intercept, chunk, self._represent(chunk, cols))
+            return tuple(nd.intercept.split_theta(feats, m))
+
+        raws = map_chunks(rows, self._tensorize(df, cols), len(df), batch_size)
         groups = [(*grp, *context) for grp in nd.intercept.groups]
         means = [raw.mean(dim=0) for raw in raws]
         return {
@@ -261,7 +285,7 @@ class ReadoutsMixin:
     def design_matrix(
         self, df: pd.DataFrame, node: str, *, drop_first: bool = False
     ) -> pd.DataFrame:
-        """Encode a node's parents the way the flow feeds them to its shifts.
+        """Encode a node's parents the way an ``LS`` reads them.
 
         A continuous parent stays raw in one column named after it. An
         ordinal parent becomes one column per level, named
@@ -294,7 +318,8 @@ class ReadoutsMixin:
             If an ordinal parent value is not a level index.
         """
         nd = self._find_node(node)
-        feats = nd.features(self._tensorize(df, nd.parents))
+        values = self._tensorize(df, nd.parents)
+        feats = {p: encode(values[p], nd.schema[p]) for p in nd.parents}
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
             arr = feats[p].cpu().numpy()
@@ -306,7 +331,9 @@ class ReadoutsMixin:
         return pd.DataFrame(cols, index=df.index)
 
     @torch.no_grad()
-    def scores(self, df: pd.DataFrame, node: str) -> pd.DataFrame:
+    def scores(
+        self, df: pd.DataFrame, node: str, *, batch_size: int | None = None
+    ) -> pd.DataFrame:
         r"""Give the scores $\psi_i = \partial \ell_i / \partial \beta$ per observation.
 
         The scores cover every ``LS`` weight and the ``beta0`` of every ``VC``
@@ -320,6 +347,8 @@ class ReadoutsMixin:
             the propensity inputs of centered VC terms.
         node : str
             Name of the node whose coefficients are scored.
+        batch_size : int | None, optional
+            As in [`varying_coefficients`][].
 
         Returns
         -------
@@ -350,14 +379,20 @@ class ReadoutsMixin:
         """
         nd = self._find_node(node)
         needed = [*nd.parents, node, *self._list_query_columns(nd)]
-        values = self._tensorize(df, needed)
-        feats = nd.features(values)
-        feats |= self._gather_node_inputs(nd, values, len(df))
-        dlds = compute_dl_ds(nd, feats, values[node])
+        names = self._list_input_names([nd])
 
-        cols: dict[str, np.ndarray] = {}
-        for m in nd.shifts.values():
-            cols.update(m.score_columns(feats, dlds))
+        def rows(chunk: dict[str, torch.Tensor], n: int) -> dict[str, torch.Tensor]:
+            reps = self._represent(chunk, names)
+            chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
+            dlds = compute_dl_ds(nd, chunk, reps, chunk[node])
+            out = {}
+            for m in nd.shifts.values():
+                out |= m.score_columns(nd.term_inputs(m, chunk, reps), dlds)
+            return {k: torch.as_tensor(v) for k, v in out.items()}
+
+        values = self._tensorize(df, needed)
+        joined = map_chunks(rows, values, len(df), batch_size)
+        cols = {k: v.numpy() for k, v in joined.items()}
         if not cols:
             raise ValueError(
                 f"node {node!r} has no LS or VC terms. Shift scores need "
@@ -374,6 +409,7 @@ class ReadoutsMixin:
         t: str,
         candidates: list[str] | None = None,
         column: str | None = None,
+        batch_size: int | None = None,
     ) -> pd.DataFrame:
         r"""Scan the ``t``-coefficient scores for effect-modifier drift.
 
@@ -404,6 +440,8 @@ class ReadoutsMixin:
             Score column to scan, overriding the ``t``-derived choice. This is the
             way to scan one level contrast of a multi-level ordinal
             treatment (e.g. ``"t[2]"``), which has no single default column.
+        batch_size : int | None, optional
+            As in [`scores`][tramdag.flow.CausalFlowDAG.scores].
 
         Returns
         -------
@@ -419,7 +457,7 @@ class ReadoutsMixin:
         ValueError
             If the score column is constant.
         """
-        psi_df = self.scores(df, node)
+        psi_df = self.scores(df, node, batch_size=batch_size)
         if column is not None:
             if column not in psi_df.columns:
                 raise KeyError(

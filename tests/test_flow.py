@@ -373,7 +373,8 @@ def test_zero_shift_networks_zeroes_only_the_cs_output_layers(init):
         assert torch.equal(v, torch.zeros_like(v) if k in out else base[k]), k
     df = pd.DataFrame({"x0": [-1.0, 0.5, 2.0], "x1": [0.3, -2.0, 1.0]})
     x2 = zeroed.nodes["x2"]
-    _, shift = x2.theta_shift(x2.features(x2.tensorize(df, ["x0", "x1"])), 3)
+    values = x2.tensorize(df, ["x0", "x1"])
+    _, shift = x2.theta_shift(values, zeroed._represent(values, ["x0", "x1"]), 3)
     assert torch.equal(shift, torch.zeros(3))
 
 

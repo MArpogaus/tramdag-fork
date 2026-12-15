@@ -11,17 +11,17 @@ framework code.
 graph TD
     subgraph data["spec"]
         spec["spec.py<br/>DSL: Term + one subclass per term<br/>(Intercept LinearShift ComplexShift<br/>VaryingCoefficient = I LS CS VC),<br/>each holding its module class;<br/>nodes, normalization, topological sort, (de)serialization"]
-        sources["sources.py<br/>SourceNode: a given input,<br/>ImageSourceNode"]
+        sources["sources.py<br/>SourceNode: a given input<br/>and its loader, load_npy,<br/>load_source"]
     end
     subgraph torch["torch modules"]
-        modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width, _InputTransform;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
+        modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
+        nodes["nodes.py<br/>Node: intercept + shifts,<br/>input scale, represent,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
-        fitting["fitting.py<br/>train_loop (Adam loop, callbacks),<br/>Newton polish, seeded;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
+        fitting["fitting.py<br/>train_loop (Adam loop, callbacks),<br/>batch assembly, DataLoader of the sources,<br/>map_chunks, Newton polish, seeded;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
         readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, intercept_contributions,<br/>design_matrix, shift_curve,<br/>scores, effect_modifier_scan"]
         scores["scores.py<br/>compute_dl_ds, CRIT_5PCT,<br/>list_default_candidates,<br/>sup_bb_pvalue"]
     end
@@ -46,7 +46,11 @@ graph TD
     flow --> readouts
     fitting --> callbacks
     fitting --> modules
+    fitting --> sources
+    nodes --> sources
     readouts --> modules
+    readouts --> nodes
+    readouts --> fitting
     readouts --> scores
     scores --> transforms
     plots --> spec
@@ -68,7 +72,7 @@ classDiagram
         name: class attribute, the wire key
         module: class attribute, the module class
         parents
-        __init__(*parents, net=None, input_transform=None, **net_kwargs):
+        __init__(*parents, net=None, **net_kwargs):
             the parents, and the network of a term that gives net;
             without net it refuses network keywords
         options: each subclass's keyword arguments, assigned to self
@@ -76,10 +80,10 @@ classDiagram
         check(name, spec)
         edge_parents
         network_parents: all parents if the term has a net
-        acting_options(ordinal, schema)
+        acting_options(ordinal)
         reads_sources
         context: the resolved source parents
-        net / input_transform: None by default
+        net: None by default
         cells()
         classical
         from_serialized(): spreads net_kwargs into keywords
@@ -91,15 +95,14 @@ classDiagram
     class TermModule {
         <<modules.py, nn.Module>>
         context: the source columns
-        input_transform / calibrate(train_df)
-        _attach_inputs(term, schema, parents)
+        raw_parents: the parents read outside a network
         _gather_inputs(feats, parents)
         parameter_groups()
         side columns: _list_side_columns(), _check_side_columns(node_name, df),
             _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
-        __init__(term): sets parents
+        __init__(term): sets parents and raw_parents
         key: parents and sources, joined by +
         order
         forward(feats): the shift
@@ -136,16 +139,16 @@ one of two paths. A shift is
 
 - a `ShiftModule` subclass with `__init__(term, schema)`, which calls
   `super().__init__(term)` and builds the network from the parent schema.
-  It calls `_attach_inputs(term, schema, parents)` to read its sources and
-  its input transform. The subclass defines `forward(feats)`;
+  A term that reads sources sets `self.context = dict(term.context)`. The
+  subclass defines `forward(feats)`;
 - a `tramdag.Term` subclass with `name` and `module` as class attributes
   (`__init_subclass__` refuses one without). Its options are the keyword
   arguments of its `__init__`, assigned to `self` after
   `super().__init__(*parents)`; its rules are the checks after that, plus
-  `check` and `edge_parents`. A term with a network takes `net`,
-  `input_transform` and the network keywords as `**net_kwargs`, and passes
-  them to `super().__init__`. It then reads every parent through the network
-  (`network_parents`), unless it overrides that. A term with
+  `check` and `edge_parents`. A term with a network takes `net` and the
+  network keywords as `**net_kwargs`, and passes them to `super().__init__`.
+  It then reads every parent through the network (`network_parents`),
+  unless it overrides that. A term with
   `reads_sources = True` can name a source as a parent.
 
 An intercept is an `InterceptModule` subclass with
@@ -153,12 +156,20 @@ An intercept is an `InterceptModule` subclass with
 `tramdag.Intercept` subclass that names it as `module`. The normalization
 finds the intercept of a formula by `isinstance(term, Intercept)`.
 
-The hooks of a term module have these meanings:
+The hooks of a term module read `feats`, the term's view of a batch.
+`Node.term_inputs` builds it from two dicts. `values` holds the raw columns
+of the batch. `reps` holds the representation of each parent
+(`Node.represent`) and the `load` of each source. The batch assembly
+(`fitting.assemble_inputs`) computes `reps` once per batch for all terms
+of a node, and for all nodes in `fit_jointly` and in a query.
+The view holds `reps` and the term's side columns. It also holds the raw
+encoding of each of the term's `raw_parents`: the parent of an `LS` and the
+treatment of a `VC`.
 
 - `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
-  features after the input transform, and one tensor per source.
-- `finalize(feats)` runs after the `on_fit_end` callbacks, on the encoded
-  parents of the training rows.
+  representations, and one tensor per source.
+- `finalize(feats)` runs after the `on_fit_end` callbacks, on the term's
+  view of the training rows, without the sources.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
 - A side column is a frame column beyond the parents and sources, such as
   the propensity of a centered `VC`. `_list_side_columns()` names them,
@@ -169,16 +180,18 @@ The hooks of a term module have these meanings:
 ## Node kinds
 
 A spec holds two families of entries. The modelled nodes are
-`ContinuousNode` and `OrdinalNode`. A source is a `SourceNode` subclass, a
-given input that the spec does not model ([networks.md](networks.md#sources)).
+`ContinuousNode` and `OrdinalNode`. A source is a `SourceNode` with its
+loader, a given input that the spec does not model
+([networks.md](networks.md#sources)).
 
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context
 path, `net(x, *sources)`. The copy maps each source to its `SourceNode`, and
-the term module calls its `load` on the column. So the nodes, the term
+the batch assembly calls its `load` on the column. So the nodes, the term
 modules, the fits and the scores see the context path only. `flow.spec` keeps
 the written form for `save`, the plot and equality. The topological order and
-`to_matrix` leave out the sources.
+`to_matrix` leave out the sources. The constructor also gives each node its
+`parent_nodes`, so the node reads each parent as the parent represents it.
 
 The two modelled node kinds are continuous and ordinal. The maths that
 differs by kind is an if/else in three places.

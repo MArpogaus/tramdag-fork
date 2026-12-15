@@ -16,7 +16,17 @@ import torch
 import yaml
 from torch import nn
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, I, ImageSourceNode
+from tramdag import (
+    CI,
+    CS,
+    LS,
+    VC,
+    CausalFlowDAG,
+    ContinuousNode,
+    I,
+    SourceNode,
+    load_npy,
+)
 from tramdag.networks import ACTIVATIONS, CNN, MLP
 from tramdag.spec import spec_from_dict, spec_to_dict
 
@@ -32,7 +42,7 @@ def test_cnn_recovers_a_known_image_shift(tmp_path):
     np.save(tmp_path / "images.npy", images.astype(np.float32))
     g = 1.5 * images.mean(axis=(1, 2))
     spec = {
-        "img_id": ImageSourceNode(tmp_path / "images.npy"),
+        "img_id": SourceNode(load_npy(tmp_path / "images.npy")),
         "age": ContinuousNode(),
         "y": ContinuousNode(LS("age") + CS("img_id", net=CNN)),
     }

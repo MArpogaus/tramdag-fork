@@ -15,8 +15,8 @@
 # # An image shift: an image source read by a CNN
 #
 # A source is a given input outside the DAG. Here each row has an image, and
-# the column `img_id` holds its integer ID. The source `ImageSourceNode` maps
-# the ID to the image, and the shipped `CNN` gives the shift of the outcome.
+# the column `img_id` holds its integer ID. The loader of the source maps the
+# ID to the image, and the shipped `CNN` gives the shift of the outcome.
 # [`docs/networks.md`](../docs/networks.md) holds the rules of sources and
 # the contract of the network.
 #
@@ -25,6 +25,7 @@
 
 # %%
 import tempfile
+from functools import partial
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -38,8 +39,8 @@ from tramdag import (
     LS,
     CausalFlowDAG,
     ContinuousNode,
-    ImageSourceNode,
     SourceNode,
+    load_npy,
     plot_dag,
     plot_marginals,
 )
@@ -82,9 +83,10 @@ train.head()
 # %% [markdown]
 # ## The source and the network
 #
-# `ImageSourceNode` holds the path of a `.npy` file, not the images, so the
-# spec pickles small. It reads the file at each call, memory-mapped, and
-# gives the images in the dtype and on the device of the ID column.
+# `SourceNode(load=)` takes the loader of the images. `load_npy` gives one
+# that holds the path of a `.npy` file, not the images, so the spec pickles
+# small. It reads the file at each call, memory-mapped, and gives the images
+# in the dtype of the ID column.
 #
 # `CS("img_id", net=CNN)` names the source as a parent. The network gets the
 # node parents `x` and the images, of shape `(n, 8, 8)`. The term has no node
@@ -96,7 +98,7 @@ folder = Path(tempfile.mkdtemp())
 np.save(folder / "images.npy", images)
 
 spec = {
-    "img_id": ImageSourceNode(folder / "images.npy"),
+    "img_id": SourceNode(load_npy(folder / "images.npy")),
     "age": ContinuousNode(),
     "y": ContinuousNode(LS("age") + CS("img_id", net=CNN)),
 }
@@ -108,10 +110,9 @@ plt.show()
 # %% [markdown]
 # ## Fit
 #
-# The fit reads `img_id` from the training frame like any other column. The
-# validation and every query run one batch over all rows
-# ([`docs/fitting.md`](../docs/fitting.md)). With little memory, pass a
-# smaller `validation_data`, as here.
+# The fit reads `img_id` from the training frame like any other column. Each
+# batch loads its images once, and the validation runs in chunks of
+# `batch_size` rows ([`docs/fitting.md`](../docs/fitting.md)).
 
 # %%
 flow.fit(
@@ -119,7 +120,7 @@ flow.fit(
     epochs=300,
     batch_size=500,
     learning_rate=1e-2,
-    validation_data=val.iloc[:500],
+    validation_data=val,
     seed=0,
 )
 beta_hat = float(flow.ls_coefficients()["y"]["age"][0])
@@ -153,35 +154,44 @@ plt.show()
 # %% [markdown]
 # ## A source of your own
 #
-# A new source type subclasses `SourceNode` and defines `load`. This one reads
-# the same file and scales each image. The options are the keyword arguments
-# of `__init__`, assigned to `self`. Put the class in an importable module, so
-# that a checkpoint can load it in another process.
+# A loader is any function `fn(ids)` of the ID column, shape `(n, 1)`, on the
+# CPU in the dtype of the model. This one reads the same file and scales each
+# image. A `partial` binds its options. Put the function in an importable
+# module, so that a checkpoint can load it in another process.
 
 
 # %%
-class ScaledImageSourceNode(SourceNode):
-    """Give the images of the IDs, times a scale."""
-
-    def __init__(self, data_path, scale=2.0):
-        self.data_path, self.scale = str(data_path), scale
-
-    def load(self, x):
-        """Read the images of the IDs in ``x`` from the file."""
-        ids = x.view(-1).long().cpu().numpy()
-        images = np.load(self.data_path, mmap_mode="r")[ids]
-        return self.scale * torch.as_tensor(images, device=x.device, dtype=x.dtype)
+def load_scaled(data_path, scale, ids):
+    """Read the images of the IDs from the file, times a scale."""
+    images = np.load(data_path, mmap_mode="r")[ids.view(-1).long().numpy()]
+    return scale * torch.as_tensor(images, dtype=ids.dtype)
 
 
 ids = torch.arange(3.0).view(-1, 1)
-scaled = ScaledImageSourceNode(folder / "images.npy")
+scaled = SourceNode(partial(load_scaled, folder / "images.npy", 2.0))
 assert torch.equal(scaled.load(ids), 2 * flow.sources["img_id"].load(ids))
+
+# %% [markdown]
+# ## Loading in workers
+#
+# `num_workers=` loads the images of the next batches in other processes. The
+# batches follow the seeded shuffle, so the weights do not depend on it. Here
+# the loader only reads a small file, so the workers save no time.
+
+# %%
+fits = []
+for workers in (0, 2):
+    twin = CausalFlowDAG(spec, seed=0)
+    twin.fit(train, epochs=2, batch_size=500, seed=0, num_workers=workers)
+    fits.append(twin.state_dict())
+assert all(torch.equal(v, fits[1][k]) for k, v in fits[0].items())
 
 # %% [markdown]
 # ## Save and load
 #
-# The checkpoint holds the source with its absolute path and the class `CNN`
-# by its import path, so it loads in any process that can read the file.
+# The checkpoint holds the loader of `load_npy` with its absolute path. It
+# holds the class `CNN` by its import path. So it loads in any process that can
+# read the file.
 
 # %%
 flow.save(folder / "flow.pt")
@@ -189,14 +199,15 @@ loaded = CausalFlowDAG.load(folder / "flow.pt")
 assert np.array_equal(loaded.log_prob(val), flow.log_prob(val))
 
 # %% [markdown]
-# ## Queries split by rows
+# ## Queries in chunks
 #
-# `log_prob`, `pmf`, `density` and a continuous `abduct` give the same rows
-# when split by rows, so a large query runs in chunks.
+# A query that runs the networks takes `batch_size=`, so a large frame loads
+# its images one chunk at a time. The chunks give the rows of one chunk, up to
+# float rounding.
 
 # %%
-chunks = [flow.log_prob(val.iloc[i : i + 250]) for i in range(0, len(val), 250)]
-assert np.allclose(np.concatenate(chunks), flow.log_prob(val))
+chunked = flow.log_prob(val, batch_size=250)
+assert np.allclose(chunked, flow.log_prob(val))
 
 # %% [markdown]
 # ## Sampling and a counterfactual

@@ -17,7 +17,7 @@ tensors, so it serializes and compares without torch.
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term or source writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a source that omits an option of its `__init__`. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term, a `net` and a module-level source `load` write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`), a continuous node that a network reads and that omits `input_scale`, and a source that omits an option. |
 
 ## `sources.py`: the given inputs
 
@@ -25,15 +25,16 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`SourceNode`][tramdag.sources.SourceNode] | The base of a source type: `load(x)` gives the network input of each row. `__init_subclass__` refuses a class without `load`. [networks.md](networks.md#sources) holds the contract. |
-| [`ImageSourceNode`][tramdag.sources.ImageSourceNode] | The images of the integer IDs, from one `.npy` array. |
+| [`SourceNode`][tramdag.sources.SourceNode] | A given input: its `load(ids)` gives the network input of each row. [networks.md](networks.md#sources) holds the contract. |
+| [`load_npy()`][tramdag.sources.load_npy] | A loader of the images of the integer IDs, from one `.npy` array. |
+| `load_source` | Calls `load` on the CPU, checks the rows and the dtype, and moves the output to the model device. |
 
 ## `transforms.py`: the monotone map h and the ordinal transform
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
-| [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs-on-a-term)). |
+| [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
 | [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
 
@@ -103,7 +104,10 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
 methods `log_prob`, `sample`, `abduct` and `marginal_theta`
-([architecture.md](architecture.md#node-kinds)). The shared helpers (`encode`,
+([architecture.md](architecture.md#node-kinds)). `represent` gives the
+node's column as the networks of its children read it. A continuous node
+applies its frozen `input_scale` there. `term_inputs` gives each term its
+view of a batch. The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
 both the node and the flow.
 
@@ -116,8 +120,13 @@ the helpers of this module. The flow's
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `train_loop` with `Node.fit`. The mechanics are in
-[fitting.md](fitting.md).
+one loop; it shares `train_loop` with `Node.fit`. `assemble_inputs` gives
+the network inputs of a batch. It computes one representation per column
+and one `load` per source, for all the readers of its loop or query. A
+`DataLoader` over the batches of the seeded shuffle runs the loads, in
+`num_workers` processes. `map_chunks` runs the validation and the queries
+in chunks of rows. The mechanics
+are in [fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 
@@ -150,8 +159,8 @@ call imports it, never the package import.
 [`plot_training()`][tramdag.plots.plot_training] and
 [`plot_varying_coefficients()`][tramdag.plots.plot_varying_coefficients] each
 take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
-that owns it, and every source by its family, so a new source type needs no
-plot code.
+that owns it, and every source by its family, so a new loader needs no plot
+code.
 
 ## What is *not* in the package
 

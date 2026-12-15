@@ -186,14 +186,14 @@ def test_do_recomputes_centered_regressor(confounded):
     np.testing.assert_allclose(u1 - u0, beta, rtol=0, atol=1e-5)
 
     vals = flow._tensorize(fresh.assign(T=0.0))
-    feats = flow._encode_features(vals)
+    feats = flow._represent(vals, list(vals))
     nd = flow.nodes["Y"]
     e = flow.pmf(fresh, "T")[:, 1]
     with torch.no_grad():
-        _, s_live = nd.theta_shift(
-            feats | flow._gather_node_inputs(nd, vals, len(fresh)), len(fresh)
-        )
-        _, s_zero = nd.theta_shift(feats | {"ps": torch.zeros(len(fresh))}, len(fresh))
+        live = flow._gather_side_columns(nd, vals, feats, len(fresh))
+        _, s_live = nd.theta_shift(vals | live, feats, len(fresh))
+        zero = {"ps": torch.zeros(len(fresh))}
+        _, s_zero = nd.theta_shift(vals | zero, feats, len(fresh))
     np.testing.assert_allclose((s_live - s_zero).numpy(), -beta * e, atol=1e-5)
 
     u = flow.abduct(fresh, seed=0)
@@ -202,7 +202,7 @@ def test_do_recomputes_centered_regressor(confounded):
     np.testing.assert_allclose(u_back, u["Y"].values, atol=1e-3)
 
     with pytest.raises(KeyError, match="ps"):
-        nd.theta_shift(feats, len(fresh))
+        nd.theta_shift(vals, feats, len(fresh))
 
 
 def test_dandl_centering_reduces_bias(confounded):

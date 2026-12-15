@@ -48,10 +48,9 @@ holds the setup and the reasons behind the tooling.
   Its options are the keyword arguments of `__init__`, assigned to `self`.
   Guard: `Term.__init_subclass__` for the class attributes, review for the
   options.
-- A source type is a `SourceNode` subclass that defines `load`. Its options
-  are the keyword arguments of `__init__`, assigned to `self`. `SourceNode` is
-  the one shared base class of the source types. Guard:
-  `SourceNode.__init_subclass__` for `load`, review for the options.
+- A source is `SourceNode(load=fn)` with a loader function, not a
+  subclass. A loader binds its options with `functools.partial`. Guard:
+  review.
 - Shared behaviour lives once, in the base class: `Term` for the terms,
   `TermModule` and its subclasses for the modules
   ([architecture.md](architecture.md#the-term-contract)). It is a class

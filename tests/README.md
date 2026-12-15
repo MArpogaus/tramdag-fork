@@ -79,6 +79,6 @@ the pmf only where the pmf is accurate. Below about 1e-4 the naive
 sigmoid-difference pmf hits float32 quantization (eps about 1.2e-7 near
 sigmoid = 1). The log-space form stays accurate there.
 
-Note: `_halve` in `test_input_transform.py` sits at module level. `save()`
-accepts only a picklable input transform, and a local function is not
+Note: `_halve` in `test_input_scale.py` sits at module level. `save()`
+accepts only a picklable input scale, and a local function is not
 picklable.

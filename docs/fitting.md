@@ -72,9 +72,19 @@ the final weights unless a callback restores others. The
   row order. The seed also keys the random draws of the networks, such as
   dropout ([code-map.md](code-map.md#flowpy-the-model)).
 - **Calibration.** The first fit calibrates each node on the training frame.
-  Every term freezes its data-dependent state there: the intercept its
-  `range_q` quantiles and each `input_transform=` its statistics. A loaded
+  Every node freezes its data-dependent state there: the intercept its
+  `range_q` quantiles and an `input_scale=` its statistics. A loaded
   checkpoint is never recalibrated.
+- **Sources.** Each batch loads each source once for all the terms of a
+  node. `fit` runs one loop per node, so each node that reads a source loads
+  it; `fit_jointly` loads it once for all nodes. `num_workers=` loads the
+  sources of the next batches in that many processes, `prefetch_factor=`
+  batches ahead each. A
+  `torch.utils.data.DataLoader` runs them over the batches of the seeded
+  shuffle, so the weights do not depend on it. The workers start again in
+  each epoch. The validation loads in the fitting process. The default 0
+  loads in the fitting process. A fit with `n_jobs > 1` takes no
+  `num_workers`.
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`
   takes the last rows unshuffled, so shuffle the frame first if its row order
@@ -193,10 +203,20 @@ the `beta0` of a `VC` ([varying-coefficients.md](varying-coefficients.md)).
 ## Memory and disk
 
 Neither path writes to disk. The parameters, the optimizer state and the
-`history` dicts live in RAM. The validation and every query run one batch over
-all rows. `log_prob`, `pmf`, `density` and a continuous `abduct` give the same
-rows when split by rows. Per node, the `nll` of all rows is the row-weighted
-mean of the `nll` of each chunk. A seeded `sample` and an ordinal `abduct` give
-other draws. A fit with less memory takes a smaller `validation_data`. The only
-disk access is the explicit `save()` and `load()`. `fit(n_jobs=N)` forks `N`
-copy-on-write copies of the flow and the training frame.
+`history` dicts live in RAM, and so do the columns of the training frame. A
+source holds IDs only, and its `load` gives the network inputs of one batch at
+a time ([networks.md](networks.md#sources)).
+
+- **Validation.** The validation runs in chunks of the fit's `batch_size`
+  rows. The NLL is the mean over all the rows.
+- **Queries.** `log_prob`, `nll`, `sample`, `abduct`, `pmf`, `density`,
+  `varying_coefficients`, `intercept_contributions`, `scores`,
+  `effect_modifier_scan` and `Node.nll` take `batch_size=`. `None`, the
+  default, runs all rows at once. A chunk gives the rows of one chunk, up to
+  the float rounding of a matrix product, which depends on its row count.
+  `sample` draws all latents first, and `abduct` draws its ordinal latents
+  after the chunks, so a seeded draw does not depend on `batch_size`.
+- **Disk.** The only disk access of tramdag is the explicit `save()` and
+  `load()`. The `load` of a source can read the disk.
+- **Processes.** `fit(n_jobs=N)` forks `N` copy-on-write copies of the flow
+  and the training frame.

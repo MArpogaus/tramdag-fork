@@ -27,15 +27,16 @@ CRIT_5PCT = 1.3581
 
 
 # %% public functions ------------------------------------------------------------------
-def compute_dl_ds(nd, feats: dict, x: torch.Tensor) -> torch.Tensor:
+def compute_dl_ds(nd, values: dict, reps: dict, x: torch.Tensor) -> torch.Tensor:
     r"""Give $\partial \ell_i / \partial s_i$, shape ``(n,)``.
 
     This is the closed-form derivative of the per-row log-likelihood with
-    respect to the total shift $s$ of the node.
+    respect to the total shift $s$ of the node. ``values`` and ``reps`` are
+    the arguments of [`Node.theta_shift`][tramdag.nodes.Node.theta_shift].
 
     The forms are in the scores guide (`docs/scores.md`).
     """
-    theta, shift = nd.theta_shift(feats, x.shape[0])
+    theta, shift = nd.theta_shift(values, reps, x.shape[0])
     if nd.kind == "continuous":
         z0, _ = nd.ut.forward(theta, x)
         return 1.0 - 2.0 * torch.sigmoid(z0 + shift)
