@@ -77,12 +77,12 @@ the final weights unless a callback restores others. The
   checkpoint is never recalibrated.
 - **Sources.** Each batch loads each source once, for all the terms and
   nodes that read it. `num_workers=` loads the sources of the next batches in
-  that many processes, `prefetch_factor=` batches ahead each, through a
-  `torch.utils.data.DataLoader` over the batches of the seeded shuffle. The
-  weights do not depend on it. The workers start again in each epoch. The
-  validation loads in the fitting process. The default 0 loads in the
-  fitting process. A fit with `n_jobs > 1` takes no `num_workers`
-  ([networks.md](networks.md#sources)).
+  that many processes, `prefetch_factor=` batches ahead each. A
+  `torch.utils.data.DataLoader` runs them over the batches of the seeded
+  shuffle, so the weights do not depend on it. The workers start again in
+  each epoch. The validation loads in the fitting process. The default 0
+  loads in the fitting process. A fit with `n_jobs > 1` takes no
+  `num_workers`.
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`
   takes the last rows unshuffled, so shuffle the frame first if its row order
@@ -215,6 +215,6 @@ a time ([networks.md](networks.md#sources)).
   `sample` draws all latents first, and `abduct` draws its ordinal latents
   after the chunks, so a seeded draw does not depend on `batch_size`.
 - **Disk.** The only disk access of tramdag is the explicit `save()` and
-  `load()`; the `load` of a source reads what it reads.
+  `load()`. The `load` of a source can read the disk.
 - **Processes.** `fit(n_jobs=N)` forks `N` copy-on-write copies of the flow
   and the training frame.

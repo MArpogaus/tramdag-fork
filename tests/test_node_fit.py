@@ -112,7 +112,7 @@ def test_the_flow_history_repeats_a_stopped_nodes_last_entry(ls_chain):
 
 
 @_LINUX
-def test_a_forked_fit_loads_a_callable_transform_and_leaves_eval_mode(ls_chain):
+def test_a_forked_fit_loads_a_callable_scale_and_leaves_eval_mode(ls_chain):
     """The parent takes the workers' state, train columns of any shape included."""
     df = ls_chain["draw"](300, 5)[["x1", "x2"]]
     spec = {

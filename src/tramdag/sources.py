@@ -113,17 +113,17 @@ class SourceNode:
         or a key that the style does not hold, draws the face of all
         sources.
 
+    Raises
+    ------
+    TypeError
+        If ``load`` is not callable.
+
     Attributes
     ----------
     kind : str
         ``"source"``, the family of the spec entry.
     terms : tuple
         Empty: a source has no parents and no terms.
-
-    Raises
-    ------
-    TypeError
-        If ``load`` is not callable.
     """
 
     kind = "source"

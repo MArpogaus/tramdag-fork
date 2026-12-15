@@ -140,8 +140,8 @@ the DAG, such as an image, that a network reads.
 - **Plots.** `plot_dag` draws a source as a dashed box, labelled `given`.
   [`to_matrix`][tramdag.flow.CausalFlowDAG.to_matrix] shows the nodes only.
 - **An example.** The [image notebook](../notebooks/image_shift.py) fits an
-  image shift through a `load_npy` source and a `CNN`, adds a loader of
-  your own, and runs an image swap.
+  image shift through a `load_npy` source and a `CNN`. It also adds a loader
+  of your own and runs an image swap.
 
 ## An image pipeline
 
@@ -162,8 +162,8 @@ the DAG, such as an image, that a network reads.
   `multiprocessing` is not `fork`, the loader must pickle: a module-level
   function or a `partial` of one.
 - **A frozen encoder.** The cheap route runs a pretrained encoder once over
-  all images, stores the embeddings in one array, and reads them with
-  `load_npy` into a small network.
+  all images and stores the embeddings in one array. `load_npy` then reads
+  them into a small network.
 
 ## Input scaling
 
@@ -197,8 +197,9 @@ the DAG, such as an image, that a network reads.
 ## Limits
 
 - **Memory.** `load` gives the images of one batch at a time: a batch of
-  the fit, a chunk of its validation or a chunk of a query. Pass a query
-  `batch_size=` for a large frame ([fitting.md](fitting.md#memory-and-disk)).
+  the fit, a chunk of its validation or a chunk of a query. For a large
+  frame, pass a query `batch_size=`
+  ([fitting.md](fitting.md#memory-and-disk)).
 - **Dropout.** A seeded fit repeats the dropout masks on the CPU only
   ([code-map.md](code-map.md#flowpy-the-model)).
 - **Batch norm.** A fit updates the batch statistics; the freeze in a user

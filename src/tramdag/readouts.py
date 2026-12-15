@@ -285,7 +285,7 @@ class ReadoutsMixin:
     def design_matrix(
         self, df: pd.DataFrame, node: str, *, drop_first: bool = False
     ) -> pd.DataFrame:
-        """Encode a node's parents the way the flow feeds them to its shifts.
+        """Encode a node's parents the way an ``LS`` reads them.
 
         A continuous parent stays raw in one column named after it. An
         ordinal parent becomes one column per level, named

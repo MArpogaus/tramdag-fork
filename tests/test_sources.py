@@ -39,6 +39,7 @@ from tramdag import (
     load_npy,
     plot_marginals,
 )
+from tramdag.fitting import _load_batches
 from tramdag.modules import ShiftModule
 from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
@@ -283,6 +284,31 @@ def test_loading_workers_need_one_fit_process():
     flow, _ = _twins()
     with pytest.raises(ValueError, match=r"n_jobs=2.*num_workers=2"):
         flow.fit(_frame(), epochs=1, n_jobs=2, num_workers=2)
+
+
+def test_the_source_loader_draws_nothing_from_the_global_rng():
+    """The ``DataLoader`` of the sources keeps torch's global stream, which
+    seeds the dropout of a fit.
+    """
+    values = {"c": torch.arange(10.0)}
+    batches = list(torch.arange(10).split(5))
+    torch.manual_seed(0)
+    state = torch.get_rng_state()
+    list(_load_batches(batches, values, {"c": SourceNode(_column)}, 0, None))
+    assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_plot_marginals_samples_in_chunks():
+    df = _chunk_frame()
+    flow = _chunk_flow()
+    flow.fit(df, epochs=1, batch_size=50, seed=0)
+    LIMIT["ids"] = 50
+    try:
+        axes = plot_marginals(flow, df, seed=0, batch_size=50)
+    finally:
+        LIMIT["ids"] = math.inf
+    assert [a.get_title() for a in axes.ravel()[:4]] == flow.order
+    plt.close("all")
 
 
 def test_a_source_read_by_two_nodes_loads_once_per_batch():
@@ -643,8 +669,11 @@ def test_a_lambda_loader_cannot_be_saved(tmp_path):
         "c": SourceNode(lambda ids: ids),
         "y": ContinuousNode(CS("c", net=_CtxLinear)),
     }
+    good = CausalFlowDAG({"x": ContinuousNode()}, seed=0)
+    good.save(tmp_path / "m.pt")
     with pytest.raises(ValueError, match=r"does not serialize.*source load"):
         CausalFlowDAG(spec, seed=0).save(tmp_path / "m.pt")
+    assert CausalFlowDAG.load(tmp_path / "m.pt").spec == good.spec
 
 
 def test_a_source_flow_fits_samples_and_round_trips_a_checkpoint(tmp_path):

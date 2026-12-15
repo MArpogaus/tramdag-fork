@@ -145,6 +145,14 @@ def test_custom_network_term_passes_its_network_to_the_base():
     assert isinstance(flow.nodes["x2"].shifts["x1"].net, MLP)
 
 
+def test_finalize_reads_the_raw_parent_of_its_term(ls_chain):
+    """``finalize`` gets the term's view, as ``forward`` does."""
+    df = ls_chain["draw"](200, 0)[["x1", "x2"]]
+    flow = CausalFlowDAG(_two_node(FINAL("x1")), seed=0)
+    flow.fit(df, epochs=1, batch_size=100, seed=0)
+    assert flow.nodes["x2"].shifts["x1"].seen == (len(df), 1)
+
+
 # %% private classes -------------------------------------------------------------------
 class _ScaledLS(ShiftModule):
     def __init__(self, term, schema):
@@ -259,3 +267,15 @@ class NETCS(Term):
 
     def __init__(self, *parents, net=MLP, **net_kwargs):
         super().__init__(*parents, net=net, **net_kwargs)
+
+
+class _FinalLS(_ScaledLS):
+    def finalize(self, feats):
+        self.seen = tuple(feats[self.parents[0]].shape)
+
+
+class FINAL(SLS):
+    """A custom term whose ``finalize`` reads its raw parent."""
+
+    name = "FINAL"
+    module = _FinalLS

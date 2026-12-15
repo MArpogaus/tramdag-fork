@@ -11,6 +11,7 @@ read-outs read ``kind``, ``parents``, ``context``, ``shifts``, ``intercept``,
 from __future__ import annotations
 
 import copy
+import io
 import pickle
 import time
 import warnings
@@ -189,7 +190,9 @@ def tensorize(
 def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     """Save ``payload`` plus a ``meta`` block with ``torch.save``.
 
-    ``meta`` holds the tramdag version, the save time and the device.
+    ``meta`` holds the tramdag version, the save time and the device. The
+    payload pickles in memory first, so a failed save leaves the file at
+    ``path`` as it was.
 
     Raises
     ------
@@ -207,14 +210,16 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
         "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "device": str(device),
     }
+    buffer = io.BytesIO()
     try:
-        torch.save(payload | {"meta": meta}, path)
+        torch.save(payload | {"meta": meta}, buffer)
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
             "the spec does not serialize: a callable input_scale or source "
             "load must be picklable, a module-level function, a partial of one "
             "or an instance of a module-level class; define it at module level"
         ) from err
+    path.write_bytes(buffer.getvalue())
 
 
 # %% private classes -------------------------------------------------------------------
@@ -891,7 +896,7 @@ class Node(nn.Module):
         """
         reps = assemble_inputs(values, self._list_readers(), {})
         for m in self.shifts.values():
-            m.finalize(reps)
+            m.finalize(self.term_inputs(m, values, reps))
 
     def fit_classical(
         self,

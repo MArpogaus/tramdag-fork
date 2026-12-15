@@ -108,9 +108,9 @@ def _convert_sequences(value, seq: type):
     return value
 
 
-def _format_class_name(cls: type, name: str, home: str) -> str:
-    """Give ``name`` for a class of the module ``home``, else its import path."""
-    return name if cls.__module__ == home else _format_import_path(cls)
+def _format_class_name(cls: type, name: str) -> str:
+    """Give ``name`` for a class of this module, else its import path."""
+    return name if cls.__module__ == __name__ else _format_import_path(cls)
 
 
 def _serialize_source(node: SourceNode) -> dict:
@@ -139,7 +139,7 @@ def _serialize_term(term: Term) -> dict:
     if isinstance(net, type):
         options["net"] = _format_import_path(net)
     return {
-        "term": _format_class_name(type(term), term.name, __name__),
+        "term": _format_class_name(type(term), term.name),
         "parents": list(parents),
         "options": _convert_sequences(options, list),
     }
@@ -307,13 +307,15 @@ def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Te
     return term
 
 
-def _deserialize_node(name: str, entry: dict, terms: list, read: bool) -> NodeSpec:
+def _deserialize_node(
+    name: str, entry: dict, terms: list, require_scale: bool
+) -> NodeSpec:
     """Rebuild one modelled node from its rebuilt terms.
 
-    ``read`` refuses a continuous entry that omits ``input_scale``.
+    ``require_scale`` refuses a continuous entry that omits ``input_scale``.
     """
     if entry["kind"] == "continuous":
-        if read and "input_scale" not in entry:
+        if require_scale and "input_scale" not in entry:
             raise ValueError(
                 f"node {name!r}: a network reads it, and it omits input_scale"
             )

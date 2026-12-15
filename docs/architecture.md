@@ -46,6 +46,8 @@ graph TD
     flow --> readouts
     fitting --> callbacks
     fitting --> modules
+    fitting --> sources
+    nodes --> sources
     readouts --> modules
     readouts --> nodes
     readouts --> fitting
@@ -100,7 +102,7 @@ classDiagram
             _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
-        __init__(term): sets parents
+        __init__(term): sets parents and raw_parents
         key: parents and sources, joined by +
         order
         forward(feats): the shift
@@ -157,15 +159,16 @@ finds the intercept of a formula by `isinstance(term, Intercept)`.
 The hooks of a term module read `feats`, the term's view of a batch.
 `Node.term_inputs` builds it from two dicts. `values` holds the raw columns
 of the batch. `reps` holds the representation of each parent
-(`Node.represent`) and the `load` of each source, which the batch assembly
-(`fitting.assemble_inputs`) computes once for all terms and nodes. The view holds
-`reps`, the term's side columns, and the raw encoding of each of its
-`raw_parents`: the parent of an `LS` and the treatment of a `VC`.
+(`Node.represent`) and the `load` of each source. The batch assembly
+(`fitting.assemble_inputs`) computes `reps` once for all terms and nodes.
+The view holds `reps` and the term's side columns. It also holds the raw
+encoding of each of the term's `raw_parents`: the parent of an `LS` and the
+treatment of a `VC`.
 
 - `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
   representations, and one tensor per source.
-- `finalize(feats)` runs after the `on_fit_end` callbacks, on the
-  representation of the parents over the training rows.
+- `finalize(feats)` runs after the `on_fit_end` callbacks, on the term's
+  view of the training rows, without the sources.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
 - A side column is a frame column beyond the parents and sources, such as
   the propensity of a centered `VC`. `_list_side_columns()` names them,

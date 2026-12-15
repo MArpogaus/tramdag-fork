@@ -209,8 +209,8 @@ class ShiftModule(TermModule, ABC):
     def finalize(self, feats: dict) -> None:
         """Run the term's post-fit step (after the after-fit callbacks).
 
-        ``feats`` holds the representation of the node's parents over the
-        training rows, without the sources.
+        ``feats`` is the term's view of the training rows, as for
+        ``forward``, without the sources.
         """
 
     def score_columns(self, feats: dict, dlds) -> dict:

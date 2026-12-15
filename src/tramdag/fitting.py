@@ -318,7 +318,7 @@ def map_chunks(
     result joins them in row order, so a row-wise ``fn`` gives the result of
     one chunk.
     """
-    step = batch_size or max(n, 1)
+    step = max(n, 1) if batch_size is None else batch_size
     parts = [
         fn({k: v[i : i + step] for k, v in values.items()}, min(step, n - i))
         for i in range(0, max(n, 1), step)

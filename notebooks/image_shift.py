@@ -201,8 +201,8 @@ assert np.array_equal(loaded.log_prob(val), flow.log_prob(val))
 # %% [markdown]
 # ## Queries in chunks
 #
-# Every query takes `batch_size=`, so a large frame loads its images one chunk
-# at a time. The chunks give the rows of one chunk, up to float rounding.
+# A query that runs the networks takes `batch_size=`, so a large frame loads
+# its images one chunk at a time. The chunks give the rows of one chunk, up to float rounding.
 
 # %%
 chunked = flow.log_prob(val, batch_size=250)
