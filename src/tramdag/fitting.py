@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 
 # %% global variables ------------------------------------------------------------------
-__all__ = ["FitMixin"]
+__all__ = ["FitMixin", "seeded"]
 
 DECREMENT_TOL = 1e-9
 
