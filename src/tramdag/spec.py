@@ -623,19 +623,16 @@ class Term:
         **net_kwargs,
     ):
         self.parents = tuple(parents)
-        if net is None:
-            given = list(net_kwargs)
-            if input_transform is not None:
-                given.append("input_transform")
-            if given:
-                raise TypeError(
-                    f"{self.name}({', '.join(map(repr, self.parents))}) has no "
-                    f"network and takes no network keywords, got {given!r}"
-                )
-            return
-        self.net = _import_class(net, nn.Module, "net", MLP.__module__)
-        self.net_kwargs = _convert_sequences(net_kwargs, tuple)
-        self.input_transform = _validate_input_transform(self, input_transform)
+        if net is not None:
+            self.net = _import_class(net, nn.Module, "net", MLP.__module__)
+            self.net_kwargs = _convert_sequences(net_kwargs, tuple)
+            self.input_transform = _validate_input_transform(self, input_transform)
+        elif net_kwargs or input_transform is not None:
+            raise TypeError(
+                f"the {self.name} term has no network here, so it takes no "
+                f"network keywords; got {sorted(net_kwargs)} and "
+                f"input_transform={input_transform!r}"
+            )
 
     def acting_options(
         self, ordinal: bool, schema: dict[str, str | int]

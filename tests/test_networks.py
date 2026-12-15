@@ -158,7 +158,7 @@ def test_a_network_keyword_reaches_a_user_class():
 
 
 def test_a_simple_intercept_refuses_network_keywords():
-    with pytest.raises(TypeError, match=r"I\(\) has no network.*\['n_coeffs'\]"):
+    with pytest.raises(TypeError, match=r"I term has no network.*\['n_coeffs'\]"):
         I(n_coeffs=31)
 
 

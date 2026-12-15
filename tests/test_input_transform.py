@@ -53,7 +53,7 @@ def test_invalid_value_rejected():
 def test_simple_intercept_rejects_the_option():
     from tramdag import SI
 
-    with pytest.raises(TypeError, match=r"no network.*\['input_transform'\]"):
+    with pytest.raises(TypeError, match=r"no network.*input_transform='"):
         CausalFlowDAG({"a": ContinuousNode(SI(input_transform="minmax"))})
 
 
