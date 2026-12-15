@@ -14,7 +14,7 @@ the DAG, such as an image, that a network reads.
   a class in [`networks`][tramdag.networks]. The spec holds the class, a
   checkpoint and a YAML file its path. An instance, a function or a class
   that is not an `nn.Module` raises a `TypeError`. A path that does not
-  import raises a `ValueError` that names the import error. The class must
+  import raises Python's own import error. The class must
   import from its written path, so define it at module level in an
   importable module ([`spec_to_dict`][tramdag.spec.spec_to_dict]).
 - **The build.** tramdag builds the network as

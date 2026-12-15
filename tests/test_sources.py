@@ -429,10 +429,10 @@ def test_a_source_spec_round_trips(tmp_path):
     assert pickle.loads(pickle.dumps(spec)) == spec
     assert list(CausalFlowDAG(spec).sources) == ["s", "c"]
     wire["c"]["source"] = "NOPE"
-    with pytest.raises(ValueError, match="unknown source 'NOPE'"):
+    with pytest.raises(AttributeError, match="has no attribute 'NOPE'"):
         spec_from_dict(wire)
     wire["c"]["source"] = "tramdag.CausalFlowDAG"
-    with pytest.raises(TypeError, match=r"tramdag\.sources\.SourceNode subclass"):
+    with pytest.raises(TypeError, match=r"expected a SourceNode subclass"):
         spec_from_dict(wire)
 
 

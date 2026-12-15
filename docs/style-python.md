@@ -39,7 +39,7 @@ holds the setup and the reasons behind the tooling.
   a plain name outside `__all__`. Guard: `filters: public` in `mkdocs.yml`
   for the API pages, review for the rest.
 - A function name says what it does: a verb and its object, for example
-  `_import_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
+  `_resolve_class` or `_convert_sequences`, not `_wire_class` or `_network`. No
   abbreviations, no names that only say "helper". Guard: review.
 
 ## Design

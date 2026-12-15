@@ -78,7 +78,7 @@ def test_unknown_term_and_orphan_term_fail_by_name():
             "terms": [{"term": "NOPE", "parents": ["x1"], "options": {}}],
         },
     }
-    with pytest.raises(ValueError, match="unknown term 'NOPE'"):
+    with pytest.raises(AttributeError, match="has no attribute 'NOPE'"):
         spec_from_dict(d)
     with pytest.raises(TypeError, match="sets `name"):
 
