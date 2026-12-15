@@ -45,7 +45,7 @@ def _every_term_spec():
 def _layout_names(spec):
     from tramdag.plots import _place_nodes
 
-    return _place_nodes(spec)[0]
+    return _place_nodes(spec, 1.0)[0]
 
 
 # %% public functions ------------------------------------------------------------------
@@ -82,7 +82,7 @@ def test_plot_dag_layers_children_past_their_parents():
     """A node sits one layer right of its deepest parent."""
     from tramdag.plots import _place_nodes
 
-    pos, layer_dx = _place_nodes(_every_term_spec())
+    pos, layer_dx = _place_nodes(_every_term_spec(), 1.0)
     assert [pos[n][0] / layer_dx for n in ("x1", "x2", "t", "y")] == [0, 1, 2, 3]
 
 
@@ -321,18 +321,20 @@ def test_plot_dag_complete_dag_keeps_edge_labels_and_arcs_apart():
     assert len(labels) == 10
     apart = np.hypot(*(labels[:, None, :] - labels[None, :, :]).transpose(2, 0, 1))
     assert apart[np.triu_indices(len(labels), 1)].min() > 0.25
-    pos, layer_dx = _place_nodes(spec)
+    pos, layer_dx = _place_nodes(spec, 1.0)
     edges, _ = _list_dag_edges(spec, "edge")
     bulges = _compute_bulges(spec, pos, layer_dx, edges, 1.0)
     along = np.linspace(0, 1, 200)
     for edge, bulge in bulges.items():
-        arc = _trace_arc(pos, edge, bulge, np.linspace(0.1, 0.9, 25))
+        ends = pos[edge[0]], pos[edge[1]]
+        arc = _trace_arc(*ends, bulge, np.linspace(0.1, 0.9, 25))
         assert not _detect_hit(spec, pos, arc, 1.0, edge[:2]), edge
-        at = _trace_arc(pos, edge, bulge, [0.62])[0]
+        at = _trace_arc(*ends, bulge, [0.62])[0]
         for other, other_bulge in bulges.items():
             if other is not edge:
+                other_ends = pos[other[0]], pos[other[1]]
                 gap = np.hypot(
-                    *(_trace_arc(pos, other, other_bulge, along) - at).T
+                    *(_trace_arc(*other_ends, other_bulge, along) - at).T
                 ).min()
                 assert gap > 0.2, (edge[:2], other[:2])
 
