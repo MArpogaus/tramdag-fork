@@ -134,7 +134,6 @@ def test_a_source_ci_twin_matches_the_root_node_with_ci():
     b = node.intercept_contributions(df, "y")
     assert np.array_equal(a["baseline"], b["baseline"])
     assert np.array_equal(a["contributions"]["c"], b["contributions"]["c"])
-    assert a["parents"] == {"c": ("c",)}
 
 
 def test_a_source_only_term_gets_x_of_width_zero():

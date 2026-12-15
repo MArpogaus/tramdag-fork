@@ -842,11 +842,11 @@ def plot_varying_coefficients(
         If ``by`` is not a modifier of the node's VC term.
     """
     plt = _import_pyplot()
-    _, t_name, mods = flow._find_vc_term(node, t)
-    if by not in mods:
+    vc = flow._find_vc_module(node, t)
+    if by not in vc.mods:
         raise ValueError(
-            f"{by!r} is not a modifier of the VC term on {t_name!r} of node "
-            f"{node!r} (has {list(mods)})"
+            f"{by!r} is not a modifier of the VC term on {vc.key!r} of node "
+            f"{node!r} (has {list(vc.mods)})"
         )
     if flow.nodes[by].kind == "ordinal":
         grid = np.unique(df[by])

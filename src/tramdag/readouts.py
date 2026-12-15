@@ -70,11 +70,11 @@ class ReadoutsMixin:
                 f"available: {sorted(nd.shifts)}"
             )
         term = nd.shifts[parent]
-        inputs = (*term.parents, *term.context)
         if term.parents != (parent,):
             raise ValueError(
-                f"shift_curve: term {parent!r} reads {inputs!r}; pass the key "
-                "of a term that reads exactly one node parent and no source"
+                f"shift_curve: term {parent!r} reads "
+                f"{(*term.parents, *term.context)!r}; pass the key of a term that "
+                "reads exactly one node parent and no source"
             )
         if self.spec[parent].kind == "ordinal":
             raise ValueError(
@@ -84,15 +84,16 @@ class ReadoutsMixin:
                 "instead, whose weights are the level contrasts."
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
-        x = x.view(-1, 1)
-        curve = term({parent: x})
-        return curve.cpu().numpy().ravel()
+        return term({parent: x.view(-1, 1)}).cpu().numpy().ravel()
 
-    def _find_vc_term(self, node: str, t: str | None) -> tuple:
-        """Find the node, treatment name and modifiers of one VC term."""
+    def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
+        """Find the VC module of ``node`` on the treatment ``t``.
+
+        ``t`` may be ``None`` when the node has one VC term.
+        """
         nd = self._find_node(node)
         vcs = {
-            m.key: m.mods
+            m.key: m
             for m in nd.shifts.values()
             if isinstance(m, VaryingCoefficientModule)
         }
@@ -107,7 +108,7 @@ class ReadoutsMixin:
             t = next(iter(vcs))
         if t not in vcs:
             raise KeyError(f"node {node!r} has no VC term on {t!r} (has {sorted(vcs)})")
-        return nd, t, vcs[t]
+        return vcs[t]
 
     @torch.no_grad()
     def varying_coefficients(
@@ -145,12 +146,10 @@ class ReadoutsMixin:
             If the node has no VC term, or if ``t`` is omitted while the
             node has several VC terms.
         """
-        nd, t, mods = self._find_vc_term(node, t)
-        vc = nd.shifts[t]
-        feats = self._encode_features(self._tensorize(df, mods)) if mods else {}
+        vc = self._find_vc_module(node, t)
+        feats = self._encode_features(self._tensorize(df, vc.mods))
         return vc.beta(vc.gather_modifiers(feats), len(df)).cpu().numpy()
 
-    @torch.no_grad()
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
 
@@ -214,7 +213,7 @@ class ReadoutsMixin:
         Returns
         -------
         dict
-            Three keys. ``"baseline"`` is the absorbed constant, a ``(P,)``
+            Two keys. ``"baseline"`` is the absorbed constant, a ``(P,)``
             array: the sum of the per-term means. ``P`` is the node's
             transform-parameter count: ``ut.n_params`` for a continuous
             node, ``levels - 1`` cutpoint parameters for an ordinal node.
@@ -222,7 +221,6 @@ class ReadoutsMixin:
             term's mean-centered contribution at each row, columns summing
             to about zero over the rows. ``term_label`` is the network's
             parents, then its sources, joined by ``"+"``.
-            ``"parents"`` is ``{term_label: tuple(input_names)}``.
 
         Raises
         ------
@@ -240,8 +238,7 @@ class ReadoutsMixin:
         unconstrained parameter space, before the monotonicity constraint.
         """
         nd = self._find_node(node)
-        groups = nd.intercept.groups
-        if not groups:
+        if not nd.intercept.groups:
             raise ValueError(
                 f"node {node!r} has no complex-intercept (I) terms with parents "
                 "or sources. "
@@ -251,21 +248,14 @@ class ReadoutsMixin:
         values = self._tensorize(df, [*nd.intercept.ci_parents, *context])
         feats = self._encode_features(values) | {c: values[c] for c in context}
         raws = nd.intercept.split_theta(feats, len(df))
-        groups = [(*grp, *context) for grp in groups]
-
-        contributions: dict[str, np.ndarray] = {}
-        parents: dict[str, tuple] = {}
-        baseline = None
-        for raw, grp in zip(raws, groups, strict=True):
-            mean = raw.mean(dim=0, keepdim=True)
-            label = "+".join(grp)
-            contributions[label] = (raw - mean).cpu().numpy()
-            parents[label] = grp
-            baseline = mean if baseline is None else baseline + mean
+        groups = [(*grp, *context) for grp in nd.intercept.groups]
+        means = [raw.mean(dim=0) for raw in raws]
         return {
-            "baseline": baseline.cpu().numpy().ravel(),
-            "contributions": contributions,
-            "parents": parents,
+            "baseline": sum(means).cpu().numpy(),
+            "contributions": {
+                "+".join(g): (r - m).cpu().numpy()
+                for g, r, m in zip(groups, raws, means, strict=True)
+            },
         }
 
     @torch.no_grad()
