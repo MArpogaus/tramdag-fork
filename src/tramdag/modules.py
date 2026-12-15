@@ -25,7 +25,8 @@ by default a [`MLP`][tramdag.networks.MLP], and runs it through
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -214,13 +215,13 @@ class _InputTransform(nn.Module):
 class TermModule(nn.Module):
     """What every term module shares: input transform, calibration, side columns.
 
-    ``context`` names the sources the term's network reads; none by
-    default. A side column is a frame column that a term reads beyond its
-    parents and sources, such as the propensity of a centered ``VC``. The
-    side-column hooks give none by default.
+    ``context`` maps each source the term's network reads to its
+    ``SourceNode``; none by default. A side column is a frame column that a
+    term reads beyond its parents and sources, such as the propensity of a
+    centered ``VC``. The side-column hooks give none by default.
     """
 
-    context: tuple[str, ...] = ()
+    context: Mapping[str, SourceNode] = MappingProxyType({})
 
     @property
     def input_transform(self):
@@ -237,12 +238,10 @@ class TermModule(nn.Module):
     ) -> None:
         """Set ``context`` and register the input transform of ``parents``.
 
-        ``term.context`` maps each source of the term to its ``SourceNode``.
         Ordinal one-hots pass through untransformed, so a term whose
         transformed inputs are all ordinal carries none.
         """
-        self.context = tuple(term.context)
-        self._sources = dict(term.context)
+        self.context = dict(term.context)
         transforms = column_transforms(term.input_transform, parents, schema)
         if transforms:
             self.add_module("_input_transform", _InputTransform(transforms))
@@ -268,11 +267,11 @@ class TermModule(nn.Module):
                 dim=1,
             )
         else:
-            first = feats[self.context[0]]
+            first = feats[next(iter(self.context))]
             x = first.new_zeros((len(first), 0))
         return x, [
-            _load_source(c, self._sources[c], feats[c].view(-1, 1))
-            for c in self.context
+            _load_source(c, source, feats[c].view(-1, 1))
+            for c, source in self.context.items()
         ]
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
@@ -541,7 +540,7 @@ class LinearShiftModule(ShiftModule):
 
     def forward(self, feats: dict) -> Tensor:
         """Give the raw parent column times the weight, with no input transform."""
-        return self.fc(torch.cat([feats[p] for p in self.parents], dim=1)).squeeze(-1)
+        return self.fc(feats[self.parents[0]]).squeeze(-1)
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the weight as ``"linear"``."""
