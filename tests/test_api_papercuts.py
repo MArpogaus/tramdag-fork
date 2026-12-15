@@ -122,8 +122,8 @@ def test_glorot_init_is_keras_dense_default(tmp_path):
     """
     spec = {
         "x1": td.ContinuousNode(),
-        "x2": td.ContinuousNode(td.CI("x1", net_kwargs={"units": [8]})),
-        "x3": td.ContinuousNode(td.CS("x1", net_kwargs={"units": [8]}) + td.LS("x2")),
+        "x2": td.ContinuousNode(td.CI("x1", units=[8])),
+        "x3": td.ContinuousNode(td.CS("x1", units=[8]) + td.LS("x2")),
     }
     with pytest.raises(ValueError, match="init"):
         td.CausalFlowDAG(spec, init="he")
@@ -174,9 +174,9 @@ def test_batch_norm_is_opt_in_and_reaches_every_net(ls_chain):
         "t": OrdinalNode(2, I()),
         "y": ContinuousNode(
             [
-                CI("x1", net_kwargs={"units": [4], "batch_norm": True}),
-                CS("x2", net_kwargs={"units": [4], "batch_norm": True}),
-                VC("x1", t="t", net_kwargs={"units": [4], "batch_norm": True}),
+                CI("x1", units=[4], batch_norm=True),
+                CS("x2", units=[4], batch_norm=True),
+                VC("x1", t="t", units=[4], batch_norm=True),
             ]
         ),
     }
@@ -185,9 +185,7 @@ def test_batch_norm_is_opt_in_and_reaches_every_net(ls_chain):
     assert len(norms) == 3
     assert spec_from_dict(spec_to_dict(spec)) == spec
 
-    plain = CausalFlowDAG(
-        {**spec, "y": ContinuousNode(CS("x2", net_kwargs={"units": [4]}))}, seed=0
-    )
+    plain = CausalFlowDAG({**spec, "y": ContinuousNode(CS("x2", units=[4]))}, seed=0)
     assert not [m for m in plain.modules() if isinstance(m, nn.BatchNorm1d)]
 
     df = ls_chain["draw"](200, 0)[["x1", "x2"]]
@@ -219,9 +217,7 @@ def test_batch_norm_survives_a_trailing_batch_of_one(ls_chain):
     flow = CausalFlowDAG(
         {
             "x1": td.ContinuousNode(),
-            "x2": td.ContinuousNode(
-                CS("x1", net_kwargs={"units": [4], "batch_norm": True})
-            ),
+            "x2": td.ContinuousNode(CS("x1", units=[4], batch_norm=True)),
         },
         seed=0,
     )

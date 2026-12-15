@@ -10,13 +10,15 @@ own import path, so loading a custom spec imports it from there.
 """
 
 # %% imports ---------------------------------------------------------------------------
+
 import numpy as np
 import pytest
 import torch
 from torch import nn
 
 from tramdag import CausalFlowDAG, ContinuousNode, Intercept, Term, spec_from_dict
-from tramdag.modules import InterceptModule, ShiftModule
+from tramdag.modules import ComplexShiftModule, InterceptModule, ShiftModule
+from tramdag.networks import MLP
 
 
 # %% private functions -----------------------------------------------------------------
@@ -101,8 +103,8 @@ def test_custom_term_with_a_net_string_option_round_trips(ls_chain, tmp_path):
 
 
 def test_custom_term_with_its_own_context_option_builds():
-    """A custom term may name an option ``context``; only ``I`` and ``CS``
-    read it as columns.
+    """A custom term may name an option ``context``; only the copies of ``I``
+    and ``CS`` that read sources fill it with columns.
     """
     flow = CausalFlowDAG(_two_node(CTXOPT("x1")), seed=0)
     assert flow.spec["x2"].terms[1].context is None
@@ -135,14 +137,20 @@ def test_seeded_fit_repeats_a_dropout_term(ls_chain):
             assert torch.equal(v, states[1][k]), k
 
 
+def test_custom_network_term_passes_its_network_to_the_base():
+    """A custom term with a network passes it to ``Term.__init__``."""
+    term = NETCS("x1", units=(2,))
+    assert term.net_kwargs == {"units": (2,)}
+    flow = CausalFlowDAG(_two_node(term), seed=0)
+    assert isinstance(flow.nodes["x2"].shifts["x1"].net, MLP)
+
+
 # %% private classes -------------------------------------------------------------------
 class _ScaledLS(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.scale = term.scale
         self.w = nn.Parameter(torch.zeros(()))
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.scale * self.w * feats[self.parents[0]][:, 0]
@@ -187,11 +195,9 @@ class CTXOPT(Term):
 
 class _PenShift(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.w = nn.Parameter(torch.zeros(()))
         self.calls = 0
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.w * feats[self.parents[0]][:, 0]
@@ -210,10 +216,8 @@ class PEN(Term):
 
 class _DropShift(ShiftModule):
     def __init__(self, term, schema):
-        nn.Module.__init__(self)
+        super().__init__(term)
         self.net = nn.Sequential(nn.Linear(1, 8), nn.Dropout(0.5), nn.Linear(8, 1))
-        self.key = term.parents[0]
-        self.parents = tuple(term.parents)
 
     def shift_value(self, node, feats):
         return self.net(feats[self.parents[0]]).squeeze(-1)
@@ -231,7 +235,6 @@ class _ScaledIntercept(InterceptModule):
         super().__init__()
         self.theta = nn.Parameter(torch.zeros(n_params))
         self.scale = term.scale
-        self.groups, self.ci_parents = [], []
 
     def theta_value(self, node, feats, n):
         return (self.scale * self.theta).unsqueeze(0).expand(n, -1)
@@ -246,3 +249,15 @@ class SCI(Intercept):
     def __init__(self, *parents, scale: float = 1.0, **options):
         super().__init__(*parents, **options)
         self.scale = scale
+
+
+class NETCS(Term):
+    """A custom term with a network, built through the public contract."""
+
+    name = "NETCS"
+    module = ComplexShiftModule
+
+    def __init__(self, *parents, net=MLP, input_transform=None, **net_kwargs):
+        super().__init__(
+            *parents, net=net, input_transform=input_transform, **net_kwargs
+        )

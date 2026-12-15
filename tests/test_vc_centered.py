@@ -159,7 +159,7 @@ def test_gradient_isolation(confounded):
     flow.fit(df.assign(ps=_oof_propensity(df)[0]), epochs=3, seed=0)
     flow.zero_grad()
     vals = flow._tensorize(df)
-    (-flow._node_log_prob(vals)["Y"].mean()).backward()
+    (-flow._compute_node_log_prob(vals)["Y"].mean()).backward()
     for p in flow.nodes["T"].parameters():
         assert p.grad is None or float(p.grad.abs().max()) == 0.0
     assert any(
@@ -186,12 +186,12 @@ def test_do_recomputes_centered_regressor(confounded):
     np.testing.assert_allclose(u1 - u0, beta, rtol=0, atol=1e-5)
 
     vals = flow._tensorize(fresh.assign(T=0.0))
-    feats = flow._features(vals)
+    feats = flow._encode_features(vals)
     nd = flow.nodes["Y"]
     e = flow.pmf(fresh, "T")[:, 1]
     with torch.no_grad():
         _, s_live = nd.theta_shift(
-            feats | flow._side_feats(nd, vals, len(fresh)), len(fresh)
+            feats | flow._gather_side_columns(nd, vals, len(fresh)), len(fresh)
         )
         _, s_zero = nd.theta_shift(feats | {"ps": torch.zeros(len(fresh))}, len(fresh))
     np.testing.assert_allclose((s_live - s_zero).numpy(), -beta * e, atol=1e-5)

@@ -124,7 +124,7 @@ print(
 
 # %% [markdown]
 # `low` is the outcome. `smoke` is a binary parent, so it is an ordinal node
-# too. `age` and `lwt` are source nodes. The flow also models their
+# too. `age` and `lwt` are root nodes. The flow also models their
 # marginals, which `glm` does not. They get the cheapest transform,
 # `SI(transform="affine")`. The joint NLL decomposes per node, so the
 # marginals cannot change the `low` node.

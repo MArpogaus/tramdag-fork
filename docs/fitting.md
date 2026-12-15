@@ -96,7 +96,7 @@ the loss. It sets the $\boldsymbol{\vartheta}$ of each Bernstein or ordinal
 simple intercept so that, at shift $s = 0$, the node's CDF equals the
 empirical marginal $\hat F$ of its training column. The match is exact for an
 ordinal node and a smooth approximation for a continuous node. An intercept
-with parents or context columns has no single $\boldsymbol{\vartheta}$ and
+with parents has no single $\boldsymbol{\vartheta}$ and
 keeps its seeded initialization. Without the flag, every simple intercept
 starts with all its parameters at zero.
 

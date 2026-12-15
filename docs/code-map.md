@@ -16,14 +16,23 @@ tensors, so it serializes and compares without torch.
 | [`SI()`][tramdag.spec.SI] / [`CI()`][tramdag.spec.CI] / [`Intercept`][tramdag.spec.Intercept] | `Intercept` (`I`) is the one intercept class. `SI` and `CI` are its two spellings with the arity checked. |
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
-| [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`). |
+| [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term or source writes its import path, so a checkpoint loads without a registry. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a source that omits an option of its `__init__`. |
+
+## `sources.py`: the given inputs
+
+A source is plain data, as a term is, and imports nothing from `spec.py`.
+
+| Name | Role |
+|----------------------------------|------------------------------------------------------------------------------|
+| [`SourceNode`][tramdag.sources.SourceNode] | The base of a source type: `load(x)` gives the network input of each row. `__init_subclass__` refuses a class without `load`. [networks.md](networks.md#sources) holds the contract. |
+| [`ImageSourceNode`][tramdag.sources.ImageSourceNode] | The images of the integer IDs, from one `.npy` array. |
 
 ## `transforms.py`: the monotone map h and the ordinal transform
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`StandardLogistic`][tramdag.transforms.StandardLogistic] | The TRAM base distribution. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
+| [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
 | [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs-on-a-term)). |
 | [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
@@ -46,9 +55,14 @@ generator, so a seeded fit repeats its dropout masks on the CPU only. The
 class composes `FitMixin` and `ReadoutsMixin`. The modules below list their
 methods.
 
+- The constructor resolves the written spec: a term that reads a source
+  gets a copy that reads it through its context path
+  ([architecture.md](architecture.md#node-kinds)). `flow.sources` maps the
+  name of each source to its entry.
 - `CausalFlowDAG.outcome()` gives the one node without children.
 - `sample` covers observational, interventional (`do=`, graph mutilation) and
-  counterfactual (`u=`) sampling. `abduct` recovers the latents. `pmf` and
+  counterfactual (`u=`) sampling. `sample(sources=)` gives the rows of the
+  sources. `abduct` recovers the latents. `pmf` and
   `density` give the analytic conditionals.
 - `save` and `load` write checkpoints with the nodes' histories and
   provenance. `load` requires a complete checkpoint and fails loudly
@@ -70,7 +84,7 @@ network and owns the runtime hooks ([architecture.md](architecture.md)).
 | [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
 | [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
 
-## `networks.py`: the shipped network
+## `networks.py`: the shipped networks
 
 The default architectures replicate the PyTorch reference
 [buehlpa/TramDag](https://github.com/buehlpa/TramDag), file `tram_models.py`,
@@ -80,6 +94,7 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
 | [`MLP`][tramdag.networks.MLP] | The default network of `CI`, `CS` and the `VC` head: hidden layers and a bias-free output layer. `zero_output()` zeroes the output layer. |
+| [`CNN`][tramdag.networks.CNN] | Convolution blocks, global average pooling and a bias-free head over one image source and the parents. It has no counterpart in the reference. |
 | `ACTIVATIONS` | The activation names that `MLP` takes. |
 
 ## `nodes.py`: the node model
@@ -87,7 +102,7 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 [`Node`][tramdag.nodes.Node] is one sub-model per variable, a TRAM regression
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
-methods `log_prob`, `sample`, `abduct`, `marginal_theta` and `encode`
+methods `log_prob`, `sample`, `abduct` and `marginal_theta`
 ([architecture.md](architecture.md#node-kinds)). The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint IO) serve
 both the node and the flow.
@@ -131,7 +146,8 @@ call imports it, never the package import.
 [`plot_training()`][tramdag.plots.plot_training] and
 [`plot_varying_coefficients()`][tramdag.plots.plot_varying_coefficients] each
 take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
-that owns it.
+that owns it, and every source by its family, so a new source type needs no
+plot code.
 
 ## What is *not* in the package
 
@@ -148,8 +164,7 @@ instead.
 
 ## Decisions behind the training defaults
 
-The signatures and the `MLP` presets in the term docstrings hold the
-defaults. This list keeps the reasons.
+The signatures of the terms and of `MLP` hold the defaults. This list keeps the reasons.
 
 - **Weight initialization is `CausalFlowDAG(init=)`.** Initialization happens
   at construction, so the constructor seed makes the initial weights
@@ -159,11 +174,12 @@ defaults. This list keeps the reasons.
   [`CausalFlowDAG`][tramdag.flow.CausalFlowDAG] holds the rule for which
   layers `init=` re-draws.
   `zero_shift_networks=True` starts every `CS` shift at 0.
-- **The `units` and `activation` of the `MLP` presets** follow the default
-  classes of the PyTorch reference, for parity. The `VC` head has no
-  counterpart there. `"sigmoid"` and `"tanh"` are the paper's activations.
-- **`batch_norm` is off in every preset**, because neither reference uses
-  it. `net_kwargs={"batch_norm": True}` turns it on. It then needs more than
+- **One `MLP` default for every term.** `units=(64, 128, 64)` and
+  `activation="relu"` follow the shift network of the PyTorch reference. A
+  term that needs another size writes `units`. `"sigmoid"` and `"tanh"` are
+  the paper's activations.
+- **`batch_norm` is off by default**, because neither reference uses
+  it. The term keyword `batch_norm=True` turns it on. It then needs more than
   one row per batch, and inference needs `eval()` mode. `fit` and `load`
   leave the flow there. Batch statistics update during a fit, so a user
   network that must freeze them does so itself.

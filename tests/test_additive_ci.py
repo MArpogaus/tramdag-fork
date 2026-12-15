@@ -42,7 +42,7 @@ def test_additive_ci_runs_and_finite():
         },
         seed=0,
     )
-    lp = flow._node_log_prob(flow._tensorize(df))["x3"]
+    lp = flow._compute_node_log_prob(flow._tensorize(df))["x3"]
     assert lp.shape == (64,)
     assert torch.isfinite(lp).all()
 
