@@ -199,7 +199,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         The node gets the resolved spec, whose terms read their sources
         through the context path. Without a seed the node draws from torch's
-        global stream. ``zero_shift_networks`` then starts every shift at 0.
+        global stream. With ``zero_shift_networks``, every shift starts at 0.
         """
         node_spec = copy.copy(self.spec[name])
         node_spec.terms = [
