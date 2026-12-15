@@ -189,7 +189,7 @@ class _InputTransform(nn.Module):
                 self.mean.copy_(block.mean(0))
                 self.std.copy_(block.std(0))
             else:
-                self.train_cols = block.detach().to(self.train_cols.device)
+                self.train_cols = block
 
     def forward(self, x: Tensor, col: str) -> Tensor:
         """Transform the column ``col``, shape ``(n, 1)``, by its method."""
@@ -277,6 +277,8 @@ class TermModule(nn.Module):
     def calibrate(self, train_df: pd.DataFrame) -> None:
         """Freeze this term's data-dependent state: the input-transform stats.
 
+        The statistics take the dtype and the device of the transform's
+        buffers, so a float64 model freezes float64 statistics.
         ``Node.calibrate`` calls this once per term; a term without
         an ``input_transform`` has nothing to freeze. The intercept slot has a
         second step on top of this one, see
@@ -285,14 +287,9 @@ class TermModule(nn.Module):
         tr = self.input_transform
         if tr is None:
             return
-        cols = torch.stack(
-            [
-                torch.as_tensor(train_df[p].to_numpy(dtype=np.float32).copy())
-                for p in tr.cols
-            ],
-            dim=1,
-        )
-        tr.set_stats(cols)
+        buf = next(tr.buffers())
+        cols = train_df[list(tr.cols)].to_numpy(dtype=np.float64)
+        tr.set_stats(torch.tensor(cols, dtype=buf.dtype, device=buf.device))
 
     def _list_side_columns(self) -> tuple[str, ...]:
         """Name the data-frame columns this term needs beyond the parents.

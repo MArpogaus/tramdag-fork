@@ -86,6 +86,24 @@ def test_standardize_freezes_train_mean_and_std():
     assert torch.allclose(z.ravel(), expected, atol=1e-5)
 
 
+def test_a_float64_flow_freezes_float64_statistics():
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform="standardize")),
+        "x3": ContinuousNode(CS("x1", units=[4], input_transform=_halve)),
+    }
+    flow = CausalFlowDAG(spec, seed=0).double()
+    flow._calibrate(df)
+    x1 = df["x1"].to_numpy()
+    tr = flow.nodes["x2"].intercept.input_transform
+    np.testing.assert_allclose(tr.mean.item(), x1.mean(), rtol=1e-14, atol=0)
+    np.testing.assert_allclose(tr.std.item(), x1.std(ddof=1), rtol=1e-14, atol=0)
+    train = flow.nodes["x3"].shifts["x1"].input_transform.train_cols
+    assert train.dtype == torch.float64
+    np.testing.assert_array_equal(train.numpy().ravel(), x1)
+
+
 def test_callable_gets_the_frozen_train_column():
     df = _frame()
     spec = {
