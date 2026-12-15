@@ -173,9 +173,18 @@ docstring holds the options and the report.
 - **The model stays float32.** Read-outs use the fitted values rounded by
   about 1e-7 relative. Compare the report's float64 `coefficients` with other
   software.
-- **Unidentified directions do not move.** The
-  [`fit_classical`][tramdag.nodes.Node.fit_classical] docstring names them and
-  says how to compare them with other software.
+- **The Newton decrement ends the fit.** The decrement is the decrease of
+  the mean NLL that a Newton step still expects. It does not depend on the
+  scale of the parents, which the gradient norm does. A Bernstein NLL
+  converges only linearly in its weakly curved tail coefficients, so the
+  polish can take many steps. A spline NLL is only piecewise smooth. At a
+  kink its Hessian is indefinite, no step lowers the NLL, and the decrement
+  stays above the bound.
+- **Unidentified directions do not move.** The Newton step skips the
+  eigenvalues of the Hessian at the float64 rounding level. So it does not
+  move along a direction with zero curvature. The one-hot of an ordinal
+  parent shares such a direction with the cutpoints. Compare the contrasts
+  `w[k] - w[0]` with other software.
 
 A converged `fit_classical` leaves the model at the MLE. A `fit` call from
 there stays put, which makes it a warm start. `Node.warm_start` uses it for

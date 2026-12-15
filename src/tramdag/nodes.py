@@ -30,6 +30,7 @@ from .fitting import (
     compute_newton_step,
     make_optimizer,
     polish_with_newton,
+    run_lbfgs,
     seeded,
     split_validation,
     train_loop,
@@ -778,22 +779,13 @@ class Node(nn.Module):
         Only a ``"tolerance"`` stop of L-BFGS gets the Newton steps.
 
         The Newton steps stop when the ``decrement`` is at most
-        ``DECREMENT_TOL`` (1e-9), or when no step lowers the NLL. The decrement
-        is the decrease of the mean NLL that a Newton step still expects. It
-        does not depend on the scale of the parents, which the gradient norm
-        does. A Bernstein NLL converges only linearly in its weakly curved
-        tail coefficients, so this can take many steps. A spline NLL
-        is only piecewise smooth: at a kink its Hessian is indefinite, no step
-        lowers the NLL, and the decrement is above the bound.
+        ``DECREMENT_TOL`` (1e-9), or when no step lowers the NLL.
 
         ``converged`` is ``stop_reason == "tolerance"``: a stall short of the
         optimum is not converged, because the Newton steps continue from it
-        until they stop on their own or spend the budget.
-
-        The Newton step skips the eigenvalues of the Hessian at float64 noise
-        level. So it does not move along a direction with zero curvature,
-        such as the one that the one-hot of an ordinal parent shares with the
-        cutpoints. Compare the contrasts ``w[k] - w[0]`` with other software.
+        until they stop on their own or spend the budget. The fitting guide
+        (docs/fitting.md) says why the decrement ends the fit and which
+        directions do not move.
         """
         self._check_classical()
         self._calibrate(train_df, marginal_init=False, stacklevel=3)
@@ -802,41 +794,19 @@ class Node(nn.Module):
         try:
             values = self.tensorize(train_df)
             self.train()
-            opt = torch.optim.LBFGS(
-                self.parameters(),
-                lr=1.0,
-                max_iter=max_iter,
-                history_size=history_size,
-                tolerance_grad=0.0,
-                tolerance_change=1e-9,
-                line_search_fn="strong_wolfe",
-            )
-
-            def closure():
-                opt.zero_grad()
-                loss = -self.row_log_prob(values).mean()
-                loss.backward()
-                return loss
-
-            opt.step(closure)
-            state = next(iter(opt.state.values()))
-            n_iter = state["n_iter"]
-            if n_iter >= max_iter:
-                stop_reason = "max_iter"
-            elif state["func_evals"] >= opt.param_groups[0]["max_eval"]:
-                stop_reason = "max_eval"
-            else:
-                stop_reason = "tolerance"
+            n_iter, stop_reason = run_lbfgs(self, values, max_iter, history_size)
             if stop_reason == "tolerance":
                 decrement, steps, settled = polish_with_newton(
                     self, values, max_iter - n_iter
                 )
                 n_iter += steps
-                if not settled:
-                    stop_reason = "max_iter"
+                stop_reason = "tolerance" if settled else "max_iter"
             else:
                 decrement = compute_newton_step(self, values)[1]
-            final_nll = float(closure().detach())
+            self.zero_grad()
+            loss = -self.row_log_prob(values).mean()
+            loss.backward()
+            final_nll = float(loss.detach())
             grad_norm = float(
                 torch.nn.utils.get_total_norm(
                     [p.grad for p in self.parameters() if p.grad is not None]

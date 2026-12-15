@@ -315,6 +315,41 @@ def train_loop(
         target.eval()
 
 
+def run_lbfgs(
+    node: Node, values: dict[str, Tensor], max_iter: int, history_size: int
+) -> tuple[int, str]:
+    """Minimize the node's mean NLL with L-BFGS and a strong-Wolfe line search.
+
+    The run stops when one iteration lowers the NLL by less than 1e-9;
+    ``tolerance_grad`` is 0, so the gradient never ends it. Give the
+    iteration count and the stop reason: ``"max_iter"``, ``"max_eval"`` or
+    ``"tolerance"``.
+    """
+    opt = torch.optim.LBFGS(
+        node.parameters(),
+        lr=1.0,
+        max_iter=max_iter,
+        history_size=history_size,
+        tolerance_grad=0.0,
+        tolerance_change=1e-9,
+        line_search_fn="strong_wolfe",
+    )
+
+    def closure():
+        opt.zero_grad()
+        loss = -node.row_log_prob(values).mean()
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    state = next(iter(opt.state.values()))
+    if state["n_iter"] >= max_iter:
+        return state["n_iter"], "max_iter"
+    if state["func_evals"] >= opt.param_groups[0]["max_eval"]:
+        return state["n_iter"], "max_eval"
+    return state["n_iter"], "tolerance"
+
+
 def compute_newton_step(
     node: Node, values: dict[str, Tensor]
 ) -> tuple[float, float, Tensor]:
