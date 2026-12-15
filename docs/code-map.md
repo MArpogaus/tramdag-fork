@@ -44,7 +44,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 seeds each node's weights from the constructor seed and the node's name. A node
 starts from the same weights in every spec that contains it. `Node(seed=)` uses
 the same stream, so a lone node starts from the weights it has in the flow.
-Without a seed, the weights come from torch's global RNG. `nodes.seeded` holds
+Without a seed, the weights come from torch's global RNG. `fitting.seeded` holds
 this seeding. It runs in `torch.random.fork_rng`, so construction does not
 change torch's global RNG state. Each random act takes its own seed: the
 constructor for the weights and `fit(seed=)` for the shuffle of every node.
@@ -107,16 +107,17 @@ methods `log_prob`, `sample`, `abduct` and `marginal_theta`
 `schema_entry`, `tensorize`, the column checks and the checkpoint IO) serve
 both the node and the flow.
 
-## `fitting.py`: `NodeFitMixin` and `FitMixin`
+## `fitting.py`: the loop helpers and `FitMixin`
 
 [`Node.fit()`][tramdag.nodes.Node.fit] and
-[`Node.fit_classical()`][tramdag.nodes.Node.fit_classical] fit one node,
-through `NodeFitMixin`. The flow's [`fit()`][tramdag.flow.CausalFlowDAG.fit] and
+[`Node.fit_classical()`][tramdag.nodes.Node.fit_classical] fit one node with
+the helpers of this module. The flow's
+[`fit()`][tramdag.flow.CausalFlowDAG.fit] and
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `_train_loop` with `Node.fit`. The
-mechanics are in [fitting.md](fitting.md).
+one loop; it shares `train_loop` with `Node.fit`. The mechanics are in
+[fitting.md](fitting.md).
 
 ## `readouts.py`: `ReadoutsMixin`
 

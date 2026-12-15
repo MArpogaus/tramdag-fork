@@ -18,7 +18,7 @@ import torch
 from torch import Tensor, nn
 
 from . import scores
-from .fitting import FitMixin
+from .fitting import FitMixin, seeded
 from .modules import LinearShiftModule
 from .networks import MLP
 from .nodes import (
@@ -27,7 +27,6 @@ from .nodes import (
     check_level_values,
     encode,
     schema_entry,
-    seeded,
     tensorize,
     write_checkpoint,
 )

@@ -10,11 +10,11 @@ read-outs and the tests read ``kind``, ``parents``, ``context``, ``shifts``,
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-import contextlib
 import copy
 import pickle
+import time
 import warnings
-import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,7 +23,17 @@ import pandas as pd
 import torch
 from torch import Tensor, nn
 
-from .fitting import NodeFitMixin
+from .fitting import (
+    DECREMENT_TOL,
+    check_learning_rate,
+    compute_newton_step,
+    make_optimizer,
+    normalize_callbacks,
+    polish_with_newton,
+    seeded,
+    split_validation,
+    train_loop,
+)
 from .modules import LinearShiftModule, VaryingCoefficientModule, column_transforms
 from .spec import (
     Intercept,
@@ -209,26 +219,8 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
         ) from err
 
 
-@contextlib.contextmanager
-def seeded(seed: int | None, name: str):
-    """Draw the block's random numbers from a stream keyed on ``(seed, name)``.
-
-    The block runs in ``torch.random.fork_rng``, so torch's global RNG state
-    is the same after the block as before it. Without a seed the block draws
-    from torch's global stream.
-    """
-    if seed is None:
-        yield
-        return
-    with torch.random.fork_rng(devices=[]):
-        key = [seed, zlib.crc32(name.encode())]
-        state = np.random.SeedSequence(key).generate_state(1)[0]
-        torch.default_generator.manual_seed(int(state))
-        yield
-
-
 # %% public classes --------------------------------------------------------------------
-class Node(NodeFitMixin, nn.Module):
+class Node(nn.Module):
     r"""One TRAM regression of a variable on its parents, alone or in a flow.
 
     It is an intercept plus additive shift terms. The intercept produces the
@@ -522,6 +514,373 @@ class Node(NodeFitMixin, nn.Module):
             for role, params in m.parameter_groups().items():
                 groups[role] += params
         return groups
+
+    def _list_side_columns(self) -> list[str]:
+        """Name the side columns of the node's terms, such as a propensity."""
+        cols = [c for m in self._list_term_modules() for c in m._list_side_columns()]
+        return list(dict.fromkeys(cols))
+
+    def _list_fit_columns(self) -> tuple[str, ...]:
+        """Name the columns a fit reads: own, parents, sources, side columns."""
+        return (self.name, *self.parents, *self.context, *self._list_side_columns())
+
+    def _check_side_columns(self, train_df: pd.DataFrame) -> None:
+        """Check the side columns of every term in the training frame."""
+        for m in self._list_term_modules():
+            m._check_side_columns(self.name, train_df)
+
+    def row_log_prob(self, values: dict[str, Tensor]) -> Tensor:
+        """Give ``log p(x | pa)`` per row of already tensorized columns.
+
+        ``values`` holds the node's column, its parents' columns, its sources
+        and its side columns, each shape ``(n,)``.
+        """
+        n = len(values[self.name])
+        feats = self.features(values) | {
+            c: values[c] for c in (*self.context, *self._list_side_columns())
+        }
+        theta, shift = self.theta_shift(feats, n)
+        return self.log_prob(theta, shift, values[self.name])
+
+    @torch.no_grad()
+    def nll(self, df: pd.DataFrame) -> float:
+        """Give the node's mean negative log-likelihood over the rows of ``df``.
+
+        ``df`` holds the node's column, its parents' columns, its sources and
+        its side columns (a centered VC's propensity).
+        """
+        values = self.tensorize(df, self._list_fit_columns())
+        return float(-self.row_log_prob(values).mean())
+
+    def fit(
+        self,
+        train_df: pd.DataFrame,
+        *,
+        epochs: int,
+        learning_rate: float | None = None,
+        batch_size: int = 512,
+        validation_data: pd.DataFrame | None = None,
+        validation_split: float | None = None,
+        verbose: int = 0,
+        seed: int | None = None,
+        marginal_init: bool = False,
+        optimizer: torch.optim.Optimizer
+        | Callable[[Node], torch.optim.Optimizer]
+        | None = None,
+        callbacks=None,
+    ) -> Node:
+        """Fit the node by maximum likelihood with one minibatch loop, Adam by default.
+
+        The loss is the node's mean NLL plus its own ``VC`` penalties. The
+        loop keeps the **final** weights, and a second ``fit`` call continues
+        the training. The loop computes the validation NLL and prints the
+        progress; learning-rate schedules, early stopping and best-weight
+        restoration are the caller's, through ``optimizer`` and
+        ``callbacks``; [`callbacks`][tramdag.callbacks] ships ``EarlyStopping``.
+        The ``VC`` penalty never enters ``history["train"]``.
+
+        ``node.history`` accumulates across fits: ``"train"`` and ``"val"``
+        hold one mean NLL per epoch, ``"val_epoch"`` the train epoch each
+        validation entry belongs to, ``"lr"`` the optimizer's rates per epoch
+        as ``{group index: lr}``. ``"best_epoch"`` is the best epoch that an
+        ``EarlyStopping`` of the last fit found, counted like ``"val_epoch"``;
+        a fit without one removes it.
+
+        Parameters
+        ----------
+        train_df : pd.DataFrame
+            Training rows: the node's column, its parents' columns and its
+            side columns (its sources and a centered VC's
+            propensity). Other columns are ignored.
+        epochs : int
+            Number of passes over the data. Required; there is no default.
+        learning_rate : float, optional
+            Adam step size of the default optimizer. The default (None) is
+            1e-2. Exclusive with ``optimizer``.
+        batch_size : int, optional
+            Rows per gradient step, by default 512. ``len(train_df)`` is one
+            full-batch step per epoch.
+        validation_data : pd.DataFrame | None, optional
+            Validation rows, with the same columns as ``train_df``, by
+            default None. When given (or split off), ``fit`` appends the
+            validation NLL to ``node.history["val"]`` after every epoch;
+            ``EarlyStopping`` reads it there. A centered ``VC`` reads its
+            propensity column from this frame; the flow's ``fit`` puts the
+            live propensity of the fitted treatment node there.
+        validation_split : float | None, optional
+            Keras' rule: the LAST fraction of ``train_df`` becomes the
+            validation set, without shuffling, and only the remaining rows
+            train and calibrate. Mutually exclusive with ``validation_data``.
+        verbose : int, optional
+            0 (default) is silent. ``N >= 1`` prints one line every ``N``
+            epochs and on the final epoch: node, epoch counter, train NLL,
+            validation NLL when validation is configured.
+        seed : int | None, optional
+            Seeds the minibatch shuffling with a private generator and the
+            random draws of the networks (dropout) with a stream keyed on
+            ``(seed, node name)``, by default None (torch's global RNG).
+            ``CausalFlowDAG.fit`` and ``fit_jointly`` shuffle from the same
+            generator, so with the same ``seed`` all three see the same row
+            order in every epoch. ``Node(seed=)`` and
+            ``CausalFlowDAG(seed=)`` seed the weight initialization.
+        marginal_init : bool, optional
+            Start a simple intercept at its column's marginal, by default
+            ``False``. Applied only by the fit that calibrates the node. A
+            spline or affine transform has no start and skips it.
+        optimizer : torch.optim.Optimizer | callable | None, optional
+            A torch optimizer over ``node.parameters()``, or a factory
+            ``f(node) -> Optimizer`` (for example to split the parameters into
+            groups). The default (None) is ``Adam(lr=1e-2)``.
+        callbacks : Callback | callable | list | None, optional
+            One entry or a list, by default None. A
+            [`Callback`][tramdag.callbacks.Callback]
+            hooks all three points of the fit; its docstring is the contract.
+            A bare callable is an ``on_epoch_end`` hook, ``cb(model, epoch,
+            optimizer)``; a ``True`` return stops the fit. Two callbacks that
+            restore weights are refused.
+
+        Returns
+        -------
+        Node
+            ``self``, fitted, in eval mode.
+
+        Notes
+        -----
+        ``fit`` validates the frames before it calibrates, so a malformed frame
+        cannot half-mutate the node. A batch of one row is skipped: batch norm
+        needs two rows and one row gives no gradient.
+
+        Every callback runs at each epoch end, so a stop does not skip a
+        monitoring callback. The learning rate is read after the callbacks, so
+        a scheduler's decision for this epoch shows. ``on_fit_end`` runs before
+        the VC re-centering that ends the fit, so weights that a callback
+        restores (such as ``EarlyStopping``) still take part in it.
+
+        Raises
+        ------
+        ValueError
+            If ``learning_rate`` and ``optimizer`` are both given, the
+            validation arguments clash, a centered VC term's
+            propensity column is missing or out of [0, 1], two callbacks
+            restore weights, an ordinal value is not a level index, the
+            node's calibration refuses the frame, or ``marginal_init`` meets
+            a ``range_q=0`` Bernstein transform.
+        KeyError
+            If a frame lacks a column the node reads.
+        """
+        check_learning_rate(learning_rate, optimizer)
+        cbs = normalize_callbacks(callbacks)
+        train_df, validation_data = split_validation(
+            train_df, validation_data, validation_split
+        )
+        self._check_side_columns(train_df)
+        cols = self._list_fit_columns()
+        values = self.tensorize(train_df, cols)
+        val_values = (
+            self.tensorize(validation_data, cols)
+            if validation_data is not None
+            else None
+        )
+        self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
+        opt = make_optimizer(self, optimizer, learning_rate)
+
+        def validate():
+            if val_values is None:
+                return None
+            with torch.no_grad():
+                return {self.name: float(-self.row_log_prob(val_values).mean())}
+
+        train_loop(
+            self,
+            self.name,
+            [self],
+            values,
+            validate,
+            opt,
+            cbs,
+            epochs=epochs,
+            batch_size=batch_size,
+            verbose=verbose,
+            seed=seed,
+        )
+        return self
+
+    def _recenter(self, values: dict[str, Tensor]) -> None:
+        r"""Run every shift term's post-fit ``finalize`` (the VC re-centering).
+
+        A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
+        over the train rows; the modelled function does not change.
+        """
+        feats = self.features(values)
+        for m in self.shifts.values():
+            m.finalize(feats)
+
+    def fit_classical(
+        self,
+        train_df: pd.DataFrame,
+        *,
+        max_iter: int = 5000,
+        history_size: int = 50,
+    ) -> dict:
+        """Fit a simple intercept with ``LS`` terms the classical way.
+
+        The fit uses full batches, float64, and L-BFGS with a strong-Wolfe
+        line search, then Newton steps on the exact Hessian. There are no
+        minibatches, no schedule and no early stopping, so the fit is
+        deterministic; the report says whether it reached the
+        maximum-likelihood estimate. Any other term raises.
+        ``docs/fitting.md`` says why.
+
+        Parameters
+        ----------
+        train_df : pd.DataFrame
+            Training rows: the node's column and its parents' columns.
+        max_iter : int, optional
+            Upper limit on L-BFGS iterations and Newton steps together, by
+            default 5000.
+        history_size : int, optional
+            L-BFGS memory, by default 50.
+
+        Returns
+        -------
+        dict
+            A convergence report: ``converged``, ``stop_reason``, ``n_iter``,
+            ``final_nll``, ``grad_norm``, ``decrement``, ``seconds``, and the
+            fitted ``LS`` weights as ``coefficients``, ``{parent: array}``.
+
+        Warns
+        -----
+        UserWarning
+            If the report is not ``converged``, with its ``stop_reason`` and
+            ``decrement``.
+
+        Raises
+        ------
+        ValueError
+            If a term is not classical: anything but the simple intercept and
+            ``LS``, if an ordinal value is not a level index, or if the node's
+            calibration refuses the frame.
+        KeyError
+            If the frame lacks a column the node reads.
+
+        Notes
+        -----
+        L-BFGS stops when one iteration lowers the NLL by less than 1e-9.
+        The coefficients are read while the node is float64.
+
+        float64 is a transient compute mode: ``self.double()`` converts the
+        parameters and the range buffers of the transform in one call, and the
+        node returns to float32 afterwards, so the stored model and
+        ``save``/``load`` stay float32.
+
+        ``stop_reason`` is what ended the run: ``"tolerance"`` when L-BFGS and
+        the Newton steps stopped on their own, ``"max_iter"`` when the
+        iteration budget ran out, and ``"max_eval"`` when torch's evaluation
+        budget (``max_iter * 5 // 4`` closure calls, line searches included)
+        ran out first. ``n_iter`` counts the L-BFGS iterations and the Newton
+        steps. ``tolerance_grad`` is 0, so the gradient never ends the run.
+        Only a ``"tolerance"`` stop of L-BFGS gets the Newton steps.
+
+        The Newton steps stop when the ``decrement`` is at most
+        ``DECREMENT_TOL`` (1e-9), or when no step lowers the NLL. The decrement
+        is the decrease of the mean NLL that a Newton step still expects. It
+        does not depend on the scale of the parents, which the gradient norm
+        does. A Bernstein NLL converges only linearly in its weakly curved
+        tail coefficients, so this can take many steps. A spline NLL
+        is only piecewise smooth: at a kink its Hessian is indefinite, no step
+        lowers the NLL, and the decrement is above the bound.
+
+        ``converged`` is ``stop_reason == "tolerance"``: a stall short of the
+        optimum is not converged, because the Newton steps continue from it
+        until they stop on their own or spend the budget.
+
+        The Newton step skips the eigenvalues of the Hessian at float64 noise
+        level. So it does not move along a direction with zero curvature,
+        such as the one that the one-hot of an ordinal parent shares with the
+        cutpoints. Compare the contrasts ``w[k] - w[0]`` with other software.
+        """
+        self._check_classical()
+        self._calibrate(train_df, marginal_init=False, stacklevel=3)
+        self.double()
+        t0 = time.perf_counter()
+        try:
+            values = self.tensorize(train_df)
+            self.train()
+            opt = torch.optim.LBFGS(
+                self.parameters(),
+                lr=1.0,
+                max_iter=max_iter,
+                history_size=history_size,
+                tolerance_grad=0.0,
+                tolerance_change=1e-9,
+                line_search_fn="strong_wolfe",
+            )
+
+            def closure():
+                opt.zero_grad()
+                loss = -self.row_log_prob(values).mean()
+                loss.backward()
+                return loss
+
+            opt.step(closure)
+            state = next(iter(opt.state.values()))
+            n_iter = state["n_iter"]
+            if n_iter >= max_iter:
+                stop_reason = "max_iter"
+            elif state["func_evals"] >= opt.param_groups[0]["max_eval"]:
+                stop_reason = "max_eval"
+            else:
+                stop_reason = "tolerance"
+            if stop_reason == "tolerance":
+                decrement, steps, settled = polish_with_newton(
+                    self, values, max_iter - n_iter
+                )
+                n_iter += steps
+                if not settled:
+                    stop_reason = "max_iter"
+            else:
+                decrement = compute_newton_step(self, values)[1]
+            final_nll = float(closure().detach())
+            grad_norm = float(
+                torch.nn.utils.get_total_norm(
+                    [p.grad for p in self.parameters() if p.grad is not None]
+                )
+            )
+            converged = stop_reason == "tolerance"
+            coefs = self.ls_coefficients()
+        finally:
+            self.float()
+        self.eval()
+
+        if not converged:
+            warnings.warn(
+                f"fit_classical did not converge on node {self.name!r}: "
+                f"stop_reason={stop_reason!r} after {n_iter} iterations, "
+                f"decrement={decrement:.2e} (bound {DECREMENT_TOL}). Raise max_iter "
+                "or read the report.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return {
+            "converged": converged,
+            "stop_reason": stop_reason,
+            "n_iter": n_iter,
+            "final_nll": final_nll,
+            "grad_norm": grad_norm,
+            "decrement": decrement,
+            "seconds": time.perf_counter() - t0,
+            "coefficients": coefs,
+        }
+
+    def _check_classical(self) -> None:
+        """Refuse a term the classical fit cannot take."""
+        other = sorted({t.name for t in self.node_spec.terms if not t.classical})
+        if other:
+            raise ValueError(
+                "fit_classical requires an all-`ls` spec, that is a simple "
+                f"intercept and LS terms only; node {self.name!r} has {other} "
+                "terms. Use fit() for flexible models."
+            )
 
     def warm_start(self, train_df: pd.DataFrame) -> dict:
         r"""Start each ``VC`` $\beta_0$ at the classical linear treatment effect.
