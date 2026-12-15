@@ -104,6 +104,33 @@ def test_a_float64_flow_freezes_float64_statistics():
     np.testing.assert_array_equal(train.numpy().ravel(), x1)
 
 
+def test_transformed_parents_may_run_against_the_frame_order():
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(CS("x2", "x1", units=[4], input_transform="standardize")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(df)
+    tr = flow.nodes["x3"].shifts["x2+x1"].input_transform
+    np.testing.assert_allclose(tr.mean.numpy(), df[["x2", "x1"]].mean(), rtol=1e-6)
+
+
+def test_load_gives_the_frozen_train_column_the_model_dtype(tmp_path):
+    df = _frame()
+    spec = {
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CS("x1", units=[4], input_transform=_halve)),
+    }
+    flow = CausalFlowDAG(spec, seed=0).double()
+    flow._calibrate(df)
+    flow.save(tmp_path / "f.pt")
+    back = CausalFlowDAG.load(tmp_path / "f.pt")
+    train = back.nodes["x2"].shifts["x1"].input_transform.train_cols
+    assert train.dtype == torch.float32
+
+
 def test_callable_gets_the_frozen_train_column():
     df = _frame()
     spec = {

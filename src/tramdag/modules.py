@@ -194,7 +194,9 @@ class _InputTransform(nn.Module):
         """Give the callable block the shape of the checkpoint, then load it."""
         key = prefix + "train_cols"
         if key in state_dict:
-            self.train_cols = torch.empty_like(state_dict[key])
+            self.train_cols = torch.empty_like(
+                state_dict[key], dtype=self.train_cols.dtype
+            )
         super()._load_from_state_dict(state_dict, prefix, *args)
 
     def forward(self, x: Tensor, col: str) -> Tensor:
@@ -293,7 +295,7 @@ class TermModule(nn.Module):
         if tr is None:
             return
         buf = next(tr.buffers())
-        cols = train_df[list(tr.cols)].to_numpy(dtype=np.float64)
+        cols = np.ascontiguousarray(train_df[list(tr.cols)].to_numpy(dtype=np.float64))
         tr.set_stats(torch.tensor(cols, dtype=buf.dtype, device=buf.device))
 
     def _list_side_columns(self) -> tuple[str, ...]:
