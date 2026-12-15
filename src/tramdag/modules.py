@@ -471,8 +471,7 @@ class AdditiveInterceptModule(InterceptModule):
     """``allow_interaction=False``: one net per parent, outputs summed.
 
     Each parent reshapes the transform independently, in unconstrained
-    coefficient space. The submodule stays named ``nets``, because
-    ``tests/test_statedict_stability.py`` pins the state-dict path.
+    coefficient space.
 
     Parameters
     ----------

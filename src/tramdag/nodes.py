@@ -239,8 +239,8 @@ class Node(NodeFitMixin, nn.Module):
     rest of the package reads ``kind`` or the schema entry to check, convert
     or display values.
 
-    The node builds one module per shift term in formula order, because the
-    draws of one seeded stream are pinned to it. Each shift names its own key: the
+    The node builds one module per shift term in formula order, so one
+    seeded stream gives the same draws. Each shift names its own key: the
     parent, ``"a+b"`` for a joint CS (its sources follow the parents),
     the treatment for a VC. Two shifts with the same key raise. The
     ``intercept_module`` of the first term picks the intercept slot: the free
@@ -469,8 +469,8 @@ class Node(NodeFitMixin, nn.Module):
     def theta_shift(self, feats: dict[str, Tensor], n: int) -> tuple[Tensor, Tensor]:
         """Compute the transform parameters and the total shift of the node.
 
-        The shifts add in ``order``, plain shifts first and VC last. The stable
-        sort keeps the pinned order.
+        The shifts add in ``order``, plain shifts first and VC last; shifts
+        with the same ``order`` add in formula order.
 
         Parameters
         ----------

@@ -244,12 +244,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         Raises
         ------
         KeyError
-            If the frame lacks one of the columns, by name. A spec/data
-            mismatch would otherwise surface deep inside a tensor op.
+            If the frame lacks one of the columns, by name.
         ValueError
-            If an ordinal column is not a level index of its node. The
-            one-hot encoding would otherwise truncate 1.5 to level 1 in
-            silence, or fail inside ``one_hot`` without naming the node.
+            If an ordinal column is not a level index of its node.
         """
         cols = [*self.order, *self.sources] if cols is None else cols
         ordinal = {
