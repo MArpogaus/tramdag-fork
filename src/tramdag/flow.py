@@ -10,7 +10,6 @@ that only read fitted weights live in ``readouts.py``.
 from __future__ import annotations
 
 import copy
-from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +19,7 @@ from torch import Tensor, nn
 
 from . import scores
 from .fitting import FitMixin
-from .modules import ShiftModule, TermModule, column_transforms
+from .modules import ShiftModule, TermModule
 from .networks import MLP
 from .nodes import (
     Node,
@@ -65,51 +64,19 @@ def _init_linear(m: nn.Linear, init: str) -> None:
             nn.init.normal_(m.bias, std=0.05)
 
 
-def _load_source(name: str, source: SourceNode, x: Tensor, train: Tensor) -> Tensor:
-    """Give ``source.load(x)`` for the source ``name``; ``train`` is unused.
-
-    Raises
-    ------
-    ValueError
-        If ``load`` fails, or does not return a tensor with one row for each
-        row of ``x``, or returns a floating tensor in another dtype than ``x``.
-    """
-    label = f"source {name!r}: {type(source).__name__}.load"
-    try:
-        out = source.load(x)
-    except Exception as err:
-        raise ValueError(f"{label} failed on its IDs: {err!r}") from err
-    if not (isinstance(out, Tensor) and out.shape[:1] == x.shape[:1]):
-        got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
-        raise ValueError(
-            f"{label} must return a torch.Tensor with {len(x)} rows, got {got}"
-        )
-    if out.is_floating_point() and out.dtype != x.dtype:
-        raise ValueError(
-            f"{label} must return a floating tensor in the model dtype "
-            f"{x.dtype}, got {out.dtype}"
-        )
-    return out
-
-
 def _resolve_source_parents(term: Term, sources: dict[str, SourceNode]) -> Term:
     """Give the term with its source parents moved into its context path.
 
     A term without source parents comes back as it is. Otherwise a copy
-    keeps the other parents. The copy reads each source as ``context``, and
-    the ``load`` of that source is the input transform of its column.
-    The plain form of ``input_transform`` becomes one mapping entry per
-    remaining parent.
+    keeps the other parents, and its ``context`` maps each source it reads
+    to its ``SourceNode``.
     """
-    read = tuple(p for p in term.parents if p in sources)
+    read = [p for p in term.parents if p in sources]
     if not read:
         return term
     out = copy.copy(term)
     out.parents = tuple(p for p in term.parents if p not in sources)
-    out.context = read
-    out.input_transform = column_transforms(term.input_transform, out.parents, {}) | {
-        s: partial(_load_source, s, sources[s]) for s in read
-    }
+    out.context = {s: sources[s] for s in read}
     return out
 
 

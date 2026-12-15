@@ -252,7 +252,7 @@ def test_a_custom_term_that_reads_sources_gets_the_reader_rules():
 def test_a_plain_or_empty_transform_reaches_the_parents_only():
     """The plain form transforms the node parent; an empty mapping none."""
     df = _frame(40)
-    for value, want in [("minmax", ("x", "c")), ({}, ("c",))]:
+    for value, want in [("minmax", ("x",)), ({}, None)]:
         spec = {
             "c": ColumnSourceNode(),
             "x": ContinuousNode(),
@@ -260,7 +260,8 @@ def test_a_plain_or_empty_transform_reaches_the_parents_only():
         }
         flow = CausalFlowDAG(spec, seed=0)
         flow.fit(df, epochs=1, batch_size=40, seed=0)
-        assert flow.nodes["y"].shifts["x+c"].input_transform.cols == want
+        tr = flow.nodes["y"].shifts["x+c"].input_transform
+        assert (tr if tr is None else tr.cols) == want
 
 
 def test_node_save_refuses_a_node_that_reads_a_source(tmp_path):
@@ -549,7 +550,7 @@ def test_a_mapping_transforms_a_parent_and_the_source_loads_its_column():
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
     shift.shift_value(node, node.features(feats) | {"c": feats["c"]})
-    assert tuple(shift.input_transform.cols) == ("x", "c")
+    assert tuple(shift.input_transform.cols) == ("x",)
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
     np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))

@@ -36,10 +36,38 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from .nodes import Node
+    from .sources import SourceNode
     from .spec import Term
 
 
 # %% private functions -----------------------------------------------------------------
+def _load_source(name: str, source: SourceNode, x: Tensor) -> Tensor:
+    """Give ``source.load(x)`` for the source ``name``.
+
+    Raises
+    ------
+    ValueError
+        If ``load`` fails, or does not return a tensor with one row for each
+        row of ``x``, or returns a floating tensor in another dtype than ``x``.
+    """
+    label = f"source {name!r}: {type(source).__name__}.load"
+    try:
+        out = source.load(x)
+    except Exception as err:
+        raise ValueError(f"{label} failed on its IDs: {err!r}") from err
+    if not (isinstance(out, Tensor) and out.shape[:1] == x.shape[:1]):
+        got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
+        raise ValueError(
+            f"{label} must return a torch.Tensor with {len(x)} rows, got {got}"
+        )
+    if out.is_floating_point() and out.dtype != x.dtype:
+        raise ValueError(
+            f"{label} must return a floating tensor in the model dtype "
+            f"{x.dtype}, got {out.dtype}"
+        )
+    return out
+
+
 def _build_network(
     term: Term, schema: dict[str, str | int], parents: tuple[str, ...], n_out: int
 ) -> nn.Module:
@@ -55,12 +83,11 @@ def column_transforms(
 
     ``value`` is a term's ``input_transform``: ``None``, one transform for
     every continuous input, or a mapping ``{input: transform}``. An ordinal
-    input enters one-hot and gets none. A source is not in the
-    schema and counts as continuous.
+    input enters one-hot and gets none.
     """
     if value is None:
         return {}
-    continuous = [c for c in cols if schema.get(c, "continuous") == "continuous"]
+    continuous = [c for c in cols if schema[c] == "continuous"]
     if isinstance(value, dict):
         return {c: value[c] for c in continuous if c in value}
     return dict.fromkeys(continuous, value)
@@ -197,15 +224,15 @@ class TermModule(nn.Module):
     def _attach_inputs(
         self, term: Term, schema: dict[str, str | int], parents: tuple[str, ...]
     ) -> None:
-        """Set ``context`` and register the input transform of the network inputs.
+        """Set ``context`` and register the input transform of ``parents``.
 
-        The network inputs are ``parents`` and the sources of the term.
+        ``term.context`` maps each source of the term to its ``SourceNode``.
         Ordinal one-hots pass through untransformed, so a term whose
         transformed inputs are all ordinal carries none.
         """
         self.context = tuple(term.context)
-        inputs = (*parents, *self.context)
-        transforms = column_transforms(term.input_transform, inputs, schema)
+        self._sources = dict(term.context)
+        transforms = column_transforms(term.input_transform, parents, schema)
         if transforms:
             self.add_module("_input_transform", _InputTransform(transforms))
 
@@ -216,9 +243,9 @@ class TermModule(nn.Module):
 
         A parent column with an input transform goes through it, with the
         statistics frozen at calibration. Without parents ``x`` is ``(n, 0)``.
-        Each source enters as the output of its input transform, which is its
-        ``load``. Training and the read-outs read the network inputs here, so
-        a query sees the model that was fitted.
+        Each source enters as the output of its ``load``. Training and the
+        read-outs read the network inputs here, so a query sees the model that
+        was fitted.
         """
         tr = self.input_transform
         if parents:
@@ -232,7 +259,10 @@ class TermModule(nn.Module):
         else:
             first = feats[self.context[0]]
             x = first.new_zeros((len(first), 0))
-        return x, [tr(feats[c].view(-1, 1), c) for c in self.context]
+        return x, [
+            _load_source(c, self._sources[c], feats[c].view(-1, 1))
+            for c in self.context
+        ]
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Give the term's parameters by role; all of them are ``"networks"`` here.

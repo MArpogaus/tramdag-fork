@@ -159,11 +159,11 @@ given input that the spec does not model ([networks.md](networks.md#sources)).
 
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context
-path, `net(x, *sources)`. The `load` of the source becomes the input transform
-of that column. So the nodes, the term modules, the fits and the scores see
-the context path only. `flow.spec` keeps the written form for `save`, the
-plot and equality. The topological order and `to_matrix` leave out the
-sources.
+path, `net(x, *sources)`. The copy maps each source to its `SourceNode`, and
+the term module calls its `load` on the column. So the nodes, the term
+modules, the fits and the scores see the context path only. `flow.spec` keeps
+the written form for `save`, the plot and equality. The topological order and
+`to_matrix` leave out the sources.
 
 The two modelled node kinds are continuous and ordinal. The maths that
 differs by kind is an if/else in three places.

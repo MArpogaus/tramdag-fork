@@ -23,7 +23,9 @@ docs and the spelling nearly every caller uses.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Mapping
 from graphlib import CycleError, TopologicalSorter
+from types import MappingProxyType
 
 from torch import nn
 
@@ -584,9 +586,9 @@ class Term:
         Whether a parent of the term may be a source. A joint ``I`` and a
         ``CS`` say yes; ``LS``, ``VC``, an additive ``I`` and a custom term
         by default say no.
-    context : tuple[str, ...]
-        The source parents, which the flow moves out of ``parents`` on its
-        copy of the term; empty in a written spec.
+    context : Mapping[str, SourceNode]
+        The source parents by name, which the flow moves out of ``parents``
+        on its copy of the term; empty in a written spec.
     classical : bool
         Whether the exact classical fit (``fit_classical``) handles the
         term. ``LS`` and the simple intercept say yes.
@@ -602,7 +604,7 @@ class Term:
 
     reads_sources = False
     classical = False
-    context: tuple[str, ...] = ()
+    context: Mapping[str, SourceNode] = MappingProxyType({})
     net: type | None = None
     input_transform: object = None
 
