@@ -191,6 +191,13 @@ class _InputTransform(nn.Module):
             else:
                 self.train_cols = block
 
+    def _load_from_state_dict(self, state_dict: dict, prefix: str, *args) -> None:
+        """Give the callable block the shape of the checkpoint, then load it."""
+        key = prefix + "train_cols"
+        if key in state_dict:
+            self.train_cols = torch.empty_like(state_dict[key])
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
     def forward(self, x: Tensor, col: str) -> Tensor:
         """Transform the column ``col``, shape ``(n, 1)``, by its method."""
         method = self.methods[col]

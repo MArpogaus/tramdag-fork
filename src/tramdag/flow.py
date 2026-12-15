@@ -26,7 +26,6 @@ from .nodes import (
     check_columns,
     check_level_values,
     encode,
-    read_checkpoint,
     schema_entry,
     seeded,
     tensorize,
@@ -774,7 +773,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
     def load(cls, path: str | Path, device: str = "cpu") -> CausalFlowDAG:
         """Restore a model from a checkpoint.
 
-        The nodes' ``history`` and ``flow.meta`` are refilled.
+        The nodes' ``history`` and ``flow.meta`` are refilled. The
+        construction is seeded, so it leaves torch's global RNG state as it
+        is.
 
         Parameters
         ----------
@@ -788,13 +789,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         CausalFlowDAG
             The restored model, in eval mode.
         """
-
-        def build(ckpt: dict) -> CausalFlowDAG:
-            spec = spec_from_dict(ckpt["spec"])
-            return cls(spec, device=device, init=ckpt["init"])
-
-        flow, ckpt = read_checkpoint(path, device, build)
+        ckpt = torch.load(path, map_location=device, weights_only=False)
+        flow = cls(spec_from_dict(ckpt["spec"]), device, seed=0, init=ckpt["init"])
+        flow.load_state_dict(ckpt["state_dict"])
         for name, history in ckpt["history"].items():
             flow.nodes[name].history = history
-        flow.eval()
-        return flow
+        flow.meta = ckpt["meta"]
+        return flow.eval()

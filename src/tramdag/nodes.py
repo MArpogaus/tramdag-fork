@@ -15,7 +15,6 @@ import copy
 import pickle
 import warnings
 import zlib
-from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -208,41 +207,6 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
             "module-level class; use 'minmax'/'standardize', or define the "
             "callable at module level"
         ) from err
-
-
-def load_weights(module: nn.Module, state_dict: dict) -> None:
-    """Load a checkpoint's state dict into a freshly built module.
-
-    A callable input transform's frozen train columns take the checkpoint's
-    shape first; their buffer is empty until calibration.
-    """
-    for name, t in state_dict.items():
-        if not name.endswith(".train_cols"):
-            continue
-        buf = module.get_buffer(name)
-        if buf.shape != t.shape:
-            mod_path, _, buf_name = name.rpartition(".")
-            module.get_submodule(mod_path).register_buffer(
-                buf_name, torch.empty_like(t)
-            )
-    module.load_state_dict(state_dict)
-
-
-def read_checkpoint(
-    path: str | Path, device, build: Callable[[dict], nn.Module]
-) -> tuple[nn.Module, dict]:
-    """Rebuild a model from a checkpoint that [`write_checkpoint`][] wrote.
-
-    ``build(ckpt)`` constructs the model; the global RNG state stays as it
-    is. The weights load and ``meta`` is set. The checkpoint comes back for
-    the steps that differ by model.
-    """
-    ckpt = torch.load(path, map_location=device, weights_only=False)
-    with torch.random.fork_rng(devices=[]):
-        model = build(ckpt)
-    load_weights(model, ckpt["state_dict"])
-    model.meta = ckpt["meta"]
-    return model, ckpt
 
 
 @contextlib.contextmanager
@@ -638,7 +602,8 @@ class Node(NodeFitMixin, nn.Module):
     def load(cls, path: str | Path, device: str = "cpu") -> Node:
         """Restore a node from a checkpoint written by [`save`][].
 
-        The node's ``history`` and ``meta`` are refilled.
+        The node's ``history`` and ``meta`` are refilled. The construction
+        is seeded, so it leaves torch's global RNG state as it is.
 
         Parameters
         ----------
@@ -652,12 +617,11 @@ class Node(NodeFitMixin, nn.Module):
         Node
             The restored node, in eval mode.
         """
-
-        def build(ckpt: dict) -> Node:
-            name = ckpt["name"]
-            spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-            return cls(name, spec, ckpt["schema"]).to(device)
-
-        node, ckpt = read_checkpoint(path, device, build)
+        ckpt = torch.load(path, map_location=device, weights_only=False)
+        name = ckpt["name"]
+        spec = spec_from_dict({name: ckpt["node_spec"]})[name]
+        node = cls(name, spec, ckpt["schema"], seed=0).to(device)
+        node.load_state_dict(ckpt["state_dict"])
         node.history = ckpt["history"]
+        node.meta = ckpt["meta"]
         return node.eval()
