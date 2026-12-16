@@ -10,6 +10,7 @@ then give the same numbers.
 import copy
 import math
 import multiprocessing
+import os
 import pickle
 import re
 import time
@@ -40,7 +41,7 @@ from tramdag import (
     load_npy,
     plot_marginals,
 )
-from tramdag.fitting import _load_batches
+from tramdag.fitting import _make_batch_loader
 from tramdag.modules import ShiftModule
 from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
 
@@ -125,6 +126,23 @@ def _timed_fit(fit, num_workers):
         _frame(400), epochs=1, batch_size=50, seed=0, num_workers=num_workers
     )
     return time.perf_counter() - start, flow.state_dict()
+
+
+def _record(path, ids):
+    with path.open("a") as f:
+        f.write(f"{os.getpid()} {torch.rand(1).item()!r}\n")
+    return ids
+
+
+def _recorded_fit(path, seed):
+    spec = {
+        "c": SourceNode(partial(_record, path)),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit_jointly(_frame(200), epochs=3, batch_size=50, seed=seed, num_workers=2)
+    return [line.split() for line in path.read_text().splitlines()]
 
 
 def _at_most(ids):
@@ -288,15 +306,31 @@ def test_loading_workers_need_one_fit_process():
 
 
 def test_the_source_loader_draws_nothing_from_the_global_rng():
-    """The ``DataLoader`` of the sources keeps torch's global stream, which
-    seeds the dropout of a fit.
+    """The ``DataLoader`` of a fit keeps torch's global stream, which seeds
+    the dropout of a fit.
     """
     values = {"c": torch.arange(10.0)}
-    batches = list(torch.arange(10).split(5))
+    loader = _make_batch_loader(values, {"c": SourceNode(_column)}, 5, 0, 0)
     torch.manual_seed(0)
     state = torch.get_rng_state()
-    list(_load_batches(batches, values, {"c": SourceNode(_column)}, 0))
+    list(loader)
     assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_loading_workers_start_once_and_draw_by_the_seed(tmp_path):
+    """Two loading processes serve all three epochs of a fit. A random
+    ``load`` draws anew in each epoch, and the same ``seed`` repeats its
+    draws.
+    """
+    first = _recorded_fit(tmp_path / "a", seed=1)
+    again = _recorded_fit(tmp_path / "b", seed=1)
+    other = _recorded_fit(tmp_path / "c", seed=2)
+    assert len(first) == 12
+    assert len({pid for pid, _ in first}) == 2
+    draws = sorted(d for _, d in first)
+    assert len(set(draws)) == 12
+    assert draws == sorted(d for _, d in again)
+    assert draws != sorted(d for _, d in other)
 
 
 def test_plot_marginals_samples_in_chunks():

@@ -17,7 +17,7 @@ import contextlib
 import math
 import multiprocessing
 import zlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -83,34 +83,42 @@ def _list_penalized_modules(nodes: list) -> list:
 
 
 def _load_batch(
-    sources: dict[str, SourceNode], ids: dict[str, Tensor], idx: Tensor
-) -> dict[str, Tensor]:
-    """Give the load of each source for the rows ``idx``, from its CPU IDs."""
-    return {k: load_source(k, s, ids[k][idx].view(-1, 1)) for k, s in sources.items()}
+    sources: dict[str, SourceNode], ids: dict[str, Tensor], rows: list[int]
+) -> tuple[Tensor, dict[str, Tensor]]:
+    """Give the row indices of a batch and the load of each source for them."""
+    idx = torch.tensor(rows)
+    loads = {k: load_source(k, s, ids[k][idx].view(-1, 1)) for k, s in sources.items()}
+    return idx, loads
 
 
-def _load_batches(
-    batches: list[Tensor],
+def _make_batch_loader(
     values: dict[str, Tensor],
     sources: dict[str, SourceNode],
+    batch_size: int,
+    seed: int | None,
     num_workers: int,
-) -> Iterable[dict[str, Tensor]]:
-    """Give the loads of the sources for each batch of row indices, in order.
+) -> DataLoader:
+    """Give the ``DataLoader`` of a fit: each epoch, the shuffled batches and loads.
 
-    A ``DataLoader`` over the index lists runs the loads, in ``num_workers``
-    processes. Its own generator
-    keeps it from drawing from torch's global stream. Without sources there
-    is nothing to load.
+    One loader serves every epoch, so its ``num_workers`` processes start once.
+    Its own generator, seeded by ``seed``, seeds the processes and keeps the
+    loader from drawing from torch's global stream.
     """
-    if not sources:
-        return [{}] * len(batches)
+    n = len(next(iter(values.values())))
+    shuffle = None if seed is None else torch.Generator().manual_seed(seed)
+    workers = torch.Generator()
+    if seed is None:
+        workers.seed()
+    else:
+        workers.manual_seed(seed)
     ids = {k: values[k].cpu() for k in sources}
     return DataLoader(
-        [idx.cpu() for idx in batches],
-        batch_size=None,
+        range(n),
+        batch_sampler=_ShuffledBatches(n, batch_size, shuffle),
         collate_fn=partial(_load_batch, sources, ids),
         num_workers=num_workers,
-        generator=torch.Generator(),
+        persistent_workers=num_workers > 0,
+        generator=workers,
     )
 
 
@@ -140,42 +148,39 @@ def _fit_epoch(
     nodes: list,
     values: dict[str, Tensor],
     readers: dict[str, Callable[[Tensor], Tensor]],
-    load: Callable[[list[Tensor]], Iterable[dict[str, Tensor]]],
+    loader: DataLoader,
     opt: torch.optim.Optimizer,
-    batch_size: int,
     penalized: list,
-    generator: torch.Generator | None,
 ) -> dict[str, float]:
     """One shuffled pass over the rows; give the epoch-mean train NLL per node.
 
     The loss of a step is the sum of the nodes' mean NLLs, so one node is
     ``Node.fit`` and all nodes are ``fit_jointly``. Each batch takes its rows
     of every column, the representation of each reader's column and, from
-    ``load``, the load of each source, once for all nodes. A batch of one row
-    is skipped, before its load. The mean runs over the rows stepped on, not
-    over ``n``. A skipped trailing row would otherwise scale the epoch NLL
-    down by 1/n. The penalty joins the loss but not the history.
+    ``loader``, the load of each source, once for all nodes. The mean runs
+    over the rows stepped on, not over ``n``: the loader leaves out a
+    one-row batch. The penalty joins the loss but not the history.
     """
     column = values[nodes[0].name]
     n = len(column)
     acc = dict.fromkeys([nd.name for nd in nodes], 0.0)
     trained = 0
-    perm = torch.randperm(n, generator=generator).to(column.device)
-    batches = [idx for idx in perm.split(batch_size) if idx.numel() >= 2]
-    for idx, loaded in zip(batches, load(batches), strict=True):
-        trained += int(idx.numel())
+    for idx, loaded in loader:
+        idx = idx.to(column.device)
+        trained += len(idx)
         batch = {k: v[idx] for k, v in values.items()}
         reps = assemble_inputs(batch, readers, {})
         reps |= {k: v.to(column.device) for k, v in loaded.items()}
         nlls = _take_step(nodes, batch, reps, opt, penalized, n)
         for k, v in nlls.items():
-            acc[k] += float(v.detach()) * idx.numel()
+            acc[k] += float(v.detach()) * len(idx)
     if trained == 0:
         raise ValueError(
             f"fit() trained on no row: {n} row(s) split at batch_size="
-            f"{batch_size} leaves only single-row batches, and the loop skips "
-            "those, because a one-row batch carries no gradient and batch_norm "
-            "cannot normalize over it. Give at least two rows."
+            f"{loader.batch_sampler.batch_size} leaves only single-row batches, "
+            "and the loop skips those, because a one-row batch carries no "
+            "gradient and batch_norm cannot normalize over it. Give at least "
+            "two rows."
         )
     return {k: v / trained for k, v in acc.items()}
 
@@ -397,13 +402,7 @@ def train_loop(
     ``fit/<label>``.
     """
     callbacks = list(callbacks)
-    generator = None if seed is None else torch.Generator().manual_seed(seed)
-    load = partial(
-        _load_batches,
-        values=values,
-        sources=sources,
-        num_workers=num_workers,
-    )
+    loader = _make_batch_loader(values, sources, batch_size, seed, num_workers)
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
         for nd in nodes:
@@ -412,9 +411,7 @@ def train_loop(
             cb.on_fit_begin(target, opt)
         for epoch in range(1, epochs + 1):
             target.train()
-            train = _fit_epoch(
-                nodes, values, readers, load, opt, batch_size, penalized, generator
-            )
+            train = _fit_epoch(nodes, values, readers, loader, opt, penalized)
             target.eval()
             val = validate()
             _record_history(nodes, train, val)
@@ -527,6 +524,29 @@ def polish_with_newton(
                 vector_to_parameters(x, params)
                 return decrement, steps, True
     return compute_newton_step(node, values)[1], max_steps, False
+
+
+# %% private classes -------------------------------------------------------------------
+class _ShuffledBatches:
+    """The row batches of one shuffled pass, drawn anew at each iteration.
+
+    A batch of one row is left out: it carries no gradient, and batch norm
+    cannot normalize over it.
+    """
+
+    def __init__(self, n: int, batch_size: int, generator: torch.Generator | None):
+        self.n = n
+        self.batch_size = batch_size
+        self.generator = generator
+
+    def __iter__(self) -> Iterator[list[int]]:
+        """Give the batches of a new permutation of the rows.
+
+        The permutation is drawn at the first batch, not at ``iter``: a
+        ``DataLoader`` with workers calls ``iter`` twice per epoch.
+        """
+        perm = torch.randperm(self.n, generator=self.generator)
+        yield from (b.tolist() for b in perm.split(self.batch_size) if len(b) >= 2)
 
 
 # %% public classes --------------------------------------------------------------------

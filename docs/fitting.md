@@ -78,11 +78,13 @@ the final weights unless a callback restores others. The
 - **Sources.** Each batch loads each source once for all the terms of a
   node. `fit` runs one loop per node, so each node that reads a source loads
   it; `fit_jointly` loads it once for all nodes. `num_workers=` loads the
-  sources of the next batches in that many processes. A
-  `torch.utils.data.DataLoader` runs them over the batches of the seeded
-  shuffle, so the weights do not depend on it. The workers start again in
-  each epoch. The validation loads in the fitting process. The default 0
-  loads in the fitting process. A fit with `n_jobs > 1` takes no
+  sources of the next batches in that many processes. One
+  `torch.utils.data.DataLoader` serves all epochs, so the processes start
+  once per fit. The batches follow the seeded shuffle, and `seed=` seeds the
+  processes. So a deterministic `load` gives the same weights for every
+  `num_workers`. A random `load` repeats its draws for the same `seed` and
+  `num_workers`. The validation and the default 0 load in the fitting
+  process. A fit with `n_jobs > 1` takes no
   `num_workers`.
 - **Validation.** With `validation_data=` or `validation_split=`, `fit`
   records each node's validation NLL after every epoch. `validation_split`

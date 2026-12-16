@@ -175,8 +175,9 @@ assert torch.equal(scaled.load(ids), 2 * flow.sources["img_id"].load(ids))
 # ## Loading in workers
 #
 # `num_workers=` loads the images of the next batches in other processes. The
-# batches follow the seeded shuffle, so the weights do not depend on it. Here
-# the loader only reads a small file, so the workers save no time.
+# batches follow the seeded shuffle and this loader is deterministic, so the
+# weights do not depend on it. Here the loader only reads a small file, so
+# the workers save no time.
 
 # %%
 fits = []

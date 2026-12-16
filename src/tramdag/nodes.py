@@ -823,9 +823,10 @@ class Node(nn.Module):
             the fit; its docstring is the contract.
         num_workers : int, optional
             Processes that load the sources of the batches, by default 0:
-            the fit loads them itself. A ``torch.utils.data.DataLoader``
-            runs them over the batches of the seeded shuffle, so the weights
-            do not depend on it. It loads nothing for a fit without sources.
+            the fit loads them itself. One ``torch.utils.data.DataLoader``
+            runs them over the batches of the seeded shuffle, and ``seed``
+            seeds the processes. So a deterministic ``load`` gives the same
+            weights for every ``num_workers``.
 
         Returns
         -------
