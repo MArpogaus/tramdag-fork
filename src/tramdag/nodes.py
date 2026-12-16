@@ -4,7 +4,7 @@
 transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
 node and the DAG lives in which parents each node reads. ``scores.py`` and the
 read-outs read ``kind``, ``parents``, ``context``, ``shifts``, ``intercept``,
-``ut`` and ``theta_shift`` by name.
+``ut``, ``term_inputs`` and ``theta_shift`` by name.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -583,7 +583,7 @@ class Node(nn.Module):
         so a float64 model freezes float64 statistics.
         """
         buf = next(self.input_scale.buffers())
-        values = np.ascontiguousarray(column.to_numpy(dtype=np.float64))
+        values = column.to_numpy(dtype=np.float64)
         self.input_scale.set_stats(
             torch.tensor(values, dtype=buf.dtype, device=buf.device)
         )

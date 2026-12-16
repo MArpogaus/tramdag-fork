@@ -120,7 +120,8 @@ def _serialize_source(node: SourceNode) -> dict:
     as it is and serializes through pickle only.
     """
     load = node.load
-    if inspect.isfunction(load) and load.__qualname__ == load.__name__ != "<lambda>":
+    top_level = inspect.isfunction(load) and load.__qualname__ == load.__name__
+    if top_level and load.__name__ != "<lambda>":
         load = _format_import_path(load)
     return {"kind": node.kind, "load": load}
 
