@@ -81,16 +81,16 @@ def test_multi_parent_i_stays_joint_by_default():
 
 
 def test_i_transform_hoists_to_the_node():
-    node = ContinuousNode([I("x1", transform="spline", transform_kwargs={"bins": 6})])
-    assert node.transform == "spline"
+    node = ContinuousNode([I("x1", transform="Spline", transform_kwargs={"bins": 6})])
+    assert node.transform == "Spline"
     assert node.transform_kwargs == {"bins": 6}
 
 
 def test_i_dispatches_to_si_and_ci():
     """I is the fallback: no parents -> SI, parents -> CI."""
     assert I() == SI()
-    assert I(transform="spline", transform_kwargs={"bins": 6}) == SI(
-        transform="spline", transform_kwargs={"bins": 6}
+    assert I(transform="Spline", transform_kwargs={"bins": 6}) == SI(
+        transform="Spline", transform_kwargs={"bins": 6}
     )
     assert I("a", "b", units=[4]) == CI("a", "b", units=[4])
     with pytest.raises(ValueError, match="at least one parent"):
@@ -100,17 +100,17 @@ def test_i_dispatches_to_si_and_ci():
 
 
 def test_bare_i_can_carry_the_source_transform():
-    assert ContinuousNode([I(transform="affine")]).transform == "affine"
+    assert ContinuousNode([I(transform="Affine")]).transform == "Affine"
 
 
 def test_two_i_transforms_conflict():
     with pytest.raises(ValueError, match="exactly one intercept"):
-        ContinuousNode(I(transform="spline") + I("a", transform="affine"))
+        ContinuousNode(I(transform="Spline") + I("a", transform="Affine"))
 
 
 def test_ordinal_rejects_i_transform():
     with pytest.raises(ValueError, match="ordinal"):
-        OrdinalNode(3, [I("a", transform="spline")])
+        OrdinalNode(3, [I("a", transform="Spline")])
 
 
 def test_list_and_sum_build_the_identical_model():
@@ -159,14 +159,14 @@ def test_additive_flag_builds_one_net_per_parent():
 
 def test_roundtrip_keeps_hoisted_transform_and_terms():
     spec = {
-        "x1": ContinuousNode([I(transform="spline")]),
+        "x1": ContinuousNode([I(transform="Spline")]),
         "x2": ContinuousNode(I("x1") + CS("x1")),
     }
     with pytest.raises(ValueError, match="more than one"):
         validate_and_sort(spec)
     spec["x2"] = ContinuousNode(I("x1"))
     back = spec_from_dict(spec_to_dict(spec))
-    assert back["x1"].transform == "spline"
+    assert back["x1"].transform == "Spline"
     assert back["x2"].terms == [I("x1")]
 
 
@@ -184,7 +184,7 @@ def test_saved_checkpoint_of_new_syntax_loads(tmp_path):
 def test_every_option_survives_the_roundtrip():
     """One spec exercising every Term option, through the serializer."""
     spec = {
-        "a": ContinuousNode([SI(transform="spline", transform_kwargs={"bins": 6})]),
+        "a": ContinuousNode([SI(transform="Spline", transform_kwargs={"bins": 6})]),
         "b": ContinuousNode(),
         "t": OrdinalNode(2, [LS("a")]),
         "y": ContinuousNode(
@@ -263,7 +263,7 @@ def test_transform_arguments_apply_without_naming_the_transform():
     are not dropped for want of a `transform=` on the same term.
     """
     node = ContinuousNode([SI(transform_kwargs={"n_coeffs": 40})])
-    assert node.transform == "bernstein"
+    assert node.transform == "Bernstein"
     assert node.transform_kwargs == {"n_coeffs": 40}
     flow = CausalFlowDAG({"x": node}, seed=0)
     assert flow.nodes["x"].likelihood.n_params == 40
@@ -281,7 +281,7 @@ def test_a_source_node_is_canonical_too():
 def test_spec_survives_a_json_roundtrip():
     """Tuples come back as lists from json; spec_from_dict restores them."""
     spec = {
-        "x": ContinuousNode([SI(transform="spline", transform_kwargs={"bins": 6})]),
+        "x": ContinuousNode([SI(transform="Spline", transform_kwargs={"bins": 6})]),
         "t": OrdinalNode(2, [LS("x")]),
         "y": ContinuousNode(
             [

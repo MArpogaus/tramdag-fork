@@ -6,7 +6,7 @@ Notes
 -----
 ``BOUND`` is the half-width $B$ of the pre-scaled domain $[-B, B]$.
 ``RANGE_Q`` is the quantile level of the range pre-map. The flow calibration
-and ``BernsteinUT.marginal_init_theta`` must use the same level.
+and ``Bernstein.marginal_init_theta`` must use the same level.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -26,13 +26,12 @@ from zuko.transforms import (
 
 # %% global variables ------------------------------------------------------------------
 __all__ = [
-    "AffineUT",
-    "BernsteinUT",
+    "Affine",
+    "Bernstein",
     "OrdinalCutpoints",
-    "SplineUT",
+    "Spline",
     "logistic_icdf",
     "logistic_log_prob",
-    "make_univariate_transform",
     "ordinal_abduct",
     "ordinal_bounds",
     "ordinal_cutpoints",
@@ -311,34 +310,6 @@ def sample_logistic(shape, device=None, generator=None) -> Tensor:
     return logistic_icdf(torch.rand(shape, device=device, generator=generator))
 
 
-def make_univariate_transform(name: str, **kwargs) -> _ScaledUT:
-    """Build a scaled univariate transform by name.
-
-    Parameters
-    ----------
-    name : str
-        One of ``"bernstein"``, ``"spline"``, ``"affine"``.
-    **kwargs
-        Passed to the transform class.
-
-    Returns
-    -------
-    _ScaledUT
-        The transform.
-
-    Raises
-    ------
-    ValueError
-        If ``name`` is not one of the three.
-    """
-    transforms = {"bernstein": BernsteinUT, "spline": SplineUT, "affine": AffineUT}
-    if name not in transforms:
-        raise ValueError(
-            f"unknown transform {name!r}; choose one of {sorted(transforms)}"
-        )
-    return transforms[name](**kwargs)
-
-
 # %% private classes -------------------------------------------------------------------
 class _ScaledUT(torch.nn.Module):
     r"""Base class for the scaled univariate transforms.
@@ -368,7 +339,7 @@ class _ScaledUT(torch.nn.Module):
     def marginal_init_theta(self, column: np.ndarray | None) -> Tensor | None:
         """Give the calibrated marginal start, or ``None`` for no such start.
 
-        ``BernsteinUT`` overrides with its empirical-marginal start; a
+        ``Bernstein`` overrides with its empirical-marginal start; a
         spline or affine transform has none.
 
         Parameters
@@ -483,7 +454,7 @@ class _ScaledUT(torch.nn.Module):
 
 
 # %% public classes --------------------------------------------------------------------
-class BernsteinUT(_ScaledUT):
+class Bernstein(_ScaledUT):
     """TRAM-style Bernstein polynomial transform (zuko ``BernsteinTransform``).
 
     Parameters
@@ -575,7 +546,7 @@ class BernsteinUT(_ScaledUT):
         return np.log(cdf) - np.log1p(-cdf)
 
 
-class SplineUT(_ScaledUT):
+class Spline(_ScaledUT):
     """Monotone rational-quadratic spline (zuko ``MonotonicRQSTransform``).
 
     Parameters
@@ -597,7 +568,7 @@ class SplineUT(_ScaledUT):
         return MonotonicRQSTransform(widths, heights, derivs, bound=BOUND)
 
 
-class AffineUT(_ScaledUT):
+class Affine(_ScaledUT):
     """Monotone affine transform: the node-conditional is a logistic GLM.
 
     Parameters

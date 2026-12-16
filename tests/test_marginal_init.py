@@ -24,7 +24,7 @@ import torch
 
 from tramdag import LS, CausalFlowDAG, ContinuousNode, I, OrdinalNode
 from tramdag.modules import ComplexInterceptModule, SimpleInterceptModule
-from tramdag.transforms import BernsteinUT, ordinal_marginal_init_theta, ordinal_pmf
+from tramdag.transforms import Bernstein, ordinal_marginal_init_theta, ordinal_pmf
 
 
 # %% private functions -----------------------------------------------------------------
@@ -54,7 +54,7 @@ def _mixed_flow_and_df():
 # %% public functions ------------------------------------------------------------------
 def test_bernstein_marginal_init_is_calibrated_logistic_map():
     """marginal_init θ maps the pre-scaled domain onto [logit .05, logit .95]."""
-    ut = BernsteinUT()
+    ut = Bernstein()
     ut.set_range(-5.0, 5.0)
     theta = ut.marginal_init_theta(None)
     x = torch.tensor([-5.0, 0.0, 5.0])
@@ -209,7 +209,7 @@ def test_bernstein_marginal_init_follows_the_empirical_marginal():
         assert float(sum(flow.nll(df).values())) < nll_linear - 0.2, name
         assert not torch.allclose(empirical, linear)
 
-    ut = BernsteinUT()
+    ut = Bernstein()
     ut.set_range(1.0, 1.0)
     np.testing.assert_allclose(
         ut.marginal_init_theta(np.ones(10)).numpy(),

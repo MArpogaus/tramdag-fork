@@ -30,7 +30,7 @@ SPECS = {
     "flexible": lambda: {
         "x1": ContinuousNode(),
         "x2": ContinuousNode(CI("x1")),
-        "x3": ContinuousNode(SI(transform="spline") + CS("x1", "x2")),
+        "x3": ContinuousNode(SI(transform="Spline") + CS("x1", "x2")),
     },
     "vc": lambda: {
         "X1": ContinuousNode(),

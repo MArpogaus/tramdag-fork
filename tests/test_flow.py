@@ -24,9 +24,9 @@ from tramdag import (
 from tramdag.spec import spec_from_dict, spec_to_dict, validate_and_sort
 from tramdag.transforms import (
     BOUND,
-    AffineUT,
-    BernsteinUT,
-    SplineUT,
+    Affine,
+    Bernstein,
+    Spline,
     logistic_log_prob,
     ordinal_cutpoints,
     ordinal_log_prob,
@@ -63,7 +63,7 @@ def fitted_flow():
     return flow, df
 
 
-@pytest.mark.parametrize("ut", [BernsteinUT(n_coeffs=12), SplineUT(bins=6), AffineUT()])
+@pytest.mark.parametrize("ut", [Bernstein(n_coeffs=12), Spline(bins=6), Affine()])
 def test_univariate_roundtrip(ut):
     ut.set_range(-3.0, 7.0)
     n = 200
@@ -196,8 +196,8 @@ def test_ls_node_equals_proportional_odds():
     df = pd.DataFrame({"X1": x1, "X2": x2, "Y": y})
 
     spec = {
-        "X1": ContinuousNode(I(transform="affine")),
-        "X2": ContinuousNode(I(transform="affine")),
+        "X1": ContinuousNode(I(transform="Affine")),
+        "X2": ContinuousNode(I(transform="Affine")),
         "Y": OrdinalNode(4, LS("X1") + LS("X2")),
     }
     flow = CausalFlowDAG(spec)
@@ -225,7 +225,7 @@ def test_affine_zero_theta_is_the_logistic_density():
     Jacobian log(2*BOUND / (xmax - xmin)).
     """
     df = pd.DataFrame({"x": np.linspace(-4.0, 6.0, 400)})
-    flow = CausalFlowDAG({"x": ContinuousNode(I(transform="affine"))}, seed=0)
+    flow = CausalFlowDAG({"x": ContinuousNode(I(transform="Affine"))}, seed=0)
     flow._calibrate(df)
     with torch.no_grad():
         flow.nodes["x"].intercept.theta.zero_()

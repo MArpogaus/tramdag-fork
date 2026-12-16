@@ -123,7 +123,7 @@ $h = \operatorname{logit} \hat F$.
 - A continuous node sets the Bernstein control points to
   $\operatorname{logit} \hat F$ at equally spaced points of the calibrated
   range. Then it inverts the zuko parameterization
-  ([`BernsteinUT.marginal_init_theta`][tramdag.transforms.BernsteinUT.marginal_init_theta]).
+  ([`Bernstein.marginal_init_theta`][tramdag.transforms.Bernstein.marginal_init_theta]).
   The polynomial smooths $\hat F$, and a sharp feature such as the dip between
   two modes smooths most.
 

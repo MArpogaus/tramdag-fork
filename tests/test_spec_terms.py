@@ -148,7 +148,7 @@ def test_ls_coefficients_shape_and_agreement_with_the_modules():
 def test_ordinal_node_refuses_a_transform():
     """An ordinal intercept is the cutpoint vector; I(transform=) has no meaning."""
     with pytest.raises(ValueError, match="cutpoint vector"):
-        OrdinalNode(3, I(transform="spline"))
+        OrdinalNode(3, I(transform="Spline"))
     with pytest.raises(ValueError, match="cutpoint vector"):
         OrdinalNode(3, I(transform_kwargs={"n_coeffs": 5}))
 

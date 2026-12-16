@@ -205,7 +205,7 @@ def test_a_spline_intercept_at_a_kink_is_converged():
     """
     rng = np.random.default_rng(0)
     df = pd.DataFrame({"x": rng.normal(size=1500)})
-    flow = CausalFlowDAG({"x": ContinuousNode(I(transform="spline"))}, seed=0)
+    flow = CausalFlowDAG({"x": ContinuousNode(I(transform="Spline"))}, seed=0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         rep = flow.nodes["x"].fit_classical(df)

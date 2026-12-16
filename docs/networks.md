@@ -36,7 +36,7 @@ the DAG, such as an image, that a network reads.
   in the node's own value. A network needs to be differentiable in its
   parameters only. An intercept network returns unconstrained values, and
   the transform of the node makes them monotone, as in
-  [`BernsteinUT`][tramdag.transforms.BernsteinUT].
+  [`Bernstein`][tramdag.transforms.Bernstein].
 - **`zero_output()`.** The method is optional. The head of a `VC` needs it,
   because the head starts at 0 at construction and after `init=`. A `CS`
   network needs it under `zero_shift_networks=True`; the parameter of

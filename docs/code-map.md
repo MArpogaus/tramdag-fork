@@ -30,8 +30,7 @@ tensors, so it serializes and compares without torch.
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
-| [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
-| [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
+| [`Bernstein`][tramdag.transforms.Bernstein] / [`Spline`][tramdag.transforms.Spline] / [`Affine`][tramdag.transforms.Affine] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
 | [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The likelihood module of an ordinal node, with the members of the continuous transforms. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
 

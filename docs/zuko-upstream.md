@@ -40,7 +40,7 @@ design, so the change must stay backward-compatible.
 
 ## 3. Public inverse of `_constrain_theta`
 
-`BernsteinUT.marginal_init_theta` inverts zuko's *private* `_constrain_theta`
+`Bernstein.marginal_init_theta` inverts zuko's *private* `_constrain_theta`
 (cumsum-of-softplus) in closed form. It hard-codes two internal details of
 that function:
 

@@ -53,13 +53,13 @@ x1: &x1
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
 
 x2: &x2
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
 
 x3_ls: &x3_ls

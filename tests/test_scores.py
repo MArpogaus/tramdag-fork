@@ -32,9 +32,9 @@ def _hetero_df(n: int, seed: int = 11) -> pd.DataFrame:
 
 def _ls_spec() -> dict:
     return {
-        "X1": ContinuousNode(I(transform="affine")),
-        "X2": ContinuousNode(I(transform="affine")),
-        "X3": ContinuousNode(I(transform="affine")),
+        "X1": ContinuousNode(I(transform="Affine")),
+        "X2": ContinuousNode(I(transform="Affine")),
+        "X3": ContinuousNode(I(transform="Affine")),
         "T": OrdinalNode(levels=2),
         "Y": ContinuousNode(LS("X1") + LS("X2") + LS("X3") + LS("T")),
     }
@@ -68,7 +68,7 @@ def test_score_sums_vanish_at_mle_ordinal_outcome():
     y = np.digitize(lat, [-1.0, 0.8]).astype(float)
     df = pd.DataFrame({"X": x, "Y": y})
     spec = {
-        "X": ContinuousNode(I(transform="affine")),
+        "X": ContinuousNode(I(transform="Affine")),
         "Y": OrdinalNode(3, LS("X")),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -84,9 +84,9 @@ def test_scores_match_finite_differences():
     """
     df = _hetero_df(200, seed=5)
     spec = {
-        "X1": ContinuousNode(I(transform="affine")),
-        "X2": ContinuousNode(I(transform="affine")),
-        "X3": ContinuousNode(I(transform="affine")),
+        "X1": ContinuousNode(I(transform="Affine")),
+        "X2": ContinuousNode(I(transform="Affine")),
+        "X3": ContinuousNode(I(transform="Affine")),
         "T": OrdinalNode(2, LS("X1")),
         "Y": ContinuousNode(LS("X1") + CS("X3") + VC("X2", "X3", t="T")),
     }
@@ -149,8 +149,8 @@ def test_scan_null_is_quiet():
     y = (rng.logistic(size=n) - (x1 - 0.5 * x2) + 0.9 * t) / 2.0
     df = pd.DataFrame({"X1": x1, "X2": x2, "T": t, "Y": y})
     spec = {
-        "X1": ContinuousNode(I(transform="affine")),
-        "X2": ContinuousNode(I(transform="affine")),
+        "X1": ContinuousNode(I(transform="Affine")),
+        "X2": ContinuousNode(I(transform="Affine")),
         "T": OrdinalNode(levels=2),
         "Y": ContinuousNode(LS("X1") + LS("X2") + LS("T")),
     }

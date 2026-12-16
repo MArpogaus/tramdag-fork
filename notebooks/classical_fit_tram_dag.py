@@ -126,13 +126,13 @@ print(
 # `low` is the outcome. `smoke` is a binary parent, so it is an ordinal node
 # too. `age` and `lwt` are root nodes. The flow also models their
 # marginals, which `glm` does not. They get the cheapest transform,
-# `SI(transform="affine")`. The joint NLL decomposes per node, so the
+# `SI(transform="Affine")`. The joint NLL decomposes per node, so the
 # marginals cannot change the `low` node.
 
 # %%
 spec_bw = {
-    "age": ContinuousNode(SI(transform="affine")),
-    "lwt": ContinuousNode(SI(transform="affine")),
+    "age": ContinuousNode(SI(transform="Affine")),
+    "lwt": ContinuousNode(SI(transform="Affine")),
     "smoke": OrdinalNode(2),
     "low": OrdinalNode(2, LS("age") + LS("lwt") + LS("smoke")),
 }
@@ -253,8 +253,8 @@ R_COLR_BWT = {
 }
 
 spec_bwt = {
-    "age": ContinuousNode(SI(transform="affine")),
-    "lwt": ContinuousNode(SI(transform="affine")),
+    "age": ContinuousNode(SI(transform="Affine")),
+    "lwt": ContinuousNode(SI(transform="Affine")),
     "smoke": OrdinalNode(2),
     "bwt": ContinuousNode(
         SI(transform_kwargs={"n_coeffs": 20}) + LS("age") + LS("lwt") + LS("smoke")

@@ -324,7 +324,7 @@ fold_id = np.random.default_rng(0).permutation(len(c_train)) % 5
 e_oof = np.empty(len(c_train))
 for j in range(5):
     t_spec = {
-        "X": ContinuousNode(SI(transform="affine")),
+        "X": ContinuousNode(SI(transform="Affine")),
         "T": OrdinalNode(2, LS("X")),
     }
     proxy = CausalFlowDAG(t_spec, seed=0)
@@ -334,7 +334,7 @@ for j in range(5):
 mae = {}
 for propensity in (None, "ps"):
     spec_c = {
-        "X": ContinuousNode(SI(transform="affine")),
+        "X": ContinuousNode(SI(transform="Affine")),
         "T": OrdinalNode(2, LS("X")),
         "Y": ContinuousNode(LS("X") + VC("X", propensity=propensity, t="T")),
     }

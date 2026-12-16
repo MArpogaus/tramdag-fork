@@ -125,16 +125,16 @@ Three rules follow from the model.
 **`transform=` on `I`** picks the class of $h_{\boldsymbol{\vartheta}}$ for a
 continuous node:
 
-- `"bernstein"`, the default: a Bernstein polynomial whose tails extrapolate
+- `"Bernstein"`, the default: a Bernstein polynomial whose tails extrapolate
   along the boundary slope;
-- `"spline"`: a monotone rational-quadratic spline, whose tail slope has a
+- `"Spline"`: a monotone rational-quadratic spline, whose tail slope has a
   fixed value ([zuko-upstream.md](zuko-upstream.md) explains the
   consequence);
-- `"affine"`: location and scale only, so the node-conditional is a logistic
+- `"Affine"`: location and scale only, so the node-conditional is a logistic
   GLM.
 
 The keyword arguments of the transform class go in `transform_kwargs`,
-`I(transform="spline", transform_kwargs={"bins": 16})`. Each transform
+`I(transform="Spline", transform_kwargs={"bins": 16})`. Each transform
 pre-scales the data from the training `range_q` and $1 - $`range_q` quantiles
 onto a fixed domain; `range_q=0` uses the minimum and maximum. Ordinal nodes
 have no transform to pick.

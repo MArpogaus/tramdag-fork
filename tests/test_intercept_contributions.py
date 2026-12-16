@@ -90,7 +90,7 @@ def test_ordinal_additive_ci():
 
 
 @pytest.mark.parametrize(
-    ("transform", "P"), [("bernstein", None), ("spline", 3 * 8 - 1), ("affine", 2)]
+    ("transform", "P"), [("Bernstein", None), ("Spline", 3 * 8 - 1), ("Affine", 2)]
 )
 def test_works_for_any_continuous_transform(transform, P):
     spec = {

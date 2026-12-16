@@ -23,7 +23,7 @@ from tramdag import CS, LS, VC, CausalFlowDAG, ContinuousNode, I, OrdinalNode
 from tramdag.spec import spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
-T_SPEC = {"X": ContinuousNode(I(transform="affine")), "T": OrdinalNode(2, LS("X"))}
+T_SPEC = {"X": ContinuousNode(I(transform="Affine")), "T": OrdinalNode(2, LS("X"))}
 
 
 # %% private functions -----------------------------------------------------------------
@@ -103,9 +103,9 @@ def test_no_propensity_is_bit_identical_to_plain_vc(vc_hetero):
 
     def fit_with(term):
         spec = {
-            "X1": ContinuousNode(I(transform="affine")),
-            "X2": ContinuousNode(I(transform="affine")),
-            "X3": ContinuousNode(I(transform="affine")),
+            "X1": ContinuousNode(I(transform="Affine")),
+            "X2": ContinuousNode(I(transform="Affine")),
+            "X3": ContinuousNode(I(transform="Affine")),
             "T": OrdinalNode(2, LS("X1") + LS("X2")),
             "Y": ContinuousNode(CS("X1", "X2", "X3") + term),
         }

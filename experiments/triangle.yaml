@@ -43,20 +43,20 @@ x1: &x1
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
 
 x2: &x2
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
 
 x3_ls: &x3_ls
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
   - {term: LS, parents: [x2], options: {}}
 
@@ -64,7 +64,7 @@ x3_cs: &x3_cs
   kind: continuous
   input_transform:
   terms:
-  - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
+  - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
   - {term: CS, parents: [x2], options: {net: tramdag.networks.MLP, net_kwargs: {units: [25, 25], activation: Sigmoid, batch_norm: false}}}
 

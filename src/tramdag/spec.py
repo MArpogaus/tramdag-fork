@@ -37,7 +37,7 @@ from .modules import (
     intercept_module,
 )
 from .networks import MLP
-from .transforms import OrdinalCutpoints, make_univariate_transform
+from .transforms import OrdinalCutpoints
 from .utils import resolve_name
 
 # %% global variables ------------------------------------------------------------------
@@ -93,10 +93,13 @@ def _format_class_name(cls: type, name: str) -> str:
     return name if cls.__module__ == __name__ else _format_import_path(cls)
 
 
-def _write_function(value: object) -> object:
-    """Give a module-level function as its import path, any other value as it is."""
-    top_level = inspect.isfunction(value) and value.__qualname__ == value.__name__
-    if top_level and value.__name__ != "<lambda>":
+def _format_option(value: object) -> object:
+    """Give a module-level class or function as its import path, else ``value``.
+
+    A lambda or a nested function stays as it is and pickles, or fails to.
+    """
+    named = isinstance(value, type) or inspect.isfunction(value)
+    if named and value.__qualname__ == value.__name__ and value.__name__ != "<lambda>":
         return _format_import_path(value)
     return value
 
@@ -111,7 +114,7 @@ def _serialize_node(node: NodeSpec) -> dict:
     """
     cls = type(node)
     kind = node.kind if cls.__module__ == __name__ else _format_import_path(cls)
-    options = {k: _write_function(v) for k, v in vars(node).items()}
+    options = {k: _format_option(v) for k, v in vars(node).items()}
     if "terms" in options:
         options["terms"] = [_serialize_term(t) for t in node.terms]
     return {"kind": kind, **options}
@@ -125,11 +128,8 @@ def _serialize_term(term: Term) -> dict:
     names it that way. A term of this module is written by its name; any
     other class by its import path, ``module.ClassName``.
     """
-    options = dict(vars(term))
+    options = {k: _format_option(v) for k, v in vars(term).items()}
     parents = options.pop("parents")
-    net = options.get("net")
-    if isinstance(net, type):
-        options["net"] = _format_import_path(net)
     return {
         "term": _format_class_name(type(term), term.name),
         "parents": list(parents),
@@ -681,13 +681,13 @@ class Intercept(Term):
         ``net(x, *sources)``. The network guide (docs/networks.md) holds the
         rules.
     transform : str | None, optional
-        A continuous node's monotone transform: ``"bernstein"``,
-        ``"spline"`` or ``"affine"``. ``None``, the default, means the node
-        picks ``"bernstein"``; an ordinal node's intercept is the cutpoint
+        A continuous node's monotone transform: ``"Bernstein"``,
+        ``"Spline"`` or ``"Affine"``. ``None``, the default, means the node
+        picks ``"Bernstein"``; an ordinal node's intercept is the cutpoint
         vector and refuses a transform.
     transform_kwargs : dict | None, optional
         The transform's keyword arguments as one mapping, for example
-        ``I(transform="spline", transform_kwargs={"bins": 16})``. This is
+        ``I(transform="Spline", transform_kwargs={"bins": 16})``. This is
         also how a spec YAML and a checkpoint carry them.
     allow_interaction : bool, optional
         ``False`` makes a multi-parent term **additive**: one network per
@@ -1008,7 +1008,7 @@ class ContinuousNode(NodeSpec):
         The additive formula for ``h``: a ``+`` sum of terms or a single
         term. ``None`` (default) is a root node. The
         class of the monotone transform is chosen on the intercept term,
-        ``I(..., transform="spline")``; the default is ``"bernstein"``. The
+        ``I(..., transform="Spline")``; the default is ``"Bernstein"``. The
         arguments of the transform class go in
         ``transform_kwargs={...}``. If they are wrong, that class says so; this
         layer does not second-guess it.
@@ -1037,8 +1037,8 @@ class ContinuousNode(NodeSpec):
 
     @property
     def transform(self) -> str:
-        """The monotone transform; ``"bernstein"`` if the intercept names none."""
-        return self.terms[0].transform or "bernstein"
+        """The monotone transform; ``"Bernstein"`` if the intercept names none."""
+        return self.terms[0].transform or "Bernstein"
 
     @property
     def transform_kwargs(self) -> dict:
@@ -1051,7 +1051,9 @@ class ContinuousNode(NodeSpec):
 
     def make_likelihood(self) -> nn.Module:
         """Build the node's likelihood: its monotone transform."""
-        return make_univariate_transform(self.transform, **self.transform_kwargs)
+        return resolve_name(self.transform, "tramdag.transforms")(
+            **self.transform_kwargs
+        )
 
     def __repr__(self):
         """Show the terms, the transform and the input transform."""
