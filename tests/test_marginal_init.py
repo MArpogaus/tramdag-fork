@@ -67,8 +67,7 @@ def test_ordinal_marginal_init_reproduces_class_frequencies():
     """Cutpoints from class counts reproduce the empirical class PMF."""
     counts = np.array([50, 30, 15, 5])
     likelihood = OrdinalCutpoints(len(counts))
-    column = pd.Series(np.repeat(np.arange(len(counts)), counts))
-    tt = likelihood.marginal_init_theta(column)
+    tt = likelihood.marginal_init_theta(np.repeat(np.arange(len(counts)), counts))
     pmf = likelihood.pmf(tt.unsqueeze(0), torch.zeros(1))[0].numpy()
     np.testing.assert_allclose(pmf, counts / counts.sum(), atol=1e-4)
 

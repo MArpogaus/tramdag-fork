@@ -515,7 +515,7 @@ class OrdinalCutpoints(torch.nn.Module):
         $c_k = \operatorname{logit} \hat F(k)$ from the empirical CDF, clamped
         off 0 and 1.
         """
-        counts = np.bincount(column.to_numpy().astype(np.int64), minlength=self.levels)
+        counts = np.bincount(np.asarray(column, dtype=np.int64), minlength=self.levels)
         p = counts / counts.sum()
         F = np.clip(np.cumsum(p)[:-1], _CDF_EPS, 1 - _CDF_EPS)
         c = np.log(F) - np.log1p(-F)
