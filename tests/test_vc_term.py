@@ -144,6 +144,21 @@ def test_varying_coef_deterministic_and_y_free(small_fitted):
     assert b1.std() > 0
 
 
+def test_varying_coefficients_of_a_vc_without_modifiers_is_constant():
+    """The no-modifier case reads no column and gives beta0 on every row."""
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame({"T": rng.integers(0, 2, 30).astype(float)})
+    df["Y"] = rng.logistic(size=30)
+    flow = CausalFlowDAG(
+        {"T": OrdinalNode(levels=2), "Y": ContinuousNode(VC(t="T"))}, seed=0
+    )
+    with torch.no_grad():
+        flow.nodes["Y"].shifts["T"].beta0.fill_(0.4)
+    beta = flow.varying_coefficients(df, "Y")
+    assert beta.shape == (30,)
+    np.testing.assert_allclose(beta, np.full(30, 0.4), atol=1e-6)
+
+
 def test_varying_coef_equals_abduct_difference(small_fitted):
     """For a binary treatment, beta(x) must equal the abduct-difference
     u(x, T=1, y) - u(x, T=0, y) identically (the VC identity check).

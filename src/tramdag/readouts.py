@@ -165,7 +165,11 @@ class ReadoutsMixin:
             return vc.beta(vc.gather_modifiers(reps), m)
 
         values = self._tensorize(df, vc.mods)
-        return self._map_rows(compute_chunk, values, vc.mods, batch_size).cpu().numpy()
+        return (
+            self._map_rows(compute_chunk, values, vc.mods, batch_size, len(df))
+            .cpu()
+            .numpy()
+        )
 
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.

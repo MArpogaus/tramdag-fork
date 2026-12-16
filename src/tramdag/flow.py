@@ -322,13 +322,15 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         values: dict[str, Tensor],
         names: list[str],
         batch_size: int | None,
+        n: int | None = None,
     ) -> Tensor | tuple | dict:
         """Run ``fn(chunk, reps, m)`` on chunks of ``batch_size`` rows; join them.
 
         ``reps`` holds the network input of each of ``names`` for the chunk
-        of ``m`` rows ([`_encode_transform`][]).
+        of ``m`` rows ([`_encode_transform`][]). ``n`` gives the row count
+        for a call whose ``names`` names no column, so ``values`` is empty.
         """
-        n = len(next(iter(values.values())))
+        n = len(next(iter(values.values()))) if n is None else n
         return map_chunks(
             lambda chunk, m: fn(chunk, self._encode_transform(chunk, names), m),
             values,
