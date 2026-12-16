@@ -841,14 +841,14 @@ class FitMixin:
         The live values run in chunks of ``batch_size`` rows.
         """
         nd = self.nodes[name]
-        cols = [*nd.parents, *self._list_query_columns(nd)]
+        cols = self._list_input_names([nd])
 
-        def rows(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
-            reps = self._encode_transform(chunk, cols)
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> dict[str, Tensor]:
             live = self._gather_side_columns(nd, chunk, reps, m)
             return {c: live[c] for c in nd._list_side_columns()}
 
-        live = map_chunks(rows, self._tensorize(df, cols), len(df), batch_size)
+        values = self._tensorize(df, cols)
+        live = self._map_rows(compute_chunk, values, cols, batch_size)
         return df.assign(**{c: v.cpu().numpy() for c, v in live.items()})
 
     def fit_jointly(

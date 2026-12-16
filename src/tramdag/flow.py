@@ -319,6 +319,26 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             )
         )
 
+    def _map_rows(
+        self,
+        fn: Callable[[dict[str, Tensor], dict[str, Tensor], int], object],
+        values: dict[str, Tensor],
+        names: list[str],
+        batch_size: int | None,
+    ) -> Tensor | tuple | dict:
+        """Run ``fn(chunk, reps, m)`` on chunks of ``batch_size`` rows; join them.
+
+        ``reps`` holds the network input of each of ``names`` for the chunk
+        of ``m`` rows ([`_encode_transform`][]).
+        """
+        n = len(next(iter(values.values())))
+        return map_chunks(
+            lambda chunk, m: fn(chunk, self._encode_transform(chunk, names), m),
+            values,
+            n,
+            batch_size,
+        )
+
     def _evaluate_theta_shift(
         self, nd: Node, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
     ) -> tuple[Tensor, Tensor]:
@@ -390,11 +410,10 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 )
         values = self._tensorize(df.assign(**do), columns)
 
-        def compute_chunk(chunk: dict[str, Tensor], m: int) -> Tensor:
-            reps = self._encode_transform(chunk, columns)
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> Tensor:
             return then(*self._evaluate_theta_shift(nd, chunk, reps, m))
 
-        return map_chunks(compute_chunk, values, len(df), batch_size)
+        return self._map_rows(compute_chunk, values, columns, batch_size)
 
     def _calibrate(
         self,
@@ -452,16 +471,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nds = [self.nodes[name] for name in (self.order if nodes is None else nodes)]
         names = self._list_input_names(nds)
 
-        def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
-            reps = self._encode_transform(chunk, names)
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> dict[str, Tensor]:
             out = {}
             for nd in nds:
                 theta, shift = self._evaluate_theta_shift(nd, chunk, reps, m)
                 out[nd.name] = nd.log_prob(theta, shift, chunk[nd.name])
             return out
 
-        n = next(iter(values.values())).shape[0]
-        return map_chunks(compute_chunk, values, n, batch_size)
+        return self._map_rows(compute_chunk, values, names, batch_size)
 
     @torch.no_grad()
     def log_prob(
@@ -684,14 +701,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         values = self._tensorize(df)
         names = self._list_input_names(list(self.nodes.values()))
 
-        def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, tuple]:
-            reps = self._encode_transform(chunk, names)
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> dict[str, tuple]:
             return {
                 name: self._evaluate_theta_shift(self.nodes[name], chunk, reps, m)
                 for name in self.order
             }
 
-        conditionals = map_chunks(compute_chunk, values, len(df), batch_size)
+        conditionals = self._map_rows(compute_chunk, values, names, batch_size)
         u = {}
         for name in self.order:
             theta, shift = conditionals[name]

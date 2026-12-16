@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 from .spec import OrdinalNode
@@ -162,13 +161,11 @@ class ReadoutsMixin:
         """
         vc = self._find_vc_module(node, t)
 
-        def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> torch.Tensor:
-            return vc.beta(
-                vc.gather_modifiers(self._encode_transform(chunk, vc.mods)), m
-            )
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> torch.Tensor:
+            return vc.beta(vc.gather_modifiers(reps), m)
 
         values = self._tensorize(df, vc.mods)
-        return map_chunks(compute_chunk, values, len(df), batch_size).cpu().numpy()
+        return self._map_rows(compute_chunk, values, vc.mods, batch_size).cpu().numpy()
 
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
@@ -270,13 +267,12 @@ class ReadoutsMixin:
         context = nd.intercept.context
         cols = [*nd.intercept.ci_parents, *context]
 
-        def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> tuple:
-            feats = nd.term_inputs(
-                nd.intercept, chunk, self._encode_transform(chunk, cols)
-            )
+        def compute_chunk(chunk: dict, reps: dict, m: int) -> tuple:
+            feats = nd.term_inputs(nd.intercept, chunk, reps)
             return tuple(nd.intercept.split_theta(feats, m))
 
-        raws = map_chunks(compute_chunk, self._tensorize(df, cols), len(df), batch_size)
+        values = self._tensorize(df, cols)
+        raws = self._map_rows(compute_chunk, values, cols, batch_size)
         groups = [(*grp, *context) for grp in nd.intercept.groups]
         means = [raw.mean(dim=0) for raw in raws]
         return {
@@ -387,13 +383,9 @@ class ReadoutsMixin:
             If the node has no ``LS`` or ``VC`` term.
         """
         nd = self._find_node(node)
-        needed = [*nd.parents, node, *self._list_query_columns(nd)]
         names = self._list_input_names([nd])
 
-        def compute_chunk(
-            chunk: dict[str, torch.Tensor], n: int
-        ) -> dict[str, torch.Tensor]:
-            reps = self._encode_transform(chunk, names)
+        def compute_chunk(chunk: dict, reps: dict, n: int) -> dict[str, torch.Tensor]:
             chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
             dlds = compute_dl_ds(nd, chunk, reps, chunk[node])
             out = {}
@@ -401,8 +393,8 @@ class ReadoutsMixin:
                 out |= m.score_columns(nd.term_inputs(m, chunk, reps), dlds)
             return {k: torch.as_tensor(v) for k, v in out.items()}
 
-        values = self._tensorize(df, needed)
-        joined = map_chunks(compute_chunk, values, len(df), batch_size)
+        values = self._tensorize(df, [node, *names])
+        joined = self._map_rows(compute_chunk, values, names, batch_size)
         cols = {k: v.numpy() for k, v in joined.items()}
         if not cols:
             raise ValueError(
