@@ -41,7 +41,7 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
 - Latent-scale signs: continuous adds the shift, ordinal subtracts it
   (`docs/notation.md`). The ordinal likelihood stays in log space
   (`docs/model.md`). Parents enter raw or one-hot. Networks read a
-  continuous parent through its node's `input_scale`, and sources as their
+  continuous parent through its node's `input_transform`, and sources as their
   `load` gives them (`docs/networks.md`). Seeding happens at construction
   (`docs/code-map.md`).
 - `docs/style-python.md` holds the code rules (layout, naming, design,

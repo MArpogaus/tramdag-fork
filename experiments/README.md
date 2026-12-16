@@ -60,7 +60,7 @@ Every variant carries the whole model and training recipe, deliberately
 verbose, so one variant reads top to bottom:
 
 - `spec:` is the full DAG in `tramdag.spec_from_dict` form. Per node it gives
-  `kind`, `levels` for an ordinal node, `input_scale` for a continuous node,
+  `kind`, `levels` for an ordinal node, `input_transform` for a continuous node,
   and one `{term, parents, options}` entry per term. Every other part of the
   model is a term option here: the transform, `n_coeffs`, `range_q`, the
   network class `net` and its `net_kwargs` (`units`, `activation`,

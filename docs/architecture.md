@@ -17,7 +17,7 @@ graph TD
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts,<br/>input scale, represent,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
+        nodes["nodes.py<br/>Node: intercept + shifts,<br/>input transform, represent,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
@@ -159,7 +159,7 @@ finds the intercept of a formula by `isinstance(term, Intercept)`.
 The hooks of a term module read `feats`, the term's view of a batch.
 `Node.term_inputs` builds it from two dicts. `values` holds the raw columns
 of the batch. `reps` holds the representation of each parent
-(`Node.represent`) and the `load` of each source. The batch assembly
+(`Node.encode_transform`) and the `load` of each source. The batch assembly
 (`fitting.assemble_inputs`) computes `reps` once per batch for all terms
 of a node, and for all nodes in `fit_jointly` and in a query.
 The view holds `reps` and the term's side columns. It also holds the raw

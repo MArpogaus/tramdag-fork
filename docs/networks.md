@@ -163,9 +163,9 @@ the DAG, such as an image, that a network reads.
   all images and stores the embeddings in one array. `load_npy` then reads
   them into a small network.
 
-## Input scaling
+## Input transforms
 
-- **On the node.** `ContinuousNode(input_scale=)` sets how every network
+- **On the node.** `ContinuousNode(input_transform=)` sets how every network
   that reads the node sees its column: `"minmax"`, `"standardize"` or a
   callable ([model.md](model.md#the-three-knobs)). Each network reader of
   the node sees the same scaled column. An `LS` and the treatment of a `VC`
@@ -173,7 +173,7 @@ the DAG, such as an image, that a network reads.
   source takes no scale: its `load` gives what the network reads.
 - **The statistics.** The first fit freezes the statistics from the node's
   own training column, in the node's state dict. The scaling warning names
-  every continuous parent without an `input_scale` that a network reads. It
+  every continuous parent without an `input_transform` that a network reads. It
   checks no source.
 - **A node alone.** A node reads its parents as the flow's parent nodes
   represent them. A lone `Node` has no parent nodes and reads its parents

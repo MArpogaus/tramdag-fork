@@ -112,7 +112,7 @@ class TermModule(nn.Module):
     ) -> tuple[Tensor, list[Tensor]]:
         """Give a network's inputs: the joined parents ``x`` and the sources.
 
-        ``feats`` holds the representation of each parent and the loaded
+        ``feats`` holds the network input of each parent and the loaded
         sources, which the batch assembly builds once per batch. Without
         parents ``x`` is ``(n, 0)``, in the dtype of the module's parameters,
         or in torch's default dtype for a module without one.
@@ -187,7 +187,7 @@ class ShiftModule(TermModule, ABC):
 
         ``feats`` is the term's view of a batch
         ([`Node.term_inputs`][tramdag.nodes.Node.term_inputs]): the
-        representation of each parent and source, the raw encoding of each
+        network input of each parent and source, the raw encoding of each
         of ``raw_parents``, and this term's side columns (frozen from the data
         frame during training, injected live by the flow at query time).
         """

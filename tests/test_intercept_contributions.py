@@ -46,7 +46,7 @@ def test_baseline_plus_contributions_reproduces_theta():
 
     nd = flow.nodes["x3"]
     values = flow._tensorize(df)
-    feats = flow._represent(values, list(values))
+    feats = flow._encode_transform(values, list(values))
     with torch.no_grad():
         theta = sum(
             net(torch.cat([feats[p] for p in grp], dim=1))
@@ -108,7 +108,7 @@ def test_works_for_any_continuous_transform(transform, P):
     recon = res["baseline"][None, :] + sum(res["contributions"].values())
     nd = flow.nodes["x3"]
     values = flow._tensorize(df)
-    feats = flow._represent(values, list(values))
+    feats = flow._encode_transform(values, list(values))
     with torch.no_grad():
         theta = sum(
             net(torch.cat([feats[p] for p in grp], dim=1))
@@ -158,7 +158,7 @@ def test_joint_complex_intercept_single_component():
     recon = res["baseline"][None, :] + res["contributions"]["x1+x2"]
     nd = flow.nodes["x3"]
     values = flow._tensorize(df)
-    feats = flow._represent(values, list(values))
+    feats = flow._encode_transform(values, list(values))
     with torch.no_grad():
         theta = nd.intercept(feats, len(df))
     np.testing.assert_allclose(recon, theta.numpy(), rtol=1e-5, atol=1e-5)

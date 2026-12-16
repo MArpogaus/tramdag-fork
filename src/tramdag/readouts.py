@@ -86,7 +86,7 @@ class ReadoutsMixin:
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
         values = {parent: x}
-        feats = nd.term_inputs(term, values, self._represent(values, [parent]))
+        feats = nd.term_inputs(term, values, self._encode_transform(values, [parent]))
         return term(feats).cpu().numpy().ravel()
 
     def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
@@ -160,7 +160,9 @@ class ReadoutsMixin:
         vc = self._find_vc_module(node, t)
 
         def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> torch.Tensor:
-            return vc.beta(vc.gather_modifiers(self._represent(chunk, vc.mods)), m)
+            return vc.beta(
+                vc.gather_modifiers(self._encode_transform(chunk, vc.mods)), m
+            )
 
         values = self._tensorize(df, vc.mods)
         return map_chunks(compute_chunk, values, len(df), batch_size).cpu().numpy()
@@ -266,7 +268,9 @@ class ReadoutsMixin:
         cols = [*nd.intercept.ci_parents, *context]
 
         def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> tuple:
-            feats = nd.term_inputs(nd.intercept, chunk, self._represent(chunk, cols))
+            feats = nd.term_inputs(
+                nd.intercept, chunk, self._encode_transform(chunk, cols)
+            )
             return tuple(nd.intercept.split_theta(feats, m))
 
         raws = map_chunks(compute_chunk, self._tensorize(df, cols), len(df), batch_size)
@@ -383,7 +387,7 @@ class ReadoutsMixin:
         def compute_chunk(
             chunk: dict[str, torch.Tensor], n: int
         ) -> dict[str, torch.Tensor]:
-            reps = self._represent(chunk, names)
+            reps = self._encode_transform(chunk, names)
             chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
             dlds = compute_dl_ds(nd, chunk, reps, chunk[node])
             out = {}

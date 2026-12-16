@@ -73,7 +73,7 @@ the final weights unless a callback restores others. The
   dropout ([code-map.md](code-map.md#flowpy-the-model)).
 - **Calibration.** The first fit calibrates each node on the training frame.
   Every node freezes its data-dependent state there: the intercept its
-  `range_q` quantiles and an `input_scale=` its statistics. A loaded
+  `range_q` quantiles and an `input_transform=` its statistics. A loaded
   checkpoint is never recalibrated.
 - **Sources.** Each batch loads each source once for all the terms of a
   node. `fit` runs one loop per node, so each node that reads a source loads

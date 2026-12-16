@@ -139,7 +139,7 @@ pre-scales the data from the training `range_q` and $1 - $`range_q` quantiles
 onto a fixed domain; `range_q=0` uses the minimum and maximum. Ordinal nodes
 have no transform to pick.
 
-**`input_scale=` on a `ContinuousNode`** is not a term knob: it sets how the
+**`input_transform=` on a `ContinuousNode`** is not a term knob: it sets how the
 networks of the node's children read its column. The first fit freezes its
 statistics from the node's training column: `"minmax"`, `"standardize"`, or a
 callable `fn(x, train)`. Every network that reads the node sees the same
@@ -147,7 +147,7 @@ scaled column. `LS` and the `VC` treatment read the raw column, so their
 coefficients keep their units. The node's own density and transform stay on
 the data scale ([networks.md](networks.md#input-scaling)).
 
-Use `input_scale="standardize"` on a continuous parent with values far from
+Use `input_transform="standardize"` on a continuous parent with values far from
 unit scale, because a network that reads raw inputs fits poorly
 ([#115](https://github.com/tensorchiefs/tramdag/issues/115)). The default
 stays `None`. A node warns once, when it calibrates, if a network term reads a
@@ -178,7 +178,7 @@ code evaluates it in log space, which keeps a gradient where both sigmoids
 saturate ([`ordinal_log_prob`][tramdag.transforms.ordinal_log_prob]).
 
 Parents enter every network as features. A continuous parent fills one
-column, raw or through its node's `input_scale`. An ordinal parent enters
+column, raw or through its node's `input_transform`. An ordinal parent enters
 one-hot, in one column per level. Abduction is exact
 for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for

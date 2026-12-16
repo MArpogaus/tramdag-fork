@@ -63,7 +63,7 @@ Bernstein, the CS net hidden (25, 25) with sigmoid.
 
 The scripts follow the R code in these points. Each epoch shuffles one
 compiled model, so one continuous optimizer run fits it. No node has an
-`input_scale`, so the nets read raw parents. The Bernstein domain comes from
+`input_transform`, so the nets read raw parents. The Bernstein domain comes from
 the train 5 %/95 % quantiles. The fit keeps the final weights. The `linear-cs`
 variant is the misspecified case of App. C.3.3 (Fig. 17): the DGP effect is
 linear, and the complex shift must recover the straight line instead of bending
@@ -124,7 +124,7 @@ with sigmoid.
 
 The scripts follow the R code as in the continuous triangle. They use one
 compiled model with shuffled batches and keep the final weights. They have no
-schedule and no `input_scale`, and the domain is the 5 %/95 % quantiles. The
+schedule and no `input_transform`, and the domain is the 5 %/95 % quantiles. The
 CS net uses hidden (2, 2) with sigmoid, read as in/out dims around the hidden
 stack like the continuous (25, 25). `exp-cs` pairs the ordinal node with a
 nonlinear f. `linear-ls` is the headline mixed case (Fig. 9, 19, and the C.4
@@ -164,7 +164,7 @@ a looser tolerance.
 | lr | 0.001 | 0.001 |
 | batch | full batch (one `apply_gradients` per epoch) | 2500 = n_train |
 | schedule | the plateau rule above | the same rule per node, deviation D5 |
-| input scaling | `scale_df`: everything min-max to [0, 1] | `input_scale: minmax` on the parent nodes of the CI terms |
+| input scaling | `scale_df`: everything min-max to [0, 1] | `input_transform: minmax` on the parent nodes of the CI terms |
 | Bernstein domain | train min/max (`scale_df`) | train min/max (`range_q: 0`), as in CAREFL |
 | n_compare | (none) | 50000 |
 

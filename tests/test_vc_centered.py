@@ -186,7 +186,7 @@ def test_do_recomputes_centered_regressor(confounded):
     np.testing.assert_allclose(u1 - u0, beta, rtol=0, atol=1e-5)
 
     vals = flow._tensorize(fresh.assign(T=0.0))
-    feats = flow._represent(vals, list(vals))
+    feats = flow._encode_transform(vals, list(vals))
     nd = flow.nodes["Y"]
     e = flow.pmf(fresh, "T")[:, 1]
     with torch.no_grad():

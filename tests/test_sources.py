@@ -478,7 +478,7 @@ def test_a_scaled_parent_reaches_the_network_next_to_a_source():
     df = _frame(40)
     spec = {
         "c": SourceNode(_column),
-        "x": ContinuousNode(input_scale="minmax"),
+        "x": ContinuousNode(input_transform="minmax"),
         "y": ContinuousNode(CS("x", "c", net=_Echo)),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -765,12 +765,12 @@ def test_sources_reach_the_net_in_the_order_written():
     flow = CausalFlowDAG(spec, seed=0)
     shift = flow.nodes["y"].shifts["c2+c1"]
     feats = _tensors(df[["c1", "c2"]], ["c1", "c2"])
-    got = shift(flow._represent(feats, ["c1", "c2"]))
+    got = shift(flow._encode_transform(feats, ["c1", "c2"]))
     np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
 
 
 def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
-    """A scaled parent and the loaded source reach the network in the term's
+    """A transformed parent and the loaded source reach the network in the term's
     column order (parents, then sources).
     """
     df = pd.DataFrame(
@@ -782,7 +782,7 @@ def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
     )
     spec = {
         "c": SourceNode(_square),
-        "x": ContinuousNode(input_scale="minmax"),
+        "x": ContinuousNode(input_transform="minmax"),
         "y": ContinuousNode(CS("c", "x", net=_Echo)),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -790,7 +790,7 @@ def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
     node = flow.nodes["y"]
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
-    shift(node.term_inputs(shift, feats, flow._represent(feats, ["x", "c"])))
+    shift(node.term_inputs(shift, feats, flow._encode_transform(feats, ["x", "c"])))
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
     np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))

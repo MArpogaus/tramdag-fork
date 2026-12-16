@@ -155,7 +155,7 @@ def _fit_epoch(
 
     The loss of a step is the sum of the nodes' mean NLLs, so one node is
     ``Node.fit`` and all nodes are ``fit_jointly``. Each batch takes its rows
-    of every column, the representation of each reader's column and, from
+    of every column, the network input of each reader's column and, from
     ``loader``, the load of each source, once for all nodes. The mean runs
     over the rows stepped on, not over ``n``: the loader leaves out a
     one-row batch. The penalty joins the loss but not the history.
@@ -294,8 +294,8 @@ def assemble_inputs(
     """Give the network inputs of a batch, once per column.
 
     Each reader gives the network input of its column, for example
-    [`Node.represent`][tramdag.nodes.Node.represent] or the ``encode`` of a
-    source.
+    [`Node.encode_transform`][tramdag.nodes.Node.encode_transform] or the
+    ``encode`` of a source.
     """
     return {k: fn(values[k]) for k, fn in readers.items()}
 
@@ -842,7 +842,7 @@ class FitMixin:
         cols = [*nd.parents, *self._list_query_columns(nd)]
 
         def rows(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
-            reps = self._represent(chunk, cols)
+            reps = self._encode_transform(chunk, cols)
             live = self._gather_side_columns(nd, chunk, reps, m)
             return {c: live[c] for c in nd._list_side_columns()}
 
@@ -947,7 +947,10 @@ class FitMixin:
             "joint",
             nodes,
             values,
-            {name: self.nodes[name].represent for name in self._read_by_networks},
+            {
+                name: self.nodes[name].encode_transform
+                for name in self._read_by_networks
+            },
             self.sources,
             lambda: (
                 None

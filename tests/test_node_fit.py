@@ -116,7 +116,7 @@ def test_a_forked_fit_loads_a_callable_scale_and_leaves_eval_mode(ls_chain):
     """The parent takes the workers' state, train columns of any shape included."""
     df = ls_chain["draw"](300, 5)[["x1", "x2"]]
     spec = {
-        "x1": ContinuousNode(input_scale=_scale),
+        "x1": ContinuousNode(input_transform=_scale),
         "x2": ContinuousNode(CI("x1", units=[4])),
     }
     flow = CausalFlowDAG(spec, seed=0).fit(

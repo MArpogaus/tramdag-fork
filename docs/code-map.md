@@ -17,7 +17,7 @@ tensors, so it serializes and compares without torch.
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term, a `net` and a module-level source `load` write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`), a continuous node that a network reads and that omits `input_scale`, and a source that omits an option. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term, a `net` and a module-level source `load` write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`), a continuous node that a network reads and that omits `input_transform`, and a source that omits an option. |
 
 ## `sources.py`: the given inputs
 
@@ -104,9 +104,9 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module`. The continuous-versus-ordinal branches live in its
 methods `log_prob`, `sample`, `abduct` and `marginal_theta`
-([architecture.md](architecture.md#node-kinds)). `represent` gives the
+([architecture.md](architecture.md#node-kinds)). `encode_transform` gives the
 node's column as the networks of its children read it. A continuous node
-applies its frozen `input_scale` there. `term_inputs` gives each term its
+applies its frozen `input_transform` there. `term_inputs` gives each term its
 view of a batch. The shared helpers (`encode`,
 `schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
 both the node and the flow.

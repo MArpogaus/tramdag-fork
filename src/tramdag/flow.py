@@ -288,16 +288,18 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             if nd.kind == "ordinal":
                 check_level_values(name, [value], nd.node_spec.levels)
 
-    def _represent(
+    def _encode_transform(
         self, values: dict[str, Tensor], names: list[str] | tuple[str, ...]
     ) -> dict[str, Tensor]:
-        """Give the representation of each named node and the load of each source.
+        """Give the network input of each named node and source.
 
         Each column is read once, however many nodes read it. A node that no
-        network reads needs no representation and gets none.
+        network reads needs no network input and gets none.
         """
         readers = {
-            c: self.nodes[c].represent for c in names if c in self._read_by_networks
+            c: self.nodes[c].encode_transform
+            for c in names
+            if c in self._read_by_networks
         }
         sources = {c: self.sources[c].encode for c in names if c in self.sources}
         return assemble_inputs(values, readers | sources)
@@ -397,7 +399,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         values = self._tensorize(df.assign(**do), columns)
 
         def compute_chunk(chunk: dict[str, Tensor], m: int) -> Tensor:
-            reps = self._represent(chunk, columns)
+            reps = self._encode_transform(chunk, columns)
             return then(*self._evaluate_theta_shift(nd, chunk, reps, m))
 
         return map_chunks(compute_chunk, values, len(df), batch_size)
@@ -459,7 +461,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         names = self._list_input_names(nds)
 
         def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
-            reps = self._represent(chunk, names)
+            reps = self._encode_transform(chunk, names)
             out = {}
             for nd in nds:
                 theta, shift = self._evaluate_theta_shift(nd, chunk, reps, m)
@@ -600,7 +602,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
             values = {c: chunk[c] for c in self.sources}
-            reps = self._represent(values, list(self.sources))
+            reps = self._encode_transform(values, list(self.sources))
             for name in self.order:
                 nd = self.nodes[name]
                 if name in do:
@@ -611,7 +613,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     theta, shift = self._evaluate_theta_shift(nd, values, reps, m)
                     values[name] = nd.sample(theta, shift, chunk[name])
                 if name in self._read_by_networks:
-                    reps[name] = nd.represent(values[name])
+                    reps[name] = nd.encode_transform(values[name])
             return {name: values[name] for name in self.order}
 
         return self._to_frame(
@@ -691,7 +693,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         names = self._list_input_names(list(self.nodes.values()))
 
         def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, tuple]:
-            reps = self._represent(chunk, names)
+            reps = self._encode_transform(chunk, names)
             return {
                 name: self._evaluate_theta_shift(self.nodes[name], chunk, reps, m)
                 for name in self.order

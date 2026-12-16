@@ -62,7 +62,7 @@ __all__ = [
     "validate_and_sort",
 ]
 
-_INPUT_SCALES = ("minmax", "standardize")
+_INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
@@ -154,8 +154,8 @@ def _serialize_term(term: Term) -> dict:
     }
 
 
-def _validate_input_scale(value: str | Callable | None) -> str | Callable | None:
-    """Give ``input_scale`` back, or refuse a value that is no input scale.
+def _validate_input_transform(value: str | Callable | None) -> str | Callable | None:
+    """Give ``input_transform`` back, or refuse a value that is no input transform.
 
     Raises
     ------
@@ -163,10 +163,10 @@ def _validate_input_scale(value: str | Callable | None) -> str | Callable | None
         If ``value`` is neither ``None``, a known name nor a callable
         ``fn(x, train)``.
     """
-    if value is None or callable(value) or value in _INPUT_SCALES:
+    if value is None or callable(value) or value in _INPUT_TRANSFORMS:
         return value
     raise ValueError(
-        "input_scale must be 'minmax', 'standardize', a callable fn(x, train) "
+        "input_transform must be 'minmax', 'standardize', a callable fn(x, train) "
         f"or None, got {value!r}"
     )
 
@@ -321,14 +321,14 @@ def _deserialize_node(
 ) -> NodeSpec:
     """Rebuild one modelled node from its rebuilt terms.
 
-    ``require_scale`` refuses a continuous entry that omits ``input_scale``.
+    ``require_scale`` refuses a continuous entry that omits ``input_transform``.
     """
     if entry["kind"] == "continuous":
-        if require_scale and "input_scale" not in entry:
+        if require_scale and "input_transform" not in entry:
             raise ValueError(
-                f"node {name!r}: a network reads it, and it omits input_scale"
+                f"node {name!r}: a network reads it, and it omits input_transform"
             )
-        return ContinuousNode(terms, entry.get("input_scale"))
+        return ContinuousNode(terms, entry.get("input_transform"))
     if entry["kind"] == "ordinal":
         return OrdinalNode(entry["levels"], terms)
     raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
@@ -455,7 +455,7 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     The result is JSON- and YAML-safe (tuples become lists at any depth), so a
     spec round-trips through ``json``/YAML as well as through
     ``torch.save``, except when a node carries a *callable*
-    ``input_scale`` or a source a ``load`` that is no module-level function,
+    ``input_transform`` or a source a ``load`` that is no module-level function,
     such as a ``partial``. These serialize only through pickle
     (``torch.save``); the network guide (docs/networks.md) holds the rule.
 
@@ -491,7 +491,7 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
         if node.kind == "ordinal":
             d["levels"] = node.levels
         else:
-            d["input_scale"] = node.input_scale
+            d["input_transform"] = node.input_transform
         out[name] = d
     return out
 
@@ -511,7 +511,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
         [`acting_options`][tramdag.spec.Term.acting_options], a continuous
-        entry that a network reads and that omits ``input_scale``. Default
+        entry that a network reads and that omits ``input_transform``. Default
         False.
 
     Returns
@@ -644,9 +644,9 @@ class Term:
         """The parents the term reads through a network.
 
         Every parent for a term with a ``net``, none for a plain term. The
-        networks read these parents as their nodes represent them; the term
+        networks read these parents through their nodes' ``encode_transform``; the term
         reads every other parent raw or one-hot. The scaling warning of the
-        calibration and the strict loading of ``input_scale`` read this.
+        calibration and the strict loading of ``input_transform`` read this.
         """
         return self.parents if self.net is not None else ()
 
@@ -1016,11 +1016,11 @@ class NodeSpec:
     A node is plain data: two nodes are equal when they share the class and
     everything they carry. A kind gives ``encode(x)``, the tensor of the
     batch values ``x``, shape ``(n,)``. ``LS`` and a ``VC`` treatment read
-    this form; a network reads it through the node's ``input_scale``.
-    ``input_scale`` is ``None`` unless a [`ContinuousNode`][] sets it.
+    this form; a network reads it through the node's ``input_transform``.
+    ``input_transform`` is ``None`` unless a [`ContinuousNode`][] sets it.
     """
 
-    input_scale = None
+    input_transform = None
 
     def __eq__(self, other):
         """Compare the class and everything the node carries."""
@@ -1044,7 +1044,7 @@ class ContinuousNode(NodeSpec):
         arguments of the transform class go in
         ``transform_kwargs={...}``. If they are wrong, that class says so; this
         layer does not second-guess it.
-    input_scale : str | callable | None, optional
+    input_transform : str | callable | None, optional
         How the networks of the node's children read its column:
         ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``, where
         ``train`` is the node's training column. The first fit freezes the
@@ -1058,14 +1058,14 @@ class ContinuousNode(NodeSpec):
         If a formula entry is not a term.
     ValueError
         If the formula has more than one intercept term, the intercept is
-        not first, or ``input_scale`` is no input scale.
+        not first, or ``input_transform`` is no input transform.
     """
 
     kind = "continuous"
 
-    def __init__(self, terms=None, input_scale=None):
+    def __init__(self, terms=None, input_transform=None):
         self.terms = _normalize_terms(terms)
-        self.input_scale = _validate_input_scale(input_scale)
+        self.input_transform = _validate_input_transform(input_transform)
 
     @property
     def transform(self) -> str:
@@ -1086,10 +1086,10 @@ class ContinuousNode(NodeSpec):
         return make_univariate_transform(self.transform, **self.transform_kwargs)
 
     def __repr__(self):
-        """Show the terms, the transform and the input scale."""
+        """Show the terms, the transform and the input transform."""
         return (
             f"ContinuousNode({self.terms!r}, transform={self.transform!r}, "
-            f"input_scale={self.input_scale!r})"
+            f"input_transform={self.input_transform!r})"
         )
 
 

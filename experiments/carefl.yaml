@@ -36,21 +36,21 @@ variants:
       # x4 ~ CI(x1, x2)
       x1:
         kind: continuous
-        input_scale: minmax
+        input_transform: minmax
         terms:
         - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x2:
         kind: continuous
-        input_scale: minmax
+        input_transform: minmax
         terms:
         - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x3:
         kind: continuous
-        input_scale:
+        input_transform:
         terms:
         - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}, allow_interaction: true}}
       x4:
         kind: continuous
-        input_scale:
+        input_transform:
         terms:
         - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}, allow_interaction: true}}
