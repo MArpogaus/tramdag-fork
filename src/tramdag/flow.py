@@ -472,7 +472,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             out = {}
             for nd in nds:
                 theta, shift = self._evaluate_theta_shift(nd, chunk, reps, m)
-                out[nd.name] = nd.log_prob(theta, shift, chunk[nd.name])
+                out[nd.name] = nd.likelihood.log_prob(theta, shift, chunk[nd.name])
             return out
 
         return self._map_rows(compute_chunk, values, names, batch_size)
@@ -617,7 +617,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     )
                 else:
                     theta, shift = self._evaluate_theta_shift(nd, values, reps, m)
-                    values[name] = nd.sample(theta, shift, chunk[name])
+                    values[name] = nd.likelihood.sample(theta, shift, chunk[name])
                 if name in self._read_by_networks:
                     reps[name] = nd.encode_transform(values[name])
             return {name: values[name] for name in self.order}
@@ -708,7 +708,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         u = {}
         for name in self.order:
             theta, shift = conditionals[name]
-            u[name] = self.nodes[name].abduct(theta, shift, values[name], generator=gen)
+            u[name] = self.nodes[name].likelihood.abduct(
+                theta, shift, values[name], generator=gen
+            )
         return pd.DataFrame({k: v.cpu().numpy() for k, v in u.items()}, index=df.index)
 
     @torch.no_grad()
@@ -815,7 +817,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         def evaluate_on_grid(theta: Tensor, shift: Tensor) -> Tensor:
             n = len(theta)
-            log_p = nd.log_prob(
+            log_p = nd.likelihood.log_prob(
                 theta.repeat_interleave(m, 0), shift.repeat_interleave(m), y.repeat(n)
             )
             return log_p.exp().view(n, m)

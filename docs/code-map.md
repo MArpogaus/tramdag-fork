@@ -134,9 +134,9 @@ per-term score columns come from each term's `score_columns` hook.
 
 ## `scores.py`: the score helpers
 
-The module holds the closed-form score derivative `compute_dl_ds`, the default
-candidates of the scan and [`sup_bb_pvalue()`][tramdag.scores.sup_bb_pvalue],
-the p-value of the scan statistic.
+The module holds the default candidates of the scan and
+[`sup_bb_pvalue()`][tramdag.scores.sup_bb_pvalue], the p-value of the scan
+statistic.
 
 ## `callbacks.py`: the shipped `fit` callbacks
 

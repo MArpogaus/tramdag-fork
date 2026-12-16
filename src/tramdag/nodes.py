@@ -484,23 +484,6 @@ class Node(nn.Module):
         self.calibrated.fill_(True)
         return self
 
-    def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
-        """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
-
-        This is the tensor-level term that the training loss differentiates,
-        through ``row_log_prob``. ``CausalFlowDAG.log_prob`` sums these terms
-        over the nodes per data-frame row and gives a numpy array.
-        """
-        return self.likelihood.log_prob(theta, shift, x)
-
-    def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:
-        """Push the latent ``u`` forward to an observed value."""
-        return self.likelihood.sample(theta, shift, u)
-
-    def abduct(self, theta: Tensor, shift: Tensor, x: Tensor, generator=None) -> Tensor:
-        """Recover the latent: exact (continuous) or truncated-sampled (ordinal)."""
-        return self.likelihood.abduct(theta, shift, x, generator=generator)
-
     def theta_shift(
         self, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
     ) -> tuple[Tensor, Tensor]:
@@ -593,7 +576,7 @@ class Node(nn.Module):
             }
             reps = assemble_inputs(values, readers)
         theta, shift = self.theta_shift(values, reps, len(values[self.name]))
-        return self.log_prob(theta, shift, values[self.name])
+        return self.likelihood.log_prob(theta, shift, values[self.name])
 
     @torch.no_grad()
     def nll(self, df: pd.DataFrame, *, batch_size: int | None = None) -> float:

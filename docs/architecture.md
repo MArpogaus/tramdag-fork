@@ -23,7 +23,7 @@ graph TD
     subgraph functions["behavior by concern"]
         fitting["fitting.py<br/>train_loop (Adam loop, callbacks),<br/>batch assembly, DataLoader of the sources,<br/>map_chunks, Newton polish, seeded;<br/>FitMixin: fit, fit_jointly,<br/>fit_classical for the flow"]
         readouts["readouts.py<br/>ReadoutsMixin: ls_coefficients,<br/>varying_coefficients, to_matrix, intercept_contributions,<br/>design_matrix, shift_curve,<br/>scores, effect_modifier_scan"]
-        scores["scores.py<br/>compute_dl_ds, CRIT_5PCT,<br/>list_default_candidates,<br/>sup_bb_pvalue"]
+        scores["scores.py<br/>CRIT_5PCT,<br/>list_default_candidates,<br/>sup_bb_pvalue"]
     end
     callbacks["callbacks.py<br/>Callback, EarlyStopping"]
     plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]

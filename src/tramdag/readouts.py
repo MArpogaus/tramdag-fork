@@ -17,7 +17,7 @@ import pandas as pd
 import torch
 
 from .modules import VaryingCoefficientModule
-from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
+from .scores import CRIT_5PCT, list_default_candidates, sup_bb_pvalue
 from .spec import OrdinalNode
 
 # %% global variables ------------------------------------------------------------------
@@ -387,7 +387,8 @@ class ReadoutsMixin:
 
         def compute_chunk(chunk: dict, reps: dict, n: int) -> dict[str, torch.Tensor]:
             chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
-            dlds = compute_dl_ds(nd, chunk, reps, chunk[node])
+            theta, shift = nd.theta_shift(chunk, reps, n)
+            dlds = nd.likelihood.dl_ds(theta, shift, chunk[node])
             out = {}
             for m in nd.shifts.values():
                 out |= m.score_columns(nd.term_inputs(m, chunk, reps), dlds)
