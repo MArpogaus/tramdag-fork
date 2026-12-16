@@ -759,8 +759,7 @@ class FitMixin:
         ValueError
             See [`Node.fit`][tramdag.nodes.Node.fit]. Every frame is checked
             before the first node fits. Also if
-            a node gets both a ``learning_rate`` and an ``optimizer``, or
-            ``n_jobs > 1`` comes with ``num_workers > 0``.
+            a node gets both a ``learning_rate`` and an ``optimizer``.
         """
         if isinstance(optimizer, torch.optim.Optimizer):
             raise TypeError(
@@ -772,11 +771,6 @@ class FitMixin:
             train_df, validation_data, validation_split
         )
         self._check_frames(train_df, validation_data)
-        if n_jobs > 1 and num_workers:
-            raise ValueError(
-                f"fit(n_jobs={n_jobs}) forks workers that cannot start the "
-                f"num_workers={num_workers} loading processes; pass one of them"
-            )
         if seed is None and n_jobs > 1:
             seed = int(torch.randint(2**62, ()))
         if not isinstance(callbacks, dict):

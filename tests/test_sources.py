@@ -299,12 +299,6 @@ def test_loading_workers_shorten_an_epoch_and_keep_the_weights(fit):
         assert torch.equal(v, weights_workers[k]), k
 
 
-def test_loading_workers_need_one_fit_process():
-    flow, _ = _twins()
-    with pytest.raises(ValueError, match=r"n_jobs=2.*num_workers=2"):
-        flow.fit(_frame(), epochs=1, n_jobs=2, num_workers=2)
-
-
 def test_the_source_loader_draws_nothing_from_the_global_rng():
     """The ``DataLoader`` of a fit keeps torch's global stream, which seeds
     the dropout of a fit.
