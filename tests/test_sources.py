@@ -568,20 +568,13 @@ def test_a_load_must_return_a_tensor_with_one_row_per_id(load, got):
         flow.log_prob(_frame())
 
 
-def test_a_load_that_raises_or_returns_the_wrong_dtype_names_the_source():
-    for load, match in [
-        (
-            lambda x: x[x.long().view(-1) + 1000],
-            r"source 'c': load failed on its IDs: IndexError",
-        ),
-        (
-            lambda x: x.double(),
-            r"source 'c': load must return .*float32.*torch.float64",
-        ),
-    ]:
-        spec = {"c": SourceNode(load), "y": ContinuousNode(CS("c", net=_CtxLinear))}
-        with pytest.raises(ValueError, match=match):
-            CausalFlowDAG(spec, seed=0).log_prob(_frame())
+def test_a_load_in_the_wrong_dtype_names_the_source():
+    spec = {
+        "c": SourceNode(lambda x: x.double()),
+        "y": ContinuousNode(CS("c", net=_CtxLinear)),
+    }
+    with pytest.raises(ValueError, match=r"source 'c': load must return .*float64"):
+        CausalFlowDAG(spec, seed=0).log_prob(_frame())
 
 
 def test_load_gets_cpu_ids_in_the_model_dtype_and_its_output_moves_back():

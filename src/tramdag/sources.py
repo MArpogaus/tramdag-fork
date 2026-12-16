@@ -68,14 +68,11 @@ def load_source(name: str, source: SourceNode, ids: Tensor) -> Tensor:
     Raises
     ------
     ValueError
-        If ``load`` fails, or does not return a tensor with one row for each
-        ID, or returns a floating tensor in another dtype than ``ids``.
+        If ``load`` does not return a tensor with one row for each ID, or
+        returns a floating tensor in another dtype than ``ids``.
     """
     label = f"source {name!r}: load"
-    try:
-        out = source.load(ids.cpu())
-    except Exception as err:
-        raise ValueError(f"{label} failed on its IDs: {err!r}") from err
+    out = source.load(ids.cpu())
     if not (isinstance(out, Tensor) and out.shape[:1] == ids.shape[:1]):
         got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
         raise ValueError(
