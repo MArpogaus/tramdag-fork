@@ -94,12 +94,11 @@ def _load_batches(
     values: dict[str, Tensor],
     sources: dict[str, SourceNode],
     num_workers: int,
-    prefetch_factor: int | None,
 ) -> Iterable[dict[str, Tensor]]:
     """Give the loads of the sources for each batch of row indices, in order.
 
     A ``DataLoader`` over the index lists runs the loads, in ``num_workers``
-    processes, each ``prefetch_factor`` batches ahead. Its own generator
+    processes. Its own generator
     keeps it from drawing from torch's global stream. Without sources there
     is nothing to load.
     """
@@ -111,7 +110,6 @@ def _load_batches(
         batch_size=None,
         collate_fn=partial(_load_batch, sources, ids),
         num_workers=num_workers,
-        prefetch_factor=prefetch_factor,
         generator=torch.Generator(),
     )
 
@@ -385,14 +383,13 @@ def train_loop(
     verbose: int,
     seed: int | None,
     num_workers: int,
-    prefetch_factor: int | None,
 ) -> None:
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
     names it in the progress line. ``readers`` and ``sources`` give the
     network inputs of each batch ([`assemble_inputs`][]). The sources load in
-    ``num_workers`` processes, ``prefetch_factor`` batches ahead, through a
+    ``num_workers`` processes, through a
     ``DataLoader`` over the batches of the seeded shuffle. ``validate`` gives
     the validation NLL per node, or None without validation. Each node's
     history gets its own entries. ``seed`` seeds the minibatch shuffle and,
@@ -406,7 +403,6 @@ def train_loop(
         values=values,
         sources=sources,
         num_workers=num_workers,
-        prefetch_factor=prefetch_factor,
     )
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
@@ -646,7 +642,6 @@ class FitMixin:
         callbacks: Iterable[Callback] | dict = (),
         n_jobs: int = 1,
         num_workers: int = 0,
-        prefetch_factor: int | None = None,
     ) -> CausalFlowDAG:
         """Fit every node by maximum likelihood, node by node.
 
@@ -721,8 +716,6 @@ class FitMixin:
             As in [`Node.fit`][tramdag.nodes.Node.fit]: processes that load
             the sources, by default 0. It needs ``n_jobs=1``, because a
             forked worker cannot start processes.
-        prefetch_factor : int | None, optional
-            As in [`Node.fit`][tramdag.nodes.Node.fit].
 
         Returns
         -------
@@ -783,7 +776,6 @@ class FitMixin:
                 seed=seed,
                 marginal_init=marginal_init,
                 num_workers=num_workers,
-                prefetch_factor=prefetch_factor,
             ),
         )
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
@@ -867,7 +859,6 @@ class FitMixin:
         | None = None,
         callbacks: Iterable[Callback] = (),
         num_workers: int = 0,
-        prefetch_factor: int | None = None,
     ) -> CausalFlowDAG:
         """Fit all nodes together: one optimizer, one minibatch loop.
 
@@ -919,8 +910,6 @@ class FitMixin:
         num_workers : int, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit]. A batch loads each
             source once for all the nodes that read it.
-        prefetch_factor : int | None, optional
-            As in [`Node.fit`][tramdag.nodes.Node.fit].
 
         Returns
         -------
@@ -961,7 +950,6 @@ class FitMixin:
             opt,
             callbacks,
             num_workers=num_workers,
-            prefetch_factor=prefetch_factor,
             epochs=epochs,
             batch_size=batch_size,
             verbose=verbose,

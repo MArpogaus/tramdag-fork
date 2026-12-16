@@ -295,7 +295,7 @@ def test_the_source_loader_draws_nothing_from_the_global_rng():
     batches = list(torch.arange(10).split(5))
     torch.manual_seed(0)
     state = torch.get_rng_state()
-    list(_load_batches(batches, values, {"c": SourceNode(_column)}, 0, None))
+    list(_load_batches(batches, values, {"c": SourceNode(_column)}, 0))
     assert torch.equal(torch.get_rng_state(), state)
 
 

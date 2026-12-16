@@ -78,8 +78,7 @@ the final weights unless a callback restores others. The
 - **Sources.** Each batch loads each source once for all the terms of a
   node. `fit` runs one loop per node, so each node that reads a source loads
   it; `fit_jointly` loads it once for all nodes. `num_workers=` loads the
-  sources of the next batches in that many processes, `prefetch_factor=`
-  batches ahead each. A
+  sources of the next batches in that many processes. A
   `torch.utils.data.DataLoader` runs them over the batches of the seeded
   shuffle, so the weights do not depend on it. The workers start again in
   each epoch. The validation loads in the fitting process. The default 0
