@@ -694,8 +694,8 @@ class FitMixin:
             node. The default (None) is 1e-2. A node cannot get both a
             ``learning_rate`` and an ``optimizer``.
         batch_size : int, optional
-            Rows per gradient step and per chunk of the validation, by
-            default 512.
+            Rows per gradient step, by default 512. A fit that reads a
+            source also validates in chunks of this size.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None.
@@ -801,7 +801,7 @@ class FitMixin:
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
             jobs[name]["validation_data"] = self._replace_side_columns(
-                name, validation_data, batch_size
+                name, validation_data, batch_size if self.sources else None
             )
         self._fit_nodes(train_df, {n: jobs[n] for n in later}, n_jobs)
         return self.eval()
@@ -894,8 +894,8 @@ class FitMixin:
         learning_rate : float, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit].
         batch_size : int, optional
-            Rows per gradient step and per chunk of the validation, by
-            default 512.
+            Rows per gradient step, by default 512. A fit that reads a
+            source also validates in chunks of this size.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None. A centered
@@ -959,7 +959,9 @@ class FitMixin:
             lambda: (
                 None
                 if validation_data is None
-                else self.nll(validation_data, batch_size=batch_size)
+                else self.nll(
+                    validation_data, batch_size=batch_size if self.sources else None
+                )
             ),
             opt,
             callbacks,

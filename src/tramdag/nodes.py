@@ -784,8 +784,9 @@ class Node(nn.Module):
             Adam step size of the default optimizer. The default (None) is
             1e-2. Exclusive with ``optimizer``.
         batch_size : int, optional
-            Rows per gradient step and per chunk of the validation, by
-            default 512. ``len(train_df)`` is one full-batch step per epoch.
+            Rows per gradient step, by default 512. ``len(train_df)`` is
+            one full-batch step per epoch. A fit that reads a source also
+            validates in chunks of this size.
         validation_data : pd.DataFrame | None, optional
             Validation rows, with the same columns as ``train_df``, by
             default None. When given (or split off), ``fit`` appends the
@@ -876,7 +877,8 @@ class Node(nn.Module):
             if val_values is None:
                 return None
             with torch.no_grad():
-                return {self.name: self._mean_nll(val_values, batch_size)}
+                chunk = batch_size if self.context else None
+                return {self.name: self._mean_nll(val_values, chunk)}
 
         train_loop(
             self,

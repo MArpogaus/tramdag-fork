@@ -208,8 +208,9 @@ Neither path writes to disk. The parameters, the optimizer state and the
 source holds IDs only, and its `load` gives the network inputs of one batch at
 a time ([networks.md](networks.md#sources)).
 
-- **Validation.** The validation runs in chunks of the fit's `batch_size`
-  rows. The NLL is the mean over all the rows.
+- **Validation.** A fit that reads a source validates in chunks of its
+  `batch_size` rows; a fit without one validates all rows at once. The NLL
+  is the mean over all the rows.
 - **Queries.** `log_prob`, `nll`, `sample`, `abduct`, `pmf`, `density`,
   `varying_coefficients`, `intercept_contributions`, `scores`,
   `effect_modifier_scan` and `Node.nll` take `batch_size=`. `None`, the
