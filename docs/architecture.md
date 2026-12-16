@@ -1,6 +1,6 @@
 # Architecture
 
-The package has twelve modules and one rule. Term-specific behavior lives on the
+The package has thirteen modules and one rule. Term-specific behavior lives on the
 term's two classes: its `Term` subclass (the spec) and its module in
 `modules.py`. Node-kind behavior lives on the node's spec class: its
 `encode` and the likelihood module that its `make_likelihood` builds.
@@ -16,7 +16,7 @@ graph TD
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN"]
-        transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>OrdinalCutpoints, ordinal_*,<br/>logistic latent"]
+        transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>OrdinalCutpoints, ordinal_*,<br/>MinMax/Standardize, logistic latent"]
         nodes["nodes.py<br/>Node: intercept + shifts + likelihood,<br/>input transform, encode_transform,<br/>log_prob, sample, abduct,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
@@ -27,30 +27,28 @@ graph TD
     end
     callbacks["callbacks.py<br/>Callback, EarlyStopping"]
     plots["plots.py<br/>plot_dag, plot_marginals,<br/>plot_training, plot_varying_coefficients<br/>(matplotlib optional)"]
+    utils["utils.py<br/>resolve_name, PlainData"]
 
     spec --> modules
     spec --> networks
-    spec --> sources
-    flow --> sources
-    flow --> networks
+    spec --> transforms
+    spec --> utils
+    networks --> utils
     nodes --> spec
-    nodes --> transforms
     nodes --> fitting
     nodes --> modules
     nodes --> callbacks
     flow --> nodes
     flow --> modules
+    flow --> networks
     flow --> spec
     flow --> transforms
     flow --> fitting
     flow --> readouts
     fitting --> callbacks
     fitting --> modules
-    fitting --> sources
-    nodes --> sources
     readouts --> modules
-    readouts --> nodes
-    readouts --> fitting
+    readouts --> spec
     readouts --> scores
     plots --> spec
 ```
