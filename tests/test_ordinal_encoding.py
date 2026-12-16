@@ -21,8 +21,9 @@ import pytest
 import torch
 import yaml
 
-from tramdag import CS, LS, CausalFlowDAG, ContinuousNode, I, OrdinalNode
+from tramdag import CS, LS, CausalFlowDAG, ContinuousNode, I, Node, OrdinalNode
 from tramdag.spec import spec_from_dict, spec_to_dict
+from tramdag.transforms import OrdinalCutpoints
 
 
 # %% private functions -----------------------------------------------------------------
@@ -169,3 +170,17 @@ def test_the_design_matrix_names_one_column_per_encoding_column():
     design = flow.design_matrix(df, "y")
     assert design.columns.tolist() == ["x[0]", "x[1]"]
     np.testing.assert_allclose(design["x[1]"], df["x"] ** 2, rtol=1e-6)
+
+
+def test_a_lone_node_reads_an_ordinal_parent_one_hot_into_its_network():
+    """Without a flow the node encodes its parent through the parent's spec."""
+    _, df = _ordinal_parent_frame(n=200)
+    node = Node("y", ContinuousNode(I() + CS("p", units=(4,))), {"p": OrdinalNode(4)})
+    node.fit(df, epochs=1, batch_size=100, seed=0)
+    one_hot = node._list_readers()["p"](torch.tensor([0.0, 3.0]))
+    assert one_hot.tolist() == [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+
+def test_the_ordinal_start_keeps_a_cutpoint_for_an_unseen_top_level():
+    theta = OrdinalCutpoints(4).marginal_init_theta(np.array([0, 1, 1, 2]))
+    assert theta.shape == (3,)

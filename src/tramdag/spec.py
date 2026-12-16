@@ -1041,8 +1041,10 @@ class SourceNode(NodeSpec):
 
     Parameters
     ----------
-    load : callable
-        ``fn(ids) -> Tensor``: the network input of each row, shape
+    load : callable | str
+        ``fn(ids) -> Tensor``, or the import path of such a function
+        ([`resolve_name`][tramdag.utils.resolve_name]): the network input of
+        each row, shape
         ``(n, ...)``, from the ID column ``ids``, shape ``(n, 1)``, on the
         CPU in the model dtype. A float output has the model dtype. A
         module-level function saves as its import path; a ``partial``, such
