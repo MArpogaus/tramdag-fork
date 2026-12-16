@@ -422,7 +422,9 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     script, a notebook cell) loads in the same process only.
 
     A class inside ``net_kwargs``, such as a ``torch.nn`` activation, takes
-    the same import path. The defaults of ``net`` are not written, so a
+    the same import path. It reads back as that path, because the network
+    resolves its own keywords, so the loaded spec compares unequal to the
+    original but builds the same model. The defaults of ``net`` are not written, so a
     change of them changes a loaded model.
 
     Parameters
