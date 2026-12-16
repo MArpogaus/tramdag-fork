@@ -66,7 +66,7 @@ x3_cs: &x3_cs
   terms:
   - {term: I, parents: [], options: {transform: bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
-  - {term: CS, parents: [x2], options: {net: tramdag.networks.MLP, net_kwargs: {units: [25, 25], activation: sigmoid, batch_norm: false}}}
+  - {term: CS, parents: [x2], options: {net: tramdag.networks.MLP, net_kwargs: {units: [25, 25], activation: Sigmoid, batch_norm: false}}}
 
 variants:
   linear-ls:

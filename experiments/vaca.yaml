@@ -49,9 +49,9 @@ variants:
         kind: continuous
         input_transform: minmax
         terms:
-        - {term: I, parents: [x1], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}}}
+        - {term: I, parents: [x1], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: Tanh, batch_norm: false}}}
       x3:
         kind: continuous
         input_transform:
         terms:
-        - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: tanh, batch_norm: false}, allow_interaction: true}}
+        - {term: I, parents: [x1, x2], options: {transform: bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: Tanh, batch_norm: false}, allow_interaction: true}}

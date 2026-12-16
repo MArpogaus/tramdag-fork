@@ -1,9 +1,8 @@
 """The shipped network classes of the term networks: ``MLP`` and ``CNN``.
 
 ``MLP`` is the class every built-in term builds by default. ``CNN`` reads the
-parents and one image source. ``ACTIVATIONS`` maps the activation names that
-``MLP`` takes to their ``torch.nn`` classes. The network guide
-(docs/networks.md) holds the network contract.
+parents and one image source. The network guide (docs/networks.md) holds the
+network contract.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -12,10 +11,10 @@ from __future__ import annotations
 import torch
 from torch import Tensor, nn
 
-# %% global variables ------------------------------------------------------------------
-__all__ = ["ACTIVATIONS", "CNN", "MLP"]
+from .utils import resolve_name
 
-ACTIVATIONS = {"relu": nn.ReLU, "sigmoid": nn.Sigmoid, "tanh": nn.Tanh}
+# %% global variables ------------------------------------------------------------------
+__all__ = ["CNN", "MLP"]
 
 
 # %% public classes --------------------------------------------------------------------
@@ -35,18 +34,15 @@ class MLP(nn.Sequential):
     units : tuple[int, ...], optional
         Hidden layer widths; empty for one linear layer. By default
         ``(64, 128, 64)``.
-    activation : str, optional
-        Key of ``ACTIVATIONS``, by default ``"relu"``.
+    activation : type | str, optional
+        The activation class, or its name in ``torch.nn`` or import path
+        ([`resolve_name`][tramdag.utils.resolve_name]), by default
+        ``"ReLU"``.
     batch_norm : bool, optional
         Normalize each hidden layer before its activation. It needs more than
         one row per batch, and the fitted function depends on the training
         batch statistics, so inference runs in ``eval()`` mode. Off by
         default.
-
-    Raises
-    ------
-    ValueError
-        If ``activation`` is not a key of ``ACTIVATIONS``.
     """
 
     def __init__(
@@ -54,21 +50,17 @@ class MLP(nn.Sequential):
         n_in: int,
         n_out: int,
         units: tuple[int, ...] = (64, 128, 64),
-        activation: str = "relu",
+        activation: type | str = "ReLU",
         batch_norm: bool = False,
     ):
-        if activation not in ACTIVATIONS:
-            raise ValueError(
-                f"unknown activation {activation!r}; "
-                f"choose one of {sorted(ACTIVATIONS)}"
-            )
+        act = resolve_name(activation, "torch.nn")
         layers: list[nn.Module] = []
         width = n_in
         for u in units:
             layers.append(nn.Linear(width, u))
             if batch_norm:
                 layers.append(nn.BatchNorm1d(u))
-            layers.append(ACTIVATIONS[activation]())
+            layers.append(act())
             width = u
         super().__init__(*layers, nn.Linear(width, n_out, bias=False))
 

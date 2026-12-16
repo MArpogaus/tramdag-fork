@@ -15,7 +15,7 @@ graph TD
     end
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
-        networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
+        networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>OrdinalCutpoints, ordinal_*,<br/>logistic latent"]
         nodes["nodes.py<br/>Node: intercept + shifts + likelihood,<br/>input transform, encode_transform,<br/>log_prob, sample, abduct,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]

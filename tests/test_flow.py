@@ -450,7 +450,7 @@ class _Pretrained(nn.Module):
     def __init__(self, n_in, n_out):
         super().__init__()
         self.body = nn.Sequential(nn.Linear(n_in, 3))
-        self.head = MLP(3, n_out, (), "relu", False)
+        self.head = MLP(3, n_out, (), "ReLU", False)
 
     def forward(self, x):
         return self.head(self.body(x))

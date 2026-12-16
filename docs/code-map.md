@@ -93,7 +93,6 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 |----------------------------------|------------------------------------------------------------------------------|
 | [`MLP`][tramdag.networks.MLP] | The default network of `CI`, `CS` and the `VC` head: hidden layers and a bias-free output layer. `zero_output()` zeroes the output layer. |
 | [`CNN`][tramdag.networks.CNN] | Convolution blocks, global average pooling and a bias-free head over one image source and the parents. It has no counterpart in the reference. |
-| `ACTIVATIONS` | The activation names that `MLP` takes. |
 
 ## `nodes.py`: the node model
 
@@ -184,9 +183,10 @@ The signatures of the terms and of `MLP` hold the defaults. This list keeps the 
   layers `init=` re-draws.
   `zero_shift_networks=True` starts every `CS` shift at 0.
 - **One `MLP` default for every term.** `units=(64, 128, 64)` and
-  `activation="relu"` follow the shift network of the PyTorch reference. A
-  term that needs another size writes `units`. `"sigmoid"` and `"tanh"` are
-  the paper's activations.
+  `activation="ReLU"` follow the shift network of the PyTorch reference. A
+  term that needs another size writes `units`. `"Sigmoid"` and `"Tanh"` are
+  the paper's activations. An activation is a `torch.nn` class, by name or
+  by class.
 - **`batch_norm` is off by default**, because neither reference uses
   it. The term keyword `batch_norm=True` turns it on. It then needs more than
   one row per batch, and inference needs `eval()` mode. `fit` and `load`

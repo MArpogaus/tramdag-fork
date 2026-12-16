@@ -27,7 +27,7 @@ from tramdag import (
     SourceNode,
     load_npy,
 )
-from tramdag.networks import ACTIVATIONS, CNN, MLP
+from tramdag.networks import CNN, MLP
 from tramdag.spec import spec_from_dict, spec_to_dict
 
 
@@ -82,7 +82,7 @@ def test_mlp_builds_the_pinned_layer_order():
     """Hidden layers each get an optional batch norm and the activation; the
     output layer has no bias.
     """
-    net = MLP(3, 2, (4, 5), "tanh", True)
+    net = MLP(3, 2, (4, 5), "Tanh", True)
     kinds = [type(m) for m in net]
     assert kinds == [
         nn.Linear,
@@ -95,21 +95,22 @@ def test_mlp_builds_the_pinned_layer_order():
     ]
     assert (net[0].in_features, net[-1].out_features) == (3, 2)
     assert net[-1].bias is None
-    assert [type(m) for m in MLP(3, 1, (), "relu", False)] == [nn.Linear]
+    assert [type(m) for m in MLP(3, 1, (), "ReLU", False)] == [nn.Linear]
 
 
 def test_mlp_zero_output_zeroes_the_last_layer_only():
-    net = MLP(2, 1, (4,), "relu", False)
+    net = MLP(2, 1, (4,), "ReLU", False)
     first = net[0].weight.clone()
     net.zero_output()
     assert torch.equal(net[-1].weight, torch.zeros_like(net[-1].weight))
     assert torch.equal(net[0].weight, first)
 
 
-def test_mlp_refuses_an_unknown_activation_by_name():
-    with pytest.raises(ValueError, match=r"unknown activation 'gelu'.*relu"):
+def test_mlp_takes_an_activation_of_torch_nn_by_name_or_class():
+    assert isinstance(MLP(2, 1, (4,), "GELU", False)[1], nn.GELU)
+    assert isinstance(MLP(2, 1, (4,), nn.Tanh, False)[1], nn.Tanh)
+    with pytest.raises(AttributeError, match=r"'torch\.nn' has no attribute 'gelu'"):
         MLP(2, 1, (4,), "gelu", False)
-    assert sorted(ACTIVATIONS) == ["relu", "sigmoid", "tanh"]
 
 
 def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
@@ -119,7 +120,7 @@ def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
     spec = _user_spec()
     term = spec["y"].terms[1]
     assert term.net is _ResMLP
-    assert term.net_kwargs == {"depth": 2, "widths": ((4, 4), (3,)), "act": "tanh"}
+    assert term.net_kwargs == {"depth": 2, "widths": ((4, 4), (3,)), "act": "Tanh"}
     wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
     assert wire["y"]["terms"][1]["options"]["net"] == f"{__name__}._ResMLP"
     assert spec_from_dict(wire, strict=True) == spec
@@ -129,7 +130,7 @@ def test_a_user_network_round_trips_with_nested_net_kwargs(tmp_path):
     assert flow.nodes["y"].shifts["a"].net.seen == {
         "depth": 2,
         "widths": ((4, 4), (3,)),
-        "act": "tanh",
+        "act": "Tanh",
     }
     flow.save(tmp_path / "m.pt")
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == spec
@@ -320,7 +321,7 @@ def _user_spec():
                 net=_ResMLP,
                 depth=2,
                 widths=[[4, 4], [3]],
-                act="tanh",
+                act="Tanh",
             )
         ),
     }

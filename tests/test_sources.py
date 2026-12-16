@@ -848,7 +848,7 @@ class _CatMLP(nn.Module):
 
     def __init__(self, n_in, n_out):
         super().__init__()
-        self.mlp = MLP(n_in + 1, n_out, (4,), "relu", False)
+        self.mlp = MLP(n_in + 1, n_out, (4,), "ReLU", False)
 
     def forward(self, x, *context):
         return self.mlp(torch.cat([x, *context], dim=1))
