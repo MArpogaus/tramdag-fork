@@ -253,12 +253,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             If an ordinal column is not a level index of its node.
         """
         cols = [*self.order, *self.sources] if cols is None else cols
-        ordinal = {
-            n: s.levels for n, s in self.spec.items() if isinstance(s, OrdinalNode)
-        }
-        return tensorize(
-            df, cols, ordinal, self._dtype, self.device, tuple(self.sources)
-        )
+        return tensorize(df, cols, self.spec, self._dtype, self.device)
 
     def _to_frame(self, values: dict[str, Tensor], index=None) -> pd.DataFrame:
         """Tensors -> DataFrame; an ordinal column goes back as a level index."""

@@ -132,14 +132,14 @@ def check_level_values(name: str, values, levels: int) -> None:
 
 
 def tensorize(
-    df: pd.DataFrame, cols, levels: dict[str, int], dtype, device, context=()
+    df: pd.DataFrame, cols, specs: dict[str, NodeSpec], dtype, device
 ) -> dict[str, Tensor]:
     """DataFrame columns -> one ``(n,)`` tensor each, in ``dtype`` on ``device``.
 
-    A column named in ``levels`` is checked to hold level indices first,
-    any other column to hold finite values. A column named in ``context``,
-    a source, must hold non-negative integers that ``dtype`` holds exactly, such as
-    image IDs.
+    ``specs`` gives the spec of each column that has one. An ordinal column
+    is checked to hold level indices first, any other column to hold finite
+    values. A source column must hold non-negative integers that ``dtype``
+    holds exactly, such as image IDs.
 
     Raises
     ------
@@ -151,6 +151,8 @@ def tensorize(
         non-integer value, or an integer that ``dtype`` cannot hold.
     """
     check_columns(df, cols)
+    levels = {c: s.levels for c, s in specs.items() if isinstance(s, OrdinalNode)}
+    context = [c for c, s in specs.items() if isinstance(s, SourceNode)]
     out = {}
     for c in cols:
         values = _read_numeric_column(df, c, context)
@@ -392,10 +394,9 @@ class Node(nn.Module):
             index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
-        specs = self.schema | {self.name: self.node_spec}
-        levels = {c: s.levels for c, s in specs.items() if isinstance(s, OrdinalNode)}
+        specs = self.schema | self._map_sources() | {self.name: self.node_spec}
         p = next(self.parameters())
-        return tensorize(df, cols, levels, p.dtype, p.device, self.context)
+        return tensorize(df, cols, specs, p.dtype, p.device)
 
     def calibrate(self, train_df: pd.DataFrame, *, marginal_init: bool = False) -> Node:
         r"""Take the data-dependent state from the training rows, once.
