@@ -13,6 +13,7 @@ import torch
 
 from tramdag import CI, CS, LS, SI, VC, CausalFlowDAG, ContinuousNode, I, OrdinalNode
 from tramdag.spec import spec_from_dict, spec_to_dict, validate_and_sort
+from tramdag.transforms import Affine, Bernstein, Spline
 
 
 # %% private functions -----------------------------------------------------------------
@@ -82,7 +83,7 @@ def test_multi_parent_i_stays_joint_by_default():
 
 def test_i_transform_hoists_to_the_node():
     node = ContinuousNode([I("x1", transform="Spline", transform_kwargs={"bins": 6})])
-    assert node.transform == "Spline"
+    assert node.transform is Spline
     assert node.transform_kwargs == {"bins": 6}
 
 
@@ -100,7 +101,7 @@ def test_i_dispatches_to_si_and_ci():
 
 
 def test_bare_i_can_carry_the_source_transform():
-    assert ContinuousNode([I(transform="Affine")]).transform == "Affine"
+    assert ContinuousNode([I(transform="Affine")]).transform is Affine
 
 
 def test_two_i_transforms_conflict():
@@ -166,7 +167,7 @@ def test_roundtrip_keeps_hoisted_transform_and_terms():
         validate_and_sort(spec)
     spec["x2"] = ContinuousNode(I("x1"))
     back = spec_from_dict(spec_to_dict(spec))
-    assert back["x1"].transform == "Spline"
+    assert back["x1"].transform is Spline
     assert back["x2"].terms == [I("x1")]
 
 
@@ -263,7 +264,7 @@ def test_transform_arguments_apply_without_naming_the_transform():
     are not dropped for want of a `transform=` on the same term.
     """
     node = ContinuousNode([SI(transform_kwargs={"n_coeffs": 40})])
-    assert node.transform == "Bernstein"
+    assert node.transform is Bernstein
     assert node.transform_kwargs == {"n_coeffs": 40}
     flow = CausalFlowDAG({"x": node}, seed=0)
     assert flow.nodes["x"].likelihood.n_params == 40
@@ -343,7 +344,7 @@ def test_ls_takes_no_network_option():
     written or serialized.
     """
     with pytest.raises(TypeError, match="unexpected keyword argument"):
-        LS("a", input_transform="minmax")
+        LS("a", input_transform="MinMax")
     d = {
         "a": {"kind": "continuous", "terms": []},
         "y": {
@@ -352,7 +353,7 @@ def test_ls_takes_no_network_option():
                 {
                     "term": "LS",
                     "parents": ["a"],
-                    "options": {"input_transform": "minmax"},
+                    "options": {"input_transform": "MinMax"},
                 }
             ],
         },

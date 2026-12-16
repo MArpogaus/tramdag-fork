@@ -478,7 +478,7 @@ def test_a_scaled_parent_reaches_the_network_next_to_a_source():
     df = _frame(40)
     spec = {
         "c": SourceNode(_column),
-        "x": ContinuousNode(input_transform="minmax"),
+        "x": ContinuousNode(input_transform="MinMax"),
         "y": ContinuousNode(CS("x", "c", net=_Echo)),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -784,7 +784,7 @@ def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
     )
     spec = {
         "c": SourceNode(_square),
-        "x": ContinuousNode(input_transform="minmax"),
+        "x": ContinuousNode(input_transform="MinMax"),
         "y": ContinuousNode(CS("c", "x", net=_Echo)),
     }
     flow = CausalFlowDAG(spec, seed=0)

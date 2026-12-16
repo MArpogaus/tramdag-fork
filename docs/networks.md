@@ -62,7 +62,7 @@ the DAG, such as an image, that a network reads.
   through pickle only.
 - **A wrong keyword.** The network raises Python's own `TypeError` when the
   flow builds it. A misspelt term option, such as
-  `CS("a", input_transfrom="standardize")`, fails there too.
+  `CS("a", input_transfrom="Standardize")`, fails there too.
 - **A name clash.** A keyword that names an option of the same term, such
   as `transform` on `I` or `penalty` on `VC`, sets that option without a
   warning. It cannot reach the network, so give the network class another
@@ -166,8 +166,9 @@ the DAG, such as an image, that a network reads.
 ## Input transforms
 
 - **On the node.** `ContinuousNode(input_transform=)` sets how every network
-  that reads the node sees its column: `"minmax"`, `"standardize"` or a
-  callable ([model.md](model.md#the-three-knobs)). Each network reader of
+  that reads the node sees its column: `"MinMax"`, `"Standardize"` or a
+  subclass of [`InputTransform`][tramdag.transforms.InputTransform]
+  ([model.md](model.md#the-three-knobs)). Each network reader of
   the node sees the same scaled column. An `LS` and the treatment of a `VC`
   read the raw column. An ordinal node enters one-hot and takes no scale. A
   source takes no scale: its `load` gives what the network reads.
@@ -182,16 +183,15 @@ the DAG, such as an image, that a network reads.
   that reads a source; save the flow. Such a
   node fits only after a calibration of that parent: fit the flow,
   or call `calibrate` of the parent first.
-- **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of
-  shape `(n, 1)`, in the dtype and on the device of the model. `train` is
-  the frozen training column. The callable returns a tensor in the dtype of
-  `x` and on its device. A callable keeps the width of the column; tramdag
-  does not check it.
+- **A custom transform.** A subclass of `InputTransform` gets the encoded
+  column, of shape `(n, width)`, in the dtype and on the device of the
+  model. `fit(column)` freezes its statistics from the training column, as
+  buffers; `forward(x)` applies them to a batch. A transform without
+  statistics overrides `forward` only.
 - **Queries.** The scale also runs at query time. So a random augmentation
   belongs in the network, under `self.training`, not in the scale.
-- **Pickling.** A callable serializes through pickle only, so a spec with a
-  callable has no YAML form. The callable must be a module-level function
-  or an instance of a module-level class.
+- **Saving.** A spec writes the import path of its transform class, so
+  define the class at module level.
 
 ## Limits
 

@@ -37,7 +37,7 @@ from .modules import (
     intercept_module,
 )
 from .networks import MLP
-from .transforms import OrdinalCutpoints
+from .transforms import Bernstein, OrdinalCutpoints
 from .utils import resolve_name
 
 # %% global variables ------------------------------------------------------------------
@@ -62,8 +62,6 @@ __all__ = [
     "spec_to_dict",
     "validate_and_sort",
 ]
-
-_INPUT_TRANSFORMS = ("minmax", "standardize")
 
 
 # %% private functions -----------------------------------------------------------------
@@ -135,25 +133,6 @@ def _serialize_term(term: Term) -> dict:
         "parents": list(parents),
         "options": _convert_sequences(options, list),
     }
-
-
-def _validate_input_transform(value: str | Callable | None) -> str | Callable | None:
-    """Give ``input_transform`` back, or refuse a value that is no input transform.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is neither ``None``, a known name nor a callable
-        ``fn(x, train)``.
-    """
-    if isinstance(value, str) and "." in value:
-        value = resolve_name(value, __name__)
-    if value is None or callable(value) or value in _INPUT_TRANSFORMS:
-        return value
-    raise ValueError(
-        "input_transform must be 'minmax', 'standardize', a callable fn(x, train) "
-        f"or None, got {value!r}"
-    )
 
 
 def _normalize_terms(value):
@@ -680,11 +659,12 @@ class Intercept(Term):
         source. A joint network with its own ``net`` reads it, as
         ``net(x, *sources)``. The network guide (docs/networks.md) holds the
         rules.
-    transform : str | None, optional
-        A continuous node's monotone transform: ``"Bernstein"``,
-        ``"Spline"`` or ``"Affine"``. ``None``, the default, means the node
-        picks ``"Bernstein"``; an ordinal node's intercept is the cutpoint
-        vector and refuses a transform.
+    transform : type | str | None, optional
+        A continuous node's monotone transform class, its name in
+        [`transforms`][tramdag.transforms] (``"Bernstein"``, ``"Spline"``,
+        ``"Affine"``) or an import path. ``None``, the default, means the
+        node picks ``Bernstein``; an ordinal node's intercept is the
+        cutpoint vector and refuses a transform.
     transform_kwargs : dict | None, optional
         The transform's keyword arguments as one mapping, for example
         ``I(transform="Spline", transform_kwargs={"bins": 16})``. This is
@@ -714,9 +694,8 @@ class Intercept(Term):
         If ``allow_interaction=False`` comes with fewer than two parents (an
         interaction to disallow needs two).
     TypeError
-        If ``net`` is no ``nn.Module`` class, or a term without parents gets
-        network keywords. Without parents the term has no network and ignores
-        ``net``.
+        If a term without parents gets network keywords. Without parents the
+        term has no network and ignores ``net``.
     """
 
     name = "I"
@@ -725,14 +704,14 @@ class Intercept(Term):
     def __init__(
         self,
         *parents: str,
-        transform: str | None = None,
+        transform: type | str | None = None,
         transform_kwargs: dict | None = None,
         allow_interaction: bool = True,
         net: type | str = MLP,
         **net_kwargs,
     ):
         super().__init__(*parents, net=net if parents else None, **net_kwargs)
-        self.transform = transform
+        self.transform = resolve_name(transform, "tramdag.transforms")
         self.transform_kwargs = dict(transform_kwargs or {})
         self.allow_interaction = allow_interaction
         if not self.allow_interaction and len(self.parents) < 2:
@@ -820,8 +799,6 @@ class ComplexShift(Term):
     ------
     ValueError
         If no parent is given.
-    TypeError
-        If ``net`` is no ``nn.Module`` class.
     """
 
     name = "CS"
@@ -1012,13 +989,13 @@ class ContinuousNode(NodeSpec):
         arguments of the transform class go in
         ``transform_kwargs={...}``. If they are wrong, that class says so; this
         layer does not second-guess it.
-    input_transform : str | callable | None, optional
-        How the networks of the node's children read its column:
-        ``"minmax"``, ``"standardize"`` or a callable ``fn(x, train)``, where
-        ``train`` is the node's training column. The first fit freezes the
-        statistics. ``None``, the default, reads the raw column. An ``LS``
-        and a ``VC`` treatment always read the raw column. The network guide
-        (docs/networks.md) holds the contract of a callable.
+    input_transform : type | str | None, optional
+        How the networks of the node's children read its column: an
+        [`InputTransform`][tramdag.transforms.InputTransform] class, its name
+        in ``tramdag.transforms`` (``"MinMax"``, ``"Standardize"``) or an
+        import path. The first fit freezes its statistics. ``None``, the
+        default, reads the encoded column. An ``LS`` and a ``VC`` treatment
+        always read the encoded column without it.
 
     Raises
     ------
@@ -1026,19 +1003,19 @@ class ContinuousNode(NodeSpec):
         If a formula entry is not a term.
     ValueError
         If the formula has more than one intercept term, the intercept is
-        not first, or ``input_transform`` is no input transform.
+        not first.
     """
 
     kind = "continuous"
 
     def __init__(self, terms=None, input_transform=None):
         self.terms = _normalize_terms(terms)
-        self.input_transform = _validate_input_transform(input_transform)
+        self.input_transform = resolve_name(input_transform, "tramdag.transforms")
 
     @property
-    def transform(self) -> str:
-        """The monotone transform; ``"Bernstein"`` if the intercept names none."""
-        return self.terms[0].transform or "Bernstein"
+    def transform(self) -> type:
+        """The monotone transform class; ``Bernstein`` if the intercept names none."""
+        return self.terms[0].transform or Bernstein
 
     @property
     def transform_kwargs(self) -> dict:
@@ -1051,9 +1028,7 @@ class ContinuousNode(NodeSpec):
 
     def make_likelihood(self) -> nn.Module:
         """Build the node's likelihood: its monotone transform."""
-        return resolve_name(self.transform, "tramdag.transforms")(
-            **self.transform_kwargs
-        )
+        return self.transform(**self.transform_kwargs)
 
     def __repr__(self):
         """Show the terms, the transform and the input transform."""

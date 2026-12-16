@@ -164,7 +164,7 @@ a looser tolerance.
 | lr | 0.001 | 0.001 |
 | batch | full batch (one `apply_gradients` per epoch) | 2500 = n_train |
 | schedule | the plateau rule above | the same rule per node, deviation D5 |
-| input scaling | `scale_df`: everything min-max to [0, 1] | `input_transform: minmax` on the parent nodes of the CI terms |
+| input scaling | `scale_df`: everything min-max to [0, 1] | `input_transform: MinMax` on the parent nodes of the CI terms |
 | Bernstein domain | train min/max (`scale_df`) | train min/max (`range_q: 0`), as in CAREFL |
 | n_compare | (none) | 50000 |
 

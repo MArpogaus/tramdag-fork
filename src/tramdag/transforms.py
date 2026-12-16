@@ -28,8 +28,11 @@ from zuko.transforms import (
 __all__ = [
     "Affine",
     "Bernstein",
+    "InputTransform",
+    "MinMax",
     "OrdinalCutpoints",
     "Spline",
+    "Standardize",
     "logistic_icdf",
     "logistic_log_prob",
     "ordinal_abduct",
@@ -626,3 +629,53 @@ class OrdinalCutpoints(torch.nn.Module):
         """Give the cutpoints of the empirical class log-odds of ``column``."""
         counts = np.bincount(column.astype(np.int64), minlength=self.levels)
         return ordinal_marginal_init_theta(counts)
+
+
+class InputTransform(torch.nn.Module):
+    """The base of the input transforms: how a network reads a node's column.
+
+    ``fit`` freezes the statistics from the encoded training column once, at
+    the calibration; ``forward`` applies them to a batch. Both get the
+    column as ``(n, width)`` in the model dtype. A subclass keeps its
+    statistics as buffers, so they ride in the state dict. A transform
+    without statistics overrides ``forward`` only.
+    """
+
+    def fit(self, column: Tensor) -> None:
+        """Take nothing from the training column."""
+
+
+class MinMax(InputTransform):
+    """Map the training range of each column onto ``[0, 1]``."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("lo", torch.zeros(1))
+        self.register_buffer("hi", torch.ones(1))
+
+    def fit(self, column: Tensor) -> None:
+        """Freeze the training minimum and maximum."""
+        self.lo.copy_(column.min(0).values)
+        self.hi.copy_(column.max(0).values)
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Give ``(x - lo) / (hi - lo)``."""
+        return (x - self.lo) / (self.hi - self.lo)
+
+
+class Standardize(InputTransform):
+    """Give each column the training mean 0 and the training standard deviation 1."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(1))
+        self.register_buffer("std", torch.ones(1))
+
+    def fit(self, column: Tensor) -> None:
+        """Freeze the training mean and standard deviation."""
+        self.mean.copy_(column.mean(0))
+        self.std.copy_(column.std(0))
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Give ``(x - mean) / std``."""
+        return (x - self.mean) / self.std

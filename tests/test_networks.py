@@ -176,8 +176,8 @@ def test_a_simple_intercept_refuses_network_keywords():
 @pytest.mark.parametrize(
     "terms",
     [
-        lambda: [CI("a", input_tranform="minmax")],
-        lambda: [I(), CS("a", input_tranform="minmax")],
+        lambda: [CI("a", input_tranform="MinMax")],
+        lambda: [I(), CS("a", input_tranform="MinMax")],
         lambda: [I(), VC("a", t="b", unit=(4,))],
         lambda: [I(), CS("a", net=CNN, kernel=3)],
     ],

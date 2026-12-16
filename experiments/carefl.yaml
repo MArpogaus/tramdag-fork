@@ -36,12 +36,12 @@ variants:
       # x4 ~ CI(x1, x2)
       x1:
         kind: continuous
-        input_transform: minmax
+        input_transform: MinMax
         terms:
         - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x2:
         kind: continuous
-        input_transform: minmax
+        input_transform: MinMax
         terms:
         - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0.0}}}
       x3:

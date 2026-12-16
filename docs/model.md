@@ -141,13 +141,13 @@ have no transform to pick.
 
 **`input_transform=` on a `ContinuousNode`** is not a term knob: it sets how the
 networks of the node's children read its column. The first fit freezes its
-statistics from the node's training column: `"minmax"`, `"standardize"`, or a
-callable `fn(x, train)`. Every network that reads the node sees the same
+statistics from the node's training column: `"MinMax"`, `"Standardize"`, or
+a subclass of `InputTransform`. Every network that reads the node sees the same
 scaled column. `LS` and the `VC` treatment read the raw column, so their
 coefficients keep their units. The node's own density and transform stay on
 the data scale ([networks.md](networks.md#input-scaling)).
 
-Use `input_transform="standardize"` on a continuous parent with values far from
+Use `input_transform="Standardize"` on a continuous parent with values far from
 unit scale, because a network that reads raw inputs fits poorly
 ([#115](https://github.com/tensorchiefs/tramdag/issues/115)). The default
 stays `None`. A node warns once, when it calibrates, if a network term reads a

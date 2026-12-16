@@ -171,9 +171,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     Raises
     ------
     ValueError
-        If the spec does not pickle: a callable ``input_transform`` or a source
-        ``load`` pickles only as a module-level function, a ``partial`` of
-        one or an instance of a module-level class (docs/networks.md).
+        If the spec does not pickle: an ``input_transform`` class, a source
+        ``load`` or a network class defined in a function or a lambda
+        (docs/networks.md).
     """
     from . import __version__
 
@@ -190,64 +190,12 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
         staging.replace(path)
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
-            "the spec does not serialize: a callable input_transform or source "
-            "load must be picklable, a module-level function, a partial of one "
-            "or an instance of a module-level class; define it at module level"
+            "the spec does not serialize: its classes and functions must be "
+            "picklable; define each input_transform, source load and network "
+            "at module level"
         ) from err
     finally:
         staging.unlink(missing_ok=True)
-
-
-# %% private classes -------------------------------------------------------------------
-class _InputTransform(nn.Module):
-    """A node's frozen input transform over its own column.
-
-    ``set_stats`` freezes the statistics from the training column once:
-    ``"minmax"`` freezes lo/hi, ``"standardize"`` mean/std, and a callable
-    keeps the raw training column and runs as ``fn(x, train)``, so its
-    training statistics are always the frozen training data, never the
-    batch's.
-    """
-
-    def __init__(self, method: str | Callable[[Tensor, Tensor], Tensor]):
-        super().__init__()
-        self.method = method
-        if method == "minmax":
-            self.register_buffer("lo", torch.zeros(1))
-            self.register_buffer("hi", torch.ones(1))
-        elif method == "standardize":
-            self.register_buffer("mean", torch.zeros(1))
-            self.register_buffer("std", torch.ones(1))
-        else:
-            self.register_buffer("train_column", torch.zeros(0, 1))
-
-    def set_stats(self, column: Tensor) -> None:
-        """Freeze the statistics from the raw ``(n_train, 1)`` training column."""
-        if self.method == "minmax":
-            self.lo.copy_(column.min(0).values)
-            self.hi.copy_(column.max(0).values)
-        elif self.method == "standardize":
-            self.mean.copy_(column.mean(0))
-            self.std.copy_(column.std(0))
-        else:
-            self.train_column = column
-
-    def _load_from_state_dict(self, state_dict: dict, prefix: str, *args) -> None:
-        """Give the training column the shape of the checkpoint, then load it."""
-        key = prefix + "train_column"
-        if key in state_dict:
-            self.train_column = torch.empty_like(
-                state_dict[key], dtype=self.train_column.dtype
-            )
-        super()._load_from_state_dict(state_dict, prefix, *args)
-
-    def forward(self, x: Tensor) -> Tensor:
-        """Scale the ``(n, 1)`` column ``x`` by the method."""
-        if self.method == "minmax":
-            return (x - self.lo) / (self.hi - self.lo)
-        if self.method == "standardize":
-            return (x - self.mean) / self.std
-        return self.method(x, self.train_column)
 
 
 # %% public classes --------------------------------------------------------------------
@@ -328,8 +276,8 @@ class Node(nn.Module):
             self.schema = {p: schema[p] for p in self.parents}
             self.likelihood = node_spec.make_likelihood()
             n_params = self.likelihood.n_params
-            method = node_spec.input_transform
-            self.input_transform = None if method is None else _InputTransform(method)
+            make = node_spec.input_transform
+            self.input_transform = None if make is None else make()
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
             self.shifts = nn.ModuleDict()
             for term in terms[1:]:
@@ -454,11 +402,10 @@ class Node(nn.Module):
         A continuous node maps its train ``range_q``/``1 - range_q`` quantiles
         (a transform option, set in ``transform_kwargs``, default 5%/95%;
         ``0.0`` is the min/max) onto the transform's pre-scaled domain. A node
-        with an ``input_transform`` then freezes its statistics from its own
-        column (minmax lo/hi, standardize mean/std, a callable's training
-        column). A node whose network reads a parent with an ``input_transform`` needs
-        that parent calibrated first; the flow calibrates in topological
-        order.
+        with an ``input_transform`` then fits it to its own encoded column.
+        A node whose network reads a parent with an ``input_transform``
+        needs that parent calibrated first; the flow calibrates in
+        topological order.
 
         The first ``fit`` or ``fit_classical`` calls this when it has not run
         yet; a loaded node is already calibrated, and later fits on other rows
@@ -521,14 +468,14 @@ class Node(nn.Module):
                 f"node {self.name!r}: a network term reads the continuous "
                 f"parent(s) {raw!r} raw, with values above "
                 f"{UNSCALED_LIMIT:g} in magnitude; give each such parent node "
-                "input_transform='standardize' in the flow, or scale the column "
+                "input_transform='Standardize' in the flow, or scale the column "
                 "before the fit, so the network sees inputs near unit scale",
                 UserWarning,
                 stacklevel=stacklevel,
             )
         self.likelihood.calibrate(train_df[self.name])
         if self.input_transform is not None:
-            self._freeze_input_transform(train_df[[self.name]])
+            self._freeze_input_transform(train_df[self.name])
         if marginal_init:
             theta = self.likelihood.marginal_init_theta(train_df[self.name].to_numpy())
             if theta is not None:
@@ -536,17 +483,17 @@ class Node(nn.Module):
         self.calibrated.fill_(True)
         return self
 
-    def _freeze_input_transform(self, column: pd.DataFrame) -> None:
-        """Freeze the input transform from the one-column training frame.
+    def _freeze_input_transform(self, column: pd.Series) -> None:
+        """Fit the input transform to the encoded training column.
 
-        The statistics take the dtype and the device of the scale's buffers,
-        so a float64 model freezes float64 statistics.
+        The column takes the dtype and the device of the node's parameters, so
+        a float64 model freezes float64 statistics.
         """
-        buf = next(self.input_transform.buffers())
-        values = column.to_numpy(dtype=np.float64)
-        self.input_transform.set_stats(
-            torch.tensor(values, dtype=buf.dtype, device=buf.device)
+        p = next(self.parameters())
+        values = torch.tensor(
+            column.to_numpy(dtype=np.float64), dtype=p.dtype, device=p.device
         )
+        self.input_transform.fit(self.node_spec.encode(values))
 
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
         """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
