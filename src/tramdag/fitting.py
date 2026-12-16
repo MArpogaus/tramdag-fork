@@ -372,8 +372,6 @@ def train_loop(
     label: str,
     nodes: list,
     values: dict[str, Tensor],
-    readers: dict[str, Callable[[Tensor], Tensor]],
-    sources: dict[str, SourceNode],
     validate: Callable[[], dict[str, float] | None],
     opt: torch.optim.Optimizer,
     callbacks: Iterable[Callback],
@@ -387,9 +385,9 @@ def train_loop(
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
-    names it in the progress line. ``readers`` and ``sources`` give the
-    network inputs of each batch ([`assemble_inputs`][]). The sources load in
-    ``num_workers`` processes, through a
+    names it in the progress line. The nodes' readers and sources give the
+    network inputs of each batch ([`assemble_inputs`][]), each column once
+    for all nodes. The sources load in ``num_workers`` processes, through a
     ``DataLoader`` over the batches of the seeded shuffle. ``validate`` gives
     the validation NLL per node, or None without validation. Each node's
     history gets its own entries. ``seed`` seeds the minibatch shuffle and,
@@ -397,6 +395,10 @@ def train_loop(
     ``fit/<label>``.
     """
     callbacks = list(callbacks)
+    readers, sources = {}, {}
+    for nd in nodes:
+        readers |= nd._list_readers()
+        sources |= nd._map_sources()
     loader = _make_batch_loader(values, sources, batch_size, seed, num_workers)
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
@@ -949,11 +951,6 @@ class FitMixin:
             "joint",
             nodes,
             values,
-            {
-                name: self.nodes[name].encode_transform
-                for name in self._read_by_networks
-            },
-            self.sources,
             lambda: (
                 None
                 if validation_data is None

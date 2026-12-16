@@ -762,8 +762,6 @@ class Node(nn.Module):
             self.name,
             [self],
             values,
-            self._list_readers(),
-            self._map_sources(),
             validate,
             opt,
             callbacks,
