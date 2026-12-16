@@ -402,9 +402,7 @@ def test_node_save_refuses_a_node_with_a_scaled_parent(tmp_path):
     df = _frame()
     flow = CausalFlowDAG(SPEC, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
-    with pytest.raises(
-        ValueError, match=r"node 'x2' reads the scaled parents \['x1'\]"
-    ):
+    with pytest.raises(ValueError, match=r"node 'x2' reads \['x1'\]"):
         flow.nodes["x2"].save(tmp_path / "x2.pt")
     flow.nodes["x1"].save(tmp_path / "x1.pt")
 

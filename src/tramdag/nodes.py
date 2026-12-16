@@ -69,16 +69,16 @@ def _find_unscaled_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
     """List the continuous parents a network reads raw while far from unit scale.
 
     A network term reads its parents (a ``VC`` its modifiers) as their nodes
-    represent them. A continuous parent is listed when its node has no
-    ``input_scale`` and its training column has a magnitude above
+    represent them. A continuous parent is listed when no ``input_scale``
+    scales it and its training column has a magnitude above
     ``UNSCALED_LIMIT``. A lone node has no parent nodes, so it lists every
     such parent.
     """
+    scaled = node._map_scaled_parents()
     names = [
         p
         for p in node.network_parents
-        if node.schema[p] == "continuous"
-        and (p not in node.parent_nodes or node.parent_nodes[p].input_scale is None)
+        if node.schema[p] == "continuous" and p not in scaled
     ]
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
@@ -1106,13 +1106,12 @@ class Node(nn.Module):
             If the node reads sources or a parent with an ``input_scale``:
             its flow holds them, so save the flow.
         """
-        scaled = list(self._map_scaled_parents())
-        for what, names in (("sources", self.context), ("scaled parents", scaled)):
-            if names:
-                raise ValueError(
-                    f"node {self.name!r} reads the {what} {list(names)}, which "
-                    "its flow holds; save the flow with CausalFlowDAG.save"
-                )
+        held = [*self.context, *self._map_scaled_parents()]
+        if held:
+            raise ValueError(
+                f"node {self.name!r} reads {held}, sources or scaled parents that "
+                "its flow holds; save the flow with CausalFlowDAG.save"
+            )
         write_checkpoint(
             path,
             {

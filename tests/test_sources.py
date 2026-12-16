@@ -493,7 +493,7 @@ def test_a_scaled_parent_reaches_the_network_next_to_a_source():
 
 def test_node_save_refuses_a_node_that_reads_a_source(tmp_path):
     flow, _ = _twins()
-    with pytest.raises(ValueError, match=r"node 'y' reads the sources \['c'\]"):
+    with pytest.raises(ValueError, match=r"node 'y' reads \['c'\]"):
         flow.nodes["y"].save(tmp_path / "y.pt")
     flow.nodes["x"].save(tmp_path / "x.pt")
 
