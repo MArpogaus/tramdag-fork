@@ -18,11 +18,7 @@ __all__ = ["Callback", "EarlyStopping"]
 # %% private functions -----------------------------------------------------------------
 def _list_nodes(target) -> list:
     """Give the nodes that a callback hooks: the node, or a flow's nodes."""
-    from .flow import CausalFlowDAG
-
-    if isinstance(target, CausalFlowDAG):
-        return list(target.nodes.values())
-    return [target]
+    return list(target.nodes.values()) if hasattr(target, "nodes") else [target]
 
 
 # %% public classes --------------------------------------------------------------------
