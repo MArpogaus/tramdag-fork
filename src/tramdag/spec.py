@@ -54,6 +54,7 @@ __all__ = [
     "LinearShift",
     "NodeSpec",
     "OrdinalNode",
+    "SourceNode",
     "Term",
     "VaryingCoefficient",
     "node_parents",
