@@ -55,6 +55,8 @@ __all__ = ["Node"]
 
 UNSCALED_LIMIT = 10.0
 
+_PARENT_MODEL = ("terms", "input_transform")
+
 
 # %% private functions -----------------------------------------------------------------
 def _find_untransformed_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
@@ -980,7 +982,10 @@ class Node(nn.Module):
 
         The file holds the node's name, spec, parent schema and weights, its
         training ``history``, and a ``meta`` block with the tramdag version,
-        the save time and the device.
+        the save time and the device. The parent schema holds each parent's
+        class and encoding options, without its terms and its
+        ``input_transform``: the node reads its parents through their
+        ``encode`` only.
 
         Parameters
         ----------
@@ -1004,7 +1009,10 @@ class Node(nn.Module):
             {
                 "name": self.name,
                 "node_spec": spec_to_dict({self.name: self.node_spec})[self.name],
-                "schema": self.schema,
+                "schema": {
+                    p: {k: v for k, v in e.items() if k not in _PARENT_MODEL}
+                    for p, e in spec_to_dict(self.schema).items()
+                },
                 "state_dict": self.state_dict(),
                 "history": self.history,
             },
@@ -1033,7 +1041,7 @@ class Node(nn.Module):
         ckpt = torch.load(path, map_location=device, weights_only=False)
         name = ckpt["name"]
         spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        node = cls(name, spec, ckpt["schema"], seed=0).to(device)
+        node = cls(name, spec, spec_from_dict(ckpt["schema"]), seed=0).to(device)
         node.load_state_dict(ckpt["state_dict"])
         node.history |= ckpt["history"]
         node.meta = ckpt["meta"]

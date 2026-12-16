@@ -186,3 +186,23 @@ def test_parameter_groups_give_every_parameter_once_by_role():
     x2 = flow.nodes["x2"].parameter_groups()
     assert x2["networks"] == list(flow.nodes["x2"].parameters())
     assert x2["intercept"] == x2["linear"] == []
+
+
+def test_a_node_checkpoint_holds_its_parents_as_classes_and_encodings(tmp_path):
+    """The child of a parent with a local network still saves: the checkpoint
+    keeps each parent's class and encoding options, not its terms.
+    """
+
+    class Local(torch.nn.Linear):
+        pass
+
+    spec = {
+        "x": ContinuousNode(),
+        "t": OrdinalNode(3, CS("x", net=Local)),
+        "y": ContinuousNode(LS("t")),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.nodes["y"].save(tmp_path / "y.pt")
+    ckpt = torch.load(tmp_path / "y.pt", weights_only=False)
+    assert ckpt["schema"] == {"t": {"node": "OrdinalNode", "levels": 3}}
+    assert Node.load(tmp_path / "y.pt").schema == {"t": OrdinalNode(3)}
