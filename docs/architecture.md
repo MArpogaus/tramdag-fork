@@ -2,22 +2,22 @@
 
 The package has twelve modules and one rule. Term-specific behavior lives on the
 term's two classes: its `Term` subclass (the spec) and its module in
-`modules.py`. Node-kind maths lives in four `Node` methods, `nodes.encode` and
-the score derivative in `scores.py` ([scores.md](scores.md)). Everything else is
-framework code.
+`modules.py`. Node-kind behavior lives on the node's spec class: its
+`encode` and the likelihood module that its `make_likelihood` builds.
+Everything else is framework code.
 
 ## Module map
 ```mermaid
 graph TD
     subgraph data["spec"]
-        spec["spec.py<br/>DSL: Term + one subclass per term<br/>(Intercept LinearShift ComplexShift<br/>VaryingCoefficient = I LS CS VC),<br/>each holding its module class;<br/>nodes, normalization, topological sort, (de)serialization"]
-        sources["sources.py<br/>SourceNode: a given input<br/>and its loader, load_npy,<br/>load_source"]
+        spec["spec.py<br/>DSL: Term + one subclass per term<br/>(Intercept LinearShift ComplexShift<br/>VaryingCoefficient = I LS CS VC),<br/>each holding its module class;<br/>node kinds with encode and make_likelihood<br/>(ContinuousNode OrdinalNode SourceNode),<br/>normalization, topological sort, (de)serialization"]
+        sources["sources.py<br/>load_npy: the loader<br/>of one .npy array"]
     end
     subgraph torch["torch modules"]
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN, ACTIVATIONS"]
-        transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>ordinal_* likelihood,<br/>logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts,<br/>input transform, represent,<br/>log_prob, sample,<br/>abduct, marginal_theta,<br/>calibrate, fit, fit_classical,<br/>save/load"]
+        transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>OrdinalCutpoints, ordinal_*,<br/>logistic latent"]
+        nodes["nodes.py<br/>Node: intercept + shifts + likelihood,<br/>input transform, encode_transform,<br/>log_prob, sample, abduct,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
@@ -52,15 +52,15 @@ graph TD
     readouts --> nodes
     readouts --> fitting
     readouts --> scores
-    scores --> transforms
     plots --> spec
 ```
 
 `modules.py` imports nothing from `spec.py` at run time: it reads the node's
-parent schema, `{parent: "continuous" | n_levels}`, and a term's `parents` and
-options. That is what lets each term class hold its module class directly
-(`LinearShift.module is LinearShiftModule`). `CausalFlowDAG` composes the
-mixins `FitMixin` of `fitting.py` and `ReadoutsMixin` of `readouts.py`.
+parent schema, `{parent: NodeSpec}`, through each parent's `encode`, and a
+term's `parents` and options. That is what lets each term class hold its
+module class directly (`LinearShift.module is LinearShiftModule`).
+`CausalFlowDAG` composes the mixins `FitMixin` of `fitting.py` and
+`ReadoutsMixin` of `readouts.py`.
 `nodes.py` imports the loop helpers of `fitting.py`, and `fitting` imports
 `flow` and `nodes` under `TYPE_CHECKING` only, so the import graph is acyclic.
 
@@ -158,8 +158,8 @@ finds the intercept of a formula by `isinstance(term, Intercept)`.
 
 The hooks of a term module read `feats`, the term's view of a batch.
 `Node.term_inputs` builds it from two dicts. `values` holds the raw columns
-of the batch. `reps` holds the representation of each parent
-(`Node.encode_transform`) and the `load` of each source. The batch assembly
+of the batch. `reps` holds the network input of each parent
+(`Node.encode_transform`) and the `encode` of each source. The batch assembly
 (`fitting.assemble_inputs`) computes `reps` once per batch for all terms
 of a node, and for all nodes in `fit_jointly` and in a query.
 The view holds `reps` and the term's side columns. It also holds the raw
@@ -167,7 +167,7 @@ encoding of each of the term's `raw_parents`: the parent of an `LS` and the
 treatment of a `VC`.
 
 - `_gather_inputs(feats, parents)` gives `(x, sources)`: the joined parent
-  representations, and one tensor per source.
+  network inputs, and one tensor per source.
 - `finalize(feats)` runs after the `on_fit_end` callbacks, on the term's
   view of the training rows, without the sources.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
@@ -187,22 +187,30 @@ loader, a given input that the spec does not model
 `CausalFlowDAG.__init__` resolves the written spec. For each term that names
 a source as a parent, a copy of the term moves the source into its context
 path, `net(x, *sources)`. The copy maps each source to its `SourceNode`, and
-the batch assembly calls its `load` on the column. So the nodes, the term
+the batch assembly calls its `encode` on the column. So the nodes, the term
 modules, the fits and the scores see the context path only. `flow.spec` keeps
 the written form for `save`, the plot and equality. The topological order and
 `to_matrix` leave out the sources. The constructor also gives each node its
-`parent_nodes`, so the node reads each parent as the parent represents it.
+`parent_nodes`, so the node reads each parent through the parent's
+`encode_transform`.
 
-The two modelled node kinds are continuous and ordinal. The maths that
-differs by kind is an if/else in three places.
+A node kind is a `NodeSpec` subclass, plain data. It gives two things.
 
-- The four `Node` methods `log_prob`, `sample`, `abduct` and
-  `marginal_theta`, plus the transform choice in `Node.__init__`.
-- The column encoding `nodes.encode`.
-- The score derivative in `scores.py` ([scores.md](scores.md)).
+- `encode(x)`: the tensor of the batch values `x`. A continuous node gives
+  one column, an ordinal node one-hot, and a source the checked output of
+  its `load`. An `LS` and a `VC` treatment read this form. A network reads
+  `Node.encode_transform`: the encoding through the node's
+  `input_transform`.
+- `make_likelihood()`: the likelihood module of a modelled node. A
+  continuous node builds its monotone transform, an ordinal node
+  `OrdinalCutpoints`. Both give `n_params`, `calibrate`, `log_prob`,
+  `sample`, `abduct`, `dl_ds` and `marginal_init_theta`
+  ([scores.md](scores.md) for `dl_ds`).
 
-Other code reads a node's schema entry (`nodes.schema_entry`):
-`"continuous"` or a level count.
+One `Node` class runs every kind and holds no kind branch. A custom kind
+subclasses a node class and overrides `encode`; the wire form names it by
+its import path. Other code reads `kind` to check, convert or display
+values.
 
 ## Guards that pin all of this
 

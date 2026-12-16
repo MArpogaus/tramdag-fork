@@ -18,11 +18,11 @@ cd experiments && uv run python -m check triangle-atan-cs  # vs ground truth
 
 ## Layout
 
-- In `src/tramdag/`, `spec.py` declares and `modules.py` runs. `sources.py`
-  holds `SourceNode` and its loaders, and `networks.py` holds `MLP` and
-  `CNN`. `nodes.py` holds `Node`, which covers both node kinds and fits
-  itself with the loop helpers of `fitting.py`. `flow.py` composes
-  `FitMixin` and `ReadoutsMixin`. `docs/architecture.md` and
+- In `src/tramdag/`, `spec.py` declares the terms and the node kinds, and
+  `modules.py` runs the terms. `sources.py` holds the loader `load_npy`, and
+  `networks.py` holds `MLP` and `CNN`. `nodes.py` holds `Node`, which runs
+  every node kind and fits itself with the loop helpers of `fitting.py`.
+  `flow.py` composes `FitMixin` and `ReadoutsMixin`. `docs/architecture.md` and
   `docs/code-map.md` are the implementation documentation; keep them
   current.
 - `experiments/` holds the paper replications and their frozen data; each

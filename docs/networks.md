@@ -175,10 +175,11 @@ the DAG, such as an image, that a network reads.
   own training column, in the node's state dict. The scaling warning names
   every continuous parent without an `input_transform` that a network reads. It
   checks no source.
-- **A node alone.** A node reads its parents as the flow's parent nodes
-  represent them. A lone `Node` has no parent nodes and reads its parents
-  raw or one-hot. So `Node.save` refuses a node whose network reads a scaled
-  parent, as it refuses a node that reads a source; save the flow. Such a
+- **A node alone.** A node reads its parents through the `encode_transform`
+  of the flow's parent nodes. A lone `Node` has no parent nodes and reads
+  its parents through the `encode` of their specs. So `Node.save` refuses
+  a node whose network reads a transformed parent, as it refuses a node
+  that reads a source; save the flow. Such a
   node fits only after a calibration of that parent: fit the flow,
   or call `calibrate` of the parent first.
 - **A callable.** tramdag calls it as `fn(x, train)`. `x` is the column, of

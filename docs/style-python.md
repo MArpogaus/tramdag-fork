@@ -58,9 +58,9 @@ holds the setup and the reasons behind the tooling.
   Two subclasses with the same override are a defect: move it to the base.
   Guard: review.
 - No registries, no compatibility shims. Guard: review.
-- Node-kind maths lives in the `Node` methods `log_prob`, `sample`, `abduct`
-  and `marginal_theta`, in `nodes.encode` and in `scores.compute_dl_ds`
-  ([architecture.md](architecture.md)). Guard: review.
+- Node-kind behavior lives on the node's spec class: its `encode` and its
+  `make_likelihood` ([architecture.md](architecture.md#node-kinds)). `Node`
+  holds no kind branch. Guard: review.
 - No mechanism for a rare case. Discuss it first. Guard: review.
 - Queries take a data frame and give numpy or pandas back. Guard: review.
 

@@ -15,19 +15,15 @@ tensors, so it serializes and compares without torch.
 | [`Term`][tramdag.spec.Term] | One additive term of a node's transformation. `+` on terms builds plain lists. The contract for a custom term is in [architecture.md](architecture.md). |
 | [`SI()`][tramdag.spec.SI] / [`CI()`][tramdag.spec.CI] / [`Intercept`][tramdag.spec.Intercept] | `Intercept` (`I`) is the one intercept class. `SI` and `CI` are its two spellings with the arity checked. |
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
-| [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] | The two node kinds. |
+| [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] / [`SourceNode`][tramdag.spec.SourceNode] | The node kinds. Each gives `encode` and, when modelled, `make_likelihood` ([architecture.md](architecture.md#node-kinds)). A source's `load(ids)` gives the network input of each row ([networks.md](networks.md#sources)). |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A custom term, a `net` and a module-level source `load` write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`), a continuous node that a network reads and that omits `input_transform`, and a source that omits an option. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A node entry is its kind and its constructor keywords. A custom term or node class, a `net` and a module-level function write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a node that a network reads and that omits an option. |
 
-## `sources.py`: the given inputs
-
-A source is plain data, as a term is, and imports nothing from `spec.py`.
+## `sources.py`: the loaders of sources
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`SourceNode`][tramdag.spec.SourceNode] | A given input: its `load(ids)` gives the network input of each row. [networks.md](networks.md#sources) holds the contract. |
 | [`load_npy()`][tramdag.sources.load_npy] | A loader of the images of the integer IDs, from one `.npy` array. |
-| `load_source` | Calls `load` on the CPU, checks the rows and the dtype, and moves the output to the model device. |
 
 ## `transforms.py`: the monotone map h and the ordinal transform
 
@@ -36,6 +32,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
 | [`BernsteinUT`][tramdag.transforms.BernsteinUT] / [`SplineUT`][tramdag.transforms.SplineUT] / [`AffineUT`][tramdag.transforms.AffineUT] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
 | [`make_univariate_transform()`][tramdag.transforms.make_univariate_transform] | Name to transform instance. |
+| [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The likelihood module of an ordinal node, with the members of the continuous transforms. |
 | [`ordinal_log_prob()`][tramdag.transforms.ordinal_log_prob] and the other `ordinal_*` functions | The ordinal likelihood and its inverses. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
 
 ## `flow.py`: the model
@@ -102,14 +99,13 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 
 [`Node`][tramdag.nodes.Node] is one sub-model per variable, a TRAM regression
 on its parents. `tramdag.Node` exports it. It builds its terms through
-each term's `module`. The continuous-versus-ordinal branches live in its
-methods `log_prob`, `sample`, `abduct` and `marginal_theta`
+each term's `module` and its `likelihood` through the spec's
+`make_likelihood`; it holds no kind branch
 ([architecture.md](architecture.md#node-kinds)). `encode_transform` gives the
-node's column as the networks of its children read it. A continuous node
-applies its frozen `input_transform` there. `term_inputs` gives each term its
-view of a batch. The shared helpers (`encode`,
-`schema_entry`, `tensorize`, the column checks and the checkpoint writer) serve
-both the node and the flow.
+node's column as the networks of its children read it: the spec's `encode`,
+then the frozen `input_transform`. `term_inputs` gives each term its view of
+a batch. The shared helpers (`tensorize`, the column checks and the
+checkpoint writer) serve both the node and the flow.
 
 ## `fitting.py`: the loop helpers and `FitMixin`
 
@@ -121,8 +117,8 @@ the helpers of this module. The flow's
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
 one loop; it shares `train_loop` with `Node.fit`. `assemble_inputs` gives
-the network inputs of a batch. It computes one representation per column
-and one `load` per source, for all the readers of its loop or query. A
+the network inputs of a batch. It computes one network input per column
+and one `encode` per source, for all the readers of its loop or query. A
 `DataLoader` over the batches of the seeded shuffle runs the loads, in
 `num_workers` processes. `map_chunks` runs the validation and the queries
 in chunks of rows. The mechanics
