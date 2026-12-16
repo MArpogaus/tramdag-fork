@@ -308,9 +308,8 @@ class Node(nn.Module):
     def encode_transform(self, x: Tensor) -> Tensor:
         """Give the node's column as the networks of its children read it.
 
-        ``x`` is the column, shape ``(n,)``. A continuous node gives it as
-        ``(n, 1)``, through its frozen ``input_transform`` when it has one; an
-        ordinal node gives it one-hot over its levels.
+        ``x`` is the column, shape ``(n,)``. The node gives the ``encode`` of
+        its spec, through its frozen ``input_transform`` when it has one.
         """
         out = self.node_spec.encode(x)
         return out if self.input_transform is None else self.input_transform(out)

@@ -69,7 +69,7 @@ def run_network(
     return out
 
 
-def feat_width(schema: dict, parents: tuple[str, ...]) -> int:
+def feat_width(schema: dict[str, NodeSpec], parents: tuple[str, ...]) -> int:
     """Give the total width of the parents' ``encode``, probed on one value."""
     return sum(schema[p].encode(torch.zeros(1)).shape[1] for p in parents)
 
