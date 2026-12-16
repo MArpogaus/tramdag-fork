@@ -121,17 +121,28 @@ def _format_class_name(cls: type, name: str) -> str:
     return name if cls.__module__ == __name__ else _format_import_path(cls)
 
 
-def _serialize_source(node: SourceNode) -> dict:
-    """Give one source's wire entry: its loader.
+def _write_function(value: object) -> object:
+    """Give a module-level function as its import path, any other value as it is."""
+    top_level = inspect.isfunction(value) and value.__qualname__ == value.__name__
+    if top_level and value.__name__ != "<lambda>":
+        return _format_import_path(value)
+    return value
 
-    A module-level function writes its import path; any other callable stays
-    as it is and serializes through pickle only.
+
+def _serialize_node(node: NodeSpec) -> dict:
+    """Give one node's wire entry: its kind and its constructor keywords.
+
+    A built-in kind writes its name, a subclass its import path. The terms
+    write their wire form, and a module-level function, such as a source's
+    ``load``, its import path; any other callable serializes through pickle
+    only.
     """
-    load = node.load
-    top_level = inspect.isfunction(load) and load.__qualname__ == load.__name__
-    if top_level and load.__name__ != "<lambda>":
-        load = _format_import_path(load)
-    return {"kind": node.kind, "load": load}
+    cls = type(node)
+    kind = node.kind if cls.__module__ == __name__ else _format_import_path(cls)
+    options = {k: _write_function(v) for k, v in vars(node).items()}
+    if "terms" in options:
+        options["terms"] = [_serialize_term(t) for t in node.terms]
+    return {"kind": kind, **options}
 
 
 def _serialize_term(term: Term) -> dict:
@@ -163,6 +174,8 @@ def _validate_input_transform(value: str | Callable | None) -> str | Callable | 
         If ``value`` is neither ``None``, a known name nor a callable
         ``fn(x, train)``.
     """
+    if isinstance(value, str) and "." in value:
+        value = _import_name(__name__, value)
     if value is None or callable(value) or value in _INPUT_TRANSFORMS:
         return value
     raise ValueError(
@@ -316,34 +329,27 @@ def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Te
     return term
 
 
+def _resolve_kind(kind: str) -> type:
+    """Give the node class of a wire ``kind``: a built-in name or an import path."""
+    if "." in kind:
+        return _resolve_class(__name__, kind, NodeSpec)
+    return {c.kind: c for c in (ContinuousNode, OrdinalNode, SourceNode)}[kind]
+
+
 def _deserialize_node(
-    name: str, entry: dict, terms: list, require_scale: bool
+    name: str, cls: type, entry: dict, terms: list, strict: bool
 ) -> NodeSpec:
-    """Rebuild one modelled node from its rebuilt terms.
+    """Rebuild one node from its entry and its rebuilt terms.
 
-    ``require_scale`` refuses a continuous entry that omits ``input_transform``.
-    """
-    if entry["kind"] == "continuous":
-        if require_scale and "input_transform" not in entry:
-            raise ValueError(
-                f"node {name!r}: a network reads it, and it omits input_transform"
-            )
-        return ContinuousNode(terms, entry.get("input_transform"))
-    if entry["kind"] == "ordinal":
-        return OrdinalNode(entry["levels"], terms)
-    raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
-
-
-def _deserialize_source(entry: dict) -> SourceNode:
-    """Rebuild one source.
-
-    A ``load`` path names a function by the rules of [`_import_name`][], with
-    ``tramdag.sources`` for a bare name.
+    ``strict`` refuses an entry that omits an option of the node.
     """
     options = {k: v for k, v in entry.items() if k != "kind"}
-    if isinstance(options.get("load"), str):
-        options["load"] = _import_name("tramdag.sources", options["load"])
-    return SourceNode(**options)
+    if "terms" in options:
+        options["terms"] = terms
+    node = cls(**options)
+    if strict and (gap := vars(node).keys() - options.keys()):
+        raise ValueError(f"node {name!r}: a network reads it, and it omits {min(gap)}")
+    return node
 
 
 # %% public functions ------------------------------------------------------------------
@@ -454,14 +460,15 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
 
     The result is JSON- and YAML-safe (tuples become lists at any depth), so a
     spec round-trips through ``json``/YAML as well as through
-    ``torch.save``, except when a node carries a *callable*
-    ``input_transform`` or a source a ``load`` that is no module-level function,
-    such as a ``partial``. These serialize only through pickle
-    (``torch.save``); the network guide (docs/networks.md) holds the rule.
+    ``torch.save``. A callable option, such as a source's ``load`` or an
+    ``input_transform``, writes its import path when it is a module-level
+    function; any other callable, such as a ``partial``, serializes only
+    through pickle (``torch.save``). The network guide (docs/networks.md)
+    holds the rule.
 
-    A custom term is written as its import path, ``module.ClassName``, and
-    [`spec_from_dict`][] imports it from there. A term's ``net`` and a
-    module-level ``load`` function of a source are written the same way,
+    A custom term or node class is written as its import path,
+    ``module.ClassName``, and [`spec_from_dict`][] imports it from there. A
+    term's ``net`` and a module-level function are written the same way,
     without a check, so the object must import from that path. Such an
     object must be defined at module level; one defined in ``__main__`` (a
     script, a notebook cell) loads in the same process only.
@@ -479,21 +486,7 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     dict
         The serialized spec. ``spec_from_dict`` inverts it.
     """
-    out = {}
-    for name, node in spec.items():
-        if node.kind == "source":
-            out[name] = _serialize_source(node)
-            continue
-        d = {
-            "kind": node.kind,
-            "terms": [_serialize_term(t) for t in node.terms],
-        }
-        if node.kind == "ordinal":
-            d["levels"] = node.levels
-        else:
-            d["input_transform"] = node.input_transform
-        out[name] = d
-    return out
+    return {name: _serialize_node(node) for name, node in spec.items()}
 
 
 def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
@@ -510,9 +503,9 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         The serialized spec, as produced by [`spec_to_dict`][].
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
-        [`acting_options`][tramdag.spec.Term.acting_options], a continuous
-        entry that a network reads and that omits ``input_transform``. Default
-        False.
+        [`acting_options`][tramdag.spec.Term.acting_options], or a node entry
+        that a network reads and that omits an option of its node class.
+        Default False.
 
     Returns
     -------
@@ -525,22 +518,25 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         If a term's checks refuse the entry, or ``strict`` finds an omitted
         option.
     TypeError
-        If the entry names a class that is no term, a source ``load`` that
-        is not callable, or options that the class does not take.
+        If the entry names a class that is no term or node, a source
+        ``load`` that is not callable, or options that the class does not
+        take.
+    KeyError
+        If a ``kind`` is neither a built-in kind nor an import path.
     """
+    classes = {name: _resolve_kind(entry["kind"]) for name, entry in d.items()}
     terms = {
         name: [
-            _deserialize_term(name, t, entry["kind"] == "ordinal", strict)
-            for t in entry["terms"]
+            _deserialize_term(name, t, classes[name].kind == "ordinal", strict)
+            for t in entry.get("terms", ())
         ]
         for name, entry in d.items()
-        if entry["kind"] != "source"
     }
     read = {p for ts in terms.values() for t in ts for p in t.network_parents}
     return {
-        name: _deserialize_source(entry)
-        if entry["kind"] == "source"
-        else _deserialize_node(name, entry, terms[name], strict and name in read)
+        name: _deserialize_node(
+            name, classes[name], entry, terms[name], strict and name in read
+        )
         for name, entry in d.items()
     }
 
@@ -1177,7 +1173,9 @@ class SourceNode(NodeSpec):
     kind = "source"
     terms = ()
 
-    def __init__(self, load: Callable[[Tensor], Tensor]):
+    def __init__(self, load: Callable[[Tensor], Tensor] | str):
+        if isinstance(load, str):
+            load = _import_name("tramdag.sources", load)
         if not callable(load):
             raise TypeError(f"SourceNode(load=) takes a callable fn(ids), got {load!r}")
         self.load = load

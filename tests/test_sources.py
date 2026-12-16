@@ -512,6 +512,8 @@ def test_two_shifts_with_one_key_are_refused():
 
 def test_a_source_needs_a_callable_load():
     with pytest.raises(TypeError, match=r"SourceNode\(load=\) takes a callable"):
+        SourceNode(3)
+    with pytest.raises(ModuleNotFoundError, match="images"):
         SourceNode("images.npy")
     with pytest.raises(TypeError, match="load"):
         SourceNode()

@@ -18,8 +18,11 @@ implementation. Three consequences are pinned here:
 import numpy as np
 import pandas as pd
 import pytest
+import torch
+import yaml
 
-from tramdag import LS, CausalFlowDAG, ContinuousNode, I, OrdinalNode
+from tramdag import CS, LS, CausalFlowDAG, ContinuousNode, I, OrdinalNode
+from tramdag.spec import spec_from_dict, spec_to_dict
 
 
 # %% private functions -----------------------------------------------------------------
@@ -32,6 +35,16 @@ def _ordinal_parent_frame(n=3000, seed=0):
     )
     spec = {"p": OrdinalNode(4), "y": ContinuousNode(I() + LS("p"))}
     return spec, df
+
+
+# %% private classes -------------------------------------------------------------------
+class ThermometerOrdinal(OrdinalNode):
+    """An ordinal node coded cumulatively: column k is ``x > k``."""
+
+    def encode(self, x):
+        """Give column k as the indicator ``x > k``."""
+        steps = torch.arange(self.levels - 1, dtype=x.dtype, device=x.device)
+        return (x.view(-1, 1) > steps).to(x.dtype)
 
 
 # %% public functions ------------------------------------------------------------------
@@ -112,3 +125,28 @@ def test_a_level_column_of_any_numeric_dtype_reads_the_same(dtype):
     flow.fit(df, epochs=2, batch_size=200, learning_rate=1e-2, seed=0)
     other = df.assign(p=df["p"].astype("int64").astype(dtype))
     assert flow.nll(other) == flow.nll(df)
+
+
+def test_a_custom_ordinal_encoding_reaches_ls_networks_and_the_wire_form():
+    """A subclass that overrides ``encode`` sizes and feeds every reader,
+    and the wire form names it by its import path.
+    """
+    _, df = _ordinal_parent_frame(n=400)
+    df["z"] = df["y"]
+    spec = {
+        "p": ThermometerOrdinal(4),
+        "y": ContinuousNode(I() + LS("p")),
+        "z": ContinuousNode(I() + CS("p", units=(4,))),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow.fit(df, epochs=1, batch_size=128, seed=0)
+    assert flow.nodes["y"].shifts["p"].weight.shape == (3,)
+    levels = torch.tensor([0.0, 1.0, 3.0])
+    assert flow.nodes["z"].schema["p"].encode(levels).tolist() == [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+    ]
+    wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
+    assert wire["p"]["kind"] == "test_ordinal_encoding.ThermometerOrdinal"
+    assert spec_from_dict(wire, strict=True) == spec

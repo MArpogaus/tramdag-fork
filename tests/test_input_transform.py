@@ -457,3 +457,13 @@ def test_a_parent_that_only_an_ls_reads_needs_no_frozen_scale(tmp_path):
     flow = CausalFlowDAG(spec, seed=0)
     flow.nodes["x2"].fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
     flow.nodes["x2"].save(tmp_path / "x2.pt")
+
+
+def test_a_module_level_input_transform_writes_its_import_path():
+    spec = {
+        "x1": ContinuousNode(input_transform=_halve),
+        "x2": ContinuousNode(CS("x1", units=(4,))),
+    }
+    wire = spec_to_dict(spec)
+    assert wire["x1"]["input_transform"] == "test_input_transform._halve"
+    assert spec_from_dict(wire, strict=True) == spec
