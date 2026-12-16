@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping
-from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from types import MappingProxyType
 
@@ -38,7 +37,7 @@ from .modules import (
 )
 from .networks import MLP
 from .transforms import Bernstein, OrdinalCutpoints
-from .utils import resolve_name
+from .utils import PlainData, resolve_name
 
 # %% global variables ------------------------------------------------------------------
 __all__ = [
@@ -77,13 +76,6 @@ def _convert_sequences(value, seq: type):
     if isinstance(value, dict):
         return {k: _convert_sequences(v, seq) for k, v in value.items()}
     return value
-
-
-def _identify(fn: Callable) -> object:
-    """Give what makes two loaders equal: a ``partial`` by its parts."""
-    if isinstance(fn, partial):
-        return fn.func, fn.args, fn.keywords
-    return fn
 
 
 def _format_class_name(cls: type, name: str) -> str:
@@ -485,7 +477,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
 
 
 # %% public classes --------------------------------------------------------------------
-class Term:
+class Term(PlainData):
     """One additive term of a node's transformation; each kind is a subclass.
 
     Terms add: ``I("a") + CS("b")`` is the plain list of the two terms, a
@@ -599,24 +591,6 @@ class Term:
         """
         joint = len(self.parents) > 1
         return [(p, self.name, joint) for p in self.parents]
-
-    def __eq__(self, other):
-        """Compare the class and everything the term carries."""
-        return type(self) is type(other) and vars(self) == vars(other)
-
-    def __hash__(self):
-        """Hash the class and the parents (coarser than ``__eq__``, by design)."""
-        return hash((type(self), self.parents))
-
-    def __repr__(self):
-        """Name everything the term carries, the parents included.
-
-        The one ``__repr__`` of the term classes: each entry of
-        ``vars()`` reads as ``name=value``, so a term with a
-        keyword-only parent (a ``VC`` treatment) needs no spelling of its own.
-        """
-        args = [f"{k}={v!r}" for k, v in vars(self).items()]
-        return f"{self.name}({', '.join(args)})"
 
     def __add__(self, other: Term) -> list[Term]:
         """Start a plain term list."""
@@ -945,7 +919,7 @@ class VaryingCoefficient(Term):
         return [(t, "VC", False)] + [(p, "VCm", False) for p in mods]
 
 
-class NodeSpec:
+class NodeSpec(PlainData):
     """The base of the node kinds.
 
     The kinds are [`ContinuousNode`][], [`OrdinalNode`][] and [`SourceNode`][].
@@ -958,14 +932,6 @@ class NodeSpec:
     """
 
     input_transform = None
-
-    def __eq__(self, other):
-        """Compare the class and everything the node carries."""
-        return type(self) is type(other) and vars(self) == vars(other)
-
-    def __hash__(self):
-        """Hash the class and the terms, so nodes work in sets and as keys."""
-        return hash((type(self), tuple(self.terms)))
 
 
 class ContinuousNode(NodeSpec):
@@ -1020,13 +986,6 @@ class ContinuousNode(NodeSpec):
         """Build the node's likelihood: its monotone transform."""
         return self.transform(**self.transform_kwargs)
 
-    def __repr__(self):
-        """Show the terms, the transform and the input transform."""
-        return (
-            f"ContinuousNode({self.terms!r}, transform={self.transform!r}, "
-            f"input_transform={self.input_transform!r})"
-        )
-
 
 class OrdinalNode(NodeSpec):
     """Ordinal variable with ``levels`` ordered classes, stored 0 to levels-1.
@@ -1069,10 +1028,6 @@ class OrdinalNode(NodeSpec):
     def make_likelihood(self) -> nn.Module:
         """Build the node's likelihood: the cutpoints of its levels."""
         return OrdinalCutpoints(self.levels)
-
-    def __repr__(self):
-        """Show the levels and the terms."""
-        return f"OrdinalNode({self.levels}, {self.terms!r})"
 
 
 class SourceNode(NodeSpec):
@@ -1137,20 +1092,6 @@ class SourceNode(NodeSpec):
                 f"{x.dtype}, got {out.dtype}"
             )
         return out.to(x.device)
-
-    def __eq__(self, other):
-        """Compare the class and the loader."""
-        return type(self) is type(other) and _identify(self.load) == _identify(
-            other.load
-        )
-
-    def __hash__(self):
-        """Hash the class, coarser than ``__eq__``."""
-        return hash(type(self))
-
-    def __repr__(self):
-        """Show the loader."""
-        return f"SourceNode(load={self.load!r})"
 
 
 # %% alias -----------------------------------------------------------------------------
