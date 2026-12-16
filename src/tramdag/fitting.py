@@ -100,10 +100,12 @@ def _make_batch_loader(
     """Give the ``DataLoader`` of a fit: each epoch, the shuffled batches and loads.
 
     One loader serves every epoch, so its ``num_workers`` processes start once.
-    Its own generator, seeded by ``seed``, seeds the processes and keeps the
-    loader from drawing from torch's global stream.
+    A fit without sources has nothing to load and starts none. Its own
+    generator, seeded by ``seed``, seeds the processes and keeps the loader
+    from drawing from torch's global stream.
     """
     n = len(next(iter(values.values())))
+    num_workers = num_workers if sources else 0
     shuffle = None if seed is None else torch.Generator().manual_seed(seed)
     workers = torch.Generator()
     if seed is None:
