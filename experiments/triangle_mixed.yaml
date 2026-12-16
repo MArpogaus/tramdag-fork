@@ -50,20 +50,20 @@ paper_protocol: &paper_protocol
       caption: The counterfactual PMF of x3 averaged over the scored rows, the flow's abduction draws against the analytic law.
 
 x1: &x1
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
 
 x2: &x2
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
 
 x3_ls: &x3_ls
-  kind: ordinal
+  node: OrdinalNode
   levels: 4
   terms:
   - {term: I, parents: [], options: {}}
@@ -71,7 +71,7 @@ x3_ls: &x3_ls
   - {term: LS, parents: [x2], options: {}}
 
 x3_cs: &x3_cs
-  kind: ordinal
+  node: OrdinalNode
   levels: 4
   terms:
   - {term: I, parents: [], options: {}}

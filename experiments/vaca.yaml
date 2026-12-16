@@ -41,17 +41,17 @@ variants:
     spec:
       # x3 ~ CI(x1, x2)
       x1:
-        kind: continuous
+        node: ContinuousNode
         input_transform: MinMax
         terms:
         - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}}}
       x2:
-        kind: continuous
+        node: ContinuousNode
         input_transform: MinMax
         terms:
         - {term: I, parents: [x1], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: Tanh, batch_norm: false}}}
       x3:
-        kind: continuous
+        node: ContinuousNode
         input_transform:
         terms:
         - {term: I, parents: [x1, x2], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 31, range_q: 0}, net: tramdag.networks.MLP, net_kwargs: {units: [10, 100], activation: Tanh, batch_norm: false}, allow_interaction: true}}

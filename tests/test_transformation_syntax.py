@@ -212,9 +212,9 @@ def test_malformed_serialized_spec_is_rejected():
 
     def spec_with(term_dict):
         return {
-            "a": {"kind": "continuous", "terms": []},
-            "b": {"kind": "continuous", "terms": []},
-            "y": {"kind": "continuous", "terms": [term_dict]},
+            "a": {"node": "ContinuousNode", "terms": []},
+            "b": {"node": "ContinuousNode", "terms": []},
+            "y": {"node": "ContinuousNode", "terms": [term_dict]},
         }
 
     two_parent_ls = {"term": "LS", "parents": ["a", "b"], "options": {}}
@@ -310,11 +310,11 @@ def test_wrong_term_option_errors_instead_of_defaulting():
         _ = LS("x").penalty
     d = {
         "x": {
-            "kind": "continuous",
+            "node": "ContinuousNode",
             "terms": [{"term": "I", "parents": [], "options": {}}],
         },
         "y": {
-            "kind": "continuous",
+            "node": "ContinuousNode",
             "terms": [
                 {"term": "I", "parents": [], "options": {}},
                 {"term": "LS", "parents": ["x"], "options": {"pnealty": 1.0}},
@@ -346,9 +346,9 @@ def test_ls_takes_no_network_option():
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         LS("a", input_transform="MinMax")
     d = {
-        "a": {"kind": "continuous", "terms": []},
+        "a": {"node": "ContinuousNode", "terms": []},
         "y": {
-            "kind": "continuous",
+            "node": "ContinuousNode",
             "terms": [
                 {
                     "term": "LS",

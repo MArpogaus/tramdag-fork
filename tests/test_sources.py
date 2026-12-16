@@ -644,7 +644,7 @@ def test_a_source_spec_round_trips(tmp_path):
     }
     wire = spec_to_dict(spec)
     assert wire["s"] == {
-        "kind": "source",
+        "node": "SourceNode",
         "load": "test_sources._column",
     }
     assert wire["c"]["load"].args == (str(tmp_path / "images.npy"),)

@@ -72,9 +72,9 @@ def test_unknown_term_and_orphan_term_fail_by_name():
     builds, both say what to define.
     """
     d = {
-        "x1": {"kind": "continuous", "terms": []},
+        "x1": {"node": "ContinuousNode", "terms": []},
         "x2": {
-            "kind": "continuous",
+            "node": "ContinuousNode",
             "terms": [{"term": "NOPE", "parents": ["x1"], "options": {}}],
         },
     }

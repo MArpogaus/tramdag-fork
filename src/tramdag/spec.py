@@ -103,19 +103,19 @@ def _format_option(value: object) -> object:
 
 
 def _serialize_node(node: NodeSpec) -> dict:
-    """Give one node's wire entry: its kind and its constructor keywords.
+    """Give one node's wire entry: its class and its constructor keywords.
 
-    A built-in kind writes its name, a subclass its import path. The terms
+    A class of this module writes its name, any other its import path, as a
+    term does. The terms
     write their wire form, and a module-level function, such as a source's
     ``load``, its import path; any other callable serializes through pickle
     only.
     """
     cls = type(node)
-    kind = node.kind if cls.__module__ == __name__ else _format_import_path(cls)
     options = {k: _format_option(v) for k, v in vars(node).items()}
     if "terms" in options:
         options["terms"] = [_serialize_term(t) for t in node.terms]
-    return {"kind": kind, **options}
+    return {"node": _format_class_name(cls, cls.__name__), **options}
 
 
 def _serialize_term(term: Term) -> dict:
@@ -193,7 +193,7 @@ def _check_term_parents(name: str, term: Term, spec: dict[str, NodeSpec]) -> Non
     for p in term.parents:
         if p not in spec:
             raise ValueError(f"node {name!r}: unknown parent {p!r}")
-    read = [p for p in term.parents if spec[p].kind == "source"]
+    read = [p for p in term.parents if isinstance(spec[p], SourceNode)]
     if read and not term.reads_sources:
         raise ValueError(
             f"node {name!r}: {term.name} cannot read the source {read[0]!r}; "
@@ -249,9 +249,9 @@ def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
     """
     sorter = TopologicalSorter(
         {
-            name: [p for p in node_parents(node) if spec[p].kind != "source"]
+            name: [p for p in node_parents(node) if not isinstance(spec[p], SourceNode)]
             for name, node in spec.items()
-            if node.kind != "source"
+            if not isinstance(node, SourceNode)
         }
     )
     try:
@@ -280,13 +280,6 @@ def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Te
     return term
 
 
-def _resolve_kind(kind: str) -> type:
-    """Give the node class of a wire ``kind``: a built-in name or an import path."""
-    if "." in kind:
-        return resolve_name(kind, __name__)
-    return {c.kind: c for c in (ContinuousNode, OrdinalNode, SourceNode)}[kind]
-
-
 def _deserialize_node(
     name: str, cls: type, entry: dict, terms: list, strict: bool
 ) -> NodeSpec:
@@ -294,7 +287,7 @@ def _deserialize_node(
 
     ``strict`` refuses an entry that omits an option of the node.
     """
-    options = {k: v for k, v in entry.items() if k != "kind"}
+    options = {k: v for k, v in entry.items() if k != "node"}
     if "terms" in options:
         options["terms"] = terms
     node = cls(**options)
@@ -391,11 +384,11 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
         rule of the sources, or the graph has a cycle.
     """
     for name, node in spec.items():
-        if node.kind != "source":
+        if not isinstance(node, SourceNode):
             _check_node(name, node, spec)
     read = {p for node in spec.values() for p in node_parents(node)}
     for name, node in spec.items():
-        if node.kind == "source" and name not in read:
+        if isinstance(node, SourceNode) and name not in read:
             raise ValueError(f"no term reads the source {name!r}; drop it or read it")
     return _sort_topologically(spec)
 
@@ -469,16 +462,15 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         If a term's checks refuse the entry, or ``strict`` finds an omitted
         option.
     TypeError
-        If the entry names a class that is no term or node, a source
-        ``load`` that is not callable, or options that the class does not
-        take.
-    KeyError
-        If a ``kind`` is neither a built-in kind nor an import path.
+        If a source ``load`` is not callable, or an entry names options that
+        its class does not take.
+    AttributeError
+        If a term or node name names nothing in its module.
     """
-    classes = {name: _resolve_kind(entry["kind"]) for name, entry in d.items()}
+    classes = {name: resolve_name(e["node"], __name__) for name, e in d.items()}
     terms = {
         name: [
-            _deserialize_term(name, t, classes[name].kind == "ordinal", strict)
+            _deserialize_term(name, t, issubclass(classes[name], OrdinalNode), strict)
             for t in entry.get("terms", ())
         ]
         for name, entry in d.items()
@@ -910,7 +902,7 @@ class VaryingCoefficient(Term):
         """
         t = self.parents[0]
         t_node = spec[t]
-        if t_node.kind == "ordinal" and t_node.levels != 2:
+        if isinstance(t_node, OrdinalNode) and t_node.levels != 2:
             raise ValueError(
                 f"node {name!r}: VC treatment {t!r} is ordinal with "
                 f"{t_node.levels} levels. Only a 2-level (binary) ordinal "
@@ -923,8 +915,8 @@ class VaryingCoefficient(Term):
                 f"node {name!r}: the propensity column {self.propensity!r} "
                 "collides with a node name"
             )
-        if t_node.kind != "ordinal":
-            raise ValueError(
+        if not isinstance(t_node, OrdinalNode):
+            raise TypeError(
                 f"node {name!r}: VC(propensity=...) needs a binary ordinal "
                 f"treatment, and {t!r} is continuous"
             )
@@ -1006,8 +998,6 @@ class ContinuousNode(NodeSpec):
         not first.
     """
 
-    kind = "continuous"
-
     def __init__(self, terms=None, input_transform=None):
         self.terms = _normalize_terms(terms)
         self.input_transform = resolve_name(input_transform, "tramdag.transforms")
@@ -1060,8 +1050,6 @@ class OrdinalNode(NodeSpec):
         If a formula entry is not a term.
     """
 
-    kind = "ordinal"
-
     def __init__(self, levels: int, terms=None):
         self.levels = int(levels)
         if self.levels < 2:
@@ -1113,13 +1101,10 @@ class SourceNode(NodeSpec):
 
     Attributes
     ----------
-    kind : str
-        ``"source"``, the family of the spec entry.
     terms : tuple
         Empty: a source has no parents and no terms.
     """
 
-    kind = "source"
     terms = ()
 
     def __init__(self, load: Callable[[Tensor], Tensor] | str):

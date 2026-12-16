@@ -40,20 +40,20 @@ paper_protocol: &paper_protocol
       caption: Observational and do(x1) samples per variable, DGP filled and flow stepped; the do(x1) mean of x3 is the metric.
 
 x1: &x1
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
 
 x2: &x2
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
   - {term: LS, parents: [x1], options: {}}
 
 x3_ls: &x3_ls
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}
@@ -61,7 +61,7 @@ x3_ls: &x3_ls
   - {term: LS, parents: [x2], options: {}}
 
 x3_cs: &x3_cs
-  kind: continuous
+  node: ContinuousNode
   input_transform:
   terms:
   - {term: I, parents: [], options: {transform: Bernstein, transform_kwargs: {n_coeffs: 20}}}

@@ -209,8 +209,8 @@ A node kind is a `NodeSpec` subclass, plain data. It gives two things.
 
 One `Node` class runs every kind and holds no kind branch. A custom kind
 subclasses a node class and overrides `encode`; the wire form names it by
-its import path. Other code reads `kind` to check, convert or display
-values.
+its import path. Other code checks the node class with `isinstance` to
+check, convert or display values.
 
 ## Guards that pin all of this
 

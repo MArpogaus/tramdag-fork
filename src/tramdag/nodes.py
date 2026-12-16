@@ -3,8 +3,8 @@
 `Node` bundles a variable's intercept (transform parameters), monotone
 transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
 node and the DAG lives in which parents each node reads. ``scores.py`` and the
-read-outs read ``kind``, ``parents``, ``context``, ``shifts``, ``intercept``,
-``ut``, ``term_inputs`` and ``theta_shift`` by name.
+read-outs read ``node_spec``, ``parents``, ``context``, ``shifts``,
+``intercept``, ``likelihood``, ``term_inputs`` and ``theta_shift`` by name.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -39,9 +39,11 @@ from .fitting import (
 )
 from .modules import LinearShiftModule, TermModule, VaryingCoefficientModule
 from .spec import (
+    ContinuousNode,
     Intercept,
     LinearShift,
     NodeSpec,
+    OrdinalNode,
     SourceNode,
     node_parents,
     spec_from_dict,
@@ -68,7 +70,7 @@ def _find_untransformed_parents(node: Node, train_df: pd.DataFrame) -> list[str]
     names = [
         p
         for p in node.network_parents
-        if node.schema[p].kind == "continuous" and p not in transformed
+        if isinstance(node.schema[p], ContinuousNode) and p not in transformed
     ]
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
@@ -207,8 +209,8 @@ class Node(nn.Module):
     scale. The node kind lives in the spec: its ``encode`` gives the tensor
     of the node's values, and its ``make_likelihood`` builds the
     ``likelihood`` module that ``log_prob``, ``sample`` and ``abduct``
-    call. The rest of the package reads ``kind`` to check, convert or
-    display values.
+    call. The rest of the package checks the spec class to check, convert
+    or display values.
 
     The node builds one module per shift term in formula order, so one
     seeded stream gives the same draws. Each shift names its own key: the
@@ -270,7 +272,6 @@ class Node(nn.Module):
         with seeded(seed, name):
             self.name = name
             self.node_spec = node_spec
-            self.kind = node_spec.kind
             terms = node_spec.terms
             self.parents = tuple(node_parents(node_spec))
             self.schema = {p: schema[p] for p in self.parents}
@@ -392,7 +393,7 @@ class Node(nn.Module):
         """
         cols = (self.name, *self.parents) if cols is None else cols
         specs = self.schema | {self.name: self.node_spec}
-        levels = {c: s.levels for c, s in specs.items() if s.kind == "ordinal"}
+        levels = {c: s.levels for c, s in specs.items() if isinstance(s, OrdinalNode)}
         p = next(self.parameters())
         return tensorize(df, cols, levels, p.dtype, p.device, self.context)
 

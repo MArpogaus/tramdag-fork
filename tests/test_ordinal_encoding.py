@@ -148,5 +148,5 @@ def test_a_custom_ordinal_encoding_reaches_ls_networks_and_the_wire_form():
         [1.0, 1.0, 1.0],
     ]
     wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
-    assert wire["p"]["kind"] == "test_ordinal_encoding.ThermometerOrdinal"
+    assert wire["p"]["node"] == "test_ordinal_encoding.ThermometerOrdinal"
     assert spec_from_dict(wire, strict=True) == spec

@@ -295,7 +295,7 @@ def _complete_dag_spec(n=5):
     return spec_from_dict(
         {
             name: {
-                "kind": "continuous",
+                "node": "ContinuousNode",
                 "terms": [{"term": "I", "parents": [], "options": {}}]
                 + [{"term": "LS", "parents": [p], "options": {}} for p in names[:i]],
             }

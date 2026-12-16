@@ -19,6 +19,7 @@ import torch
 from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
+from .spec import ContinuousNode, OrdinalNode
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -62,7 +63,9 @@ class ReadoutsMixin:
         ValueError
             If the term keyed ``parent`` reads other inputs than ``parent``
             alone, such as a joint ``CS``, a ``CS`` with sources or a
-            ``VC`` with modifiers, or if ``parent`` is an ordinal node.
+            ``VC`` with modifiers.
+        TypeError
+            If ``parent`` is an ordinal node.
         """
         nd = self._find_node(node)
         if parent not in nd.shifts:
@@ -77,8 +80,8 @@ class ReadoutsMixin:
                 f"{(*term.parents, *term.context)!r}; pass the key of a term that "
                 "reads exactly one node parent and no source"
             )
-        if self.spec[parent].kind == "ordinal":
-            raise ValueError(
+        if isinstance(self.spec[parent], OrdinalNode):
+            raise TypeError(
                 f"{parent!r} is an ordinal parent, so it enters the term "
                 "one-hot over all its levels and a 1-D grid of level indices "
                 "is not its input. Read its effect with ls_coefficients() "
@@ -326,7 +329,7 @@ class ReadoutsMixin:
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
             arr = feats[p].cpu().numpy()
-            if self.spec[p].kind == "continuous":
+            if isinstance(self.spec[p], ContinuousNode):
                 cols[p] = arr[:, 0]
             else:
                 for k in range(1 if drop_first else 0, arr.shape[1]):

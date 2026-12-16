@@ -13,7 +13,14 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-from .spec import NodeSpec, node_parents, validate_and_sort
+from .spec import (
+    ContinuousNode,
+    NodeSpec,
+    OrdinalNode,
+    SourceNode,
+    node_parents,
+    validate_and_sort,
+)
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["plot_dag", "plot_marginals", "plot_training", "plot_varying_coefficients"]
@@ -102,16 +109,18 @@ def _measure_node_width(name: str, node: NodeSpec, scale: float) -> float:
 
 def _format_kind_label(node: NodeSpec) -> str:
     """Give the node's kind sub-label; a source gives ``given``."""
-    if node.kind == "source":
+    if isinstance(node, SourceNode):
         return "given"
-    if node.kind == "continuous":
+    if isinstance(node, ContinuousNode):
         return "continuous"
     return f"ordinal · {node.levels} levels"
 
 
-def _pick_node_face(node, st: dict) -> str:
-    """Give the face of a node's kind."""
-    return st["node_face"][node.kind]
+def _name_family(node: NodeSpec) -> str:
+    """Give the style key of a node: ``source``, ``ordinal`` or ``continuous``."""
+    if isinstance(node, SourceNode):
+        return "source"
+    return "ordinal" if isinstance(node, OrdinalNode) else "continuous"
 
 
 def _place_nodes(
@@ -129,7 +138,7 @@ def _place_nodes(
     """
     layer_dx = max(_measure_node_width(n, spec[n], scale) for n in spec) + 1.0
     row_dy = ROW_DY + NODE_H * (scale - 1)
-    sources = [n for n, node in spec.items() if node.kind == "source"]
+    sources = [n for n, node in spec.items() if isinstance(node, SourceNode)]
     order = sources + validate_and_sort(spec)
     depth: dict[str, int] = {}
     layers: dict[int, list[str]] = defaultdict(list)
@@ -163,19 +172,19 @@ def _draw_node(
     x, y = xy
     w = _measure_node_width(name, node, scale)
     h = NODE_H * scale
-    face, edge = _pick_node_face(node, st), st["node_edge"]
-    if node.kind == "continuous":
+    face, edge = st["node_face"][_name_family(node)], st["node_edge"]
+    if isinstance(node, ContinuousNode):
         patch = Ellipse((x, y), w, h, fc=face, ec=edge, zorder=3)
     else:
         patch = FancyBboxPatch(
             (x - w / 2, y - h / 2),
             w,
             h,
-            boxstyle=NODE_BOX[node.kind],
+            boxstyle=NODE_BOX[_name_family(node)],
             fc=face,
             ec=edge,
             lw=1.2,
-            ls="--" if node.kind == "source" else "-",
+            ls="--" if isinstance(node, SourceNode) else "-",
             zorder=3,
         )
     ax.add_patch(patch)
@@ -438,7 +447,7 @@ def _draw_marginal_panel(panel, name: str, node, df, sample, colors) -> None:
     cannot flatten the panel. The density counts every row, also those outside
     the bins.
     """
-    if node.kind == "ordinal":
+    if isinstance(node, OrdinalNode):
         lv, w = np.arange(node.levels), 0.4
         for x, d, label, color in [
             (lv - w / 2, df, "data", colors[0]),
@@ -622,7 +631,7 @@ def plot_dag(
         _draw_modifier(ax, patches, pos, mod, mid, bulge, st)
     if legend:
         names = {e for _, _, e, _ in bulges} | ({"VC modifier"} if mods else set())
-        sources = any(n.kind == "source" for n in spec.values())
+        sources = any(isinstance(n, SourceNode) for n in spec.values())
         _draw_legend(ax, names, st, sources, text_scale)
         if created:
             _fit_legend(ax.figure, ax)
@@ -846,7 +855,7 @@ def plot_varying_coefficients(
             f"{by!r} is not a modifier of the VC term on {vc.key!r} of node "
             f"{node!r} (has {list(vc.mods)})"
         )
-    if flow.nodes[by].kind == "ordinal":
+    if isinstance(flow.nodes[by].node_spec, OrdinalNode):
         grid = np.unique(df[by])
     else:
         grid = np.linspace(df[by].min(), df[by].max(), 200)

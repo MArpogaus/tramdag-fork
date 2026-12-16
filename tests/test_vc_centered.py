@@ -63,7 +63,7 @@ def _fit(spec, df, epochs=250):
 # %% public functions ------------------------------------------------------------------
 def test_propensity_validation():
     spec = {"D": ContinuousNode(), "Y": ContinuousNode(VC(propensity="ps", t="D"))}
-    with pytest.raises(ValueError, match="binary ordinal"):
+    with pytest.raises(TypeError, match="binary ordinal"):
         validate_and_sort(spec)
     chained = {
         "X": ContinuousNode(),

@@ -30,7 +30,9 @@ from .nodes import (
 )
 from .readouts import ReadoutsMixin
 from .spec import (
+    ContinuousNode,
     NodeSpec,
+    OrdinalNode,
     SourceNode,
     Term,
     node_parents,
@@ -153,7 +155,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             )
         self.spec = copy.deepcopy(spec)
         self.order = validate_and_sort(spec)
-        self.sources = {n: e for n, e in self.spec.items() if e.kind == "source"}
+        self.sources = {n: e for n, e in self.spec.items() if isinstance(e, SourceNode)}
         self.init = init
         self.nodes = nn.ModuleDict(
             {
@@ -251,7 +253,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             If an ordinal column is not a level index of its node.
         """
         cols = [*self.order, *self.sources] if cols is None else cols
-        ordinal = {n: s.levels for n, s in self.spec.items() if s.kind == "ordinal"}
+        ordinal = {
+            n: s.levels for n, s in self.spec.items() if isinstance(s, OrdinalNode)
+        }
         return tensorize(
             df, cols, ordinal, self._dtype, self.device, tuple(self.sources)
         )
@@ -261,7 +265,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         out = {}
         for k, v in values.items():
             arr = v.cpu().numpy()
-            out[k] = arr.astype(np.int64) if self.nodes[k].kind == "ordinal" else arr
+            out[k] = (
+                arr.astype(np.int64)
+                if isinstance(self.nodes[k].node_spec, OrdinalNode)
+                else arr
+            )
         return pd.DataFrame(out, index=index)
 
     def _make_generator(self, seed: int | None) -> torch.Generator | None:
@@ -285,7 +293,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     "the sources frame instead"
                 )
             nd = self._find_node(name)
-            if nd.kind == "ordinal":
+            if isinstance(nd.node_spec, OrdinalNode):
                 check_level_values(name, [value], nd.node_spec.levels)
 
     def _encode_transform(
@@ -736,14 +744,15 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         Raises
         ------
+        TypeError
+            If ``node`` is not ordinal (use ``density``).
         ValueError
-            If ``node`` is continuous, or a ``do`` key is a node that is not
-            a parent.
+            If a ``do`` key is a node that is not a parent.
         KeyError
             If ``node`` or a ``do`` key is not a node.
         """
-        if self._find_node(node).kind != "ordinal":
-            raise ValueError(
+        if not isinstance(self._find_node(node).node_spec, OrdinalNode):
+            raise TypeError(
                 f"pmf() requires an ordinal node, {node!r} is continuous; use density()"
             )
         return (
@@ -791,15 +800,16 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
 
         Raises
         ------
+        TypeError
+            If ``node`` is not continuous (use ``pmf``).
         ValueError
-            If ``node`` is ordinal (use ``pmf``), or a ``do`` key is a node
-            that is not a parent.
+            If a ``do`` key is a node that is not a parent.
         KeyError
             If ``node`` or a ``do`` key is not a node.
         """
         nd = self._find_node(node)
-        if nd.kind != "continuous":
-            raise ValueError(
+        if not isinstance(nd.node_spec, ContinuousNode):
+            raise TypeError(
                 f"density() requires a continuous node, {node!r} is ordinal; use pmf()"
             )
         y = torch.tensor(np.array(grid), dtype=self._dtype, device=self.device)

@@ -127,7 +127,7 @@ the DAG, such as an image, that a network reads.
   with `+`. Two shift terms with the same key raise. A name holds no `.`,
   because a module name cannot.
 - **Checkpoints and YAML.** A spec writes a source as
-  `{"kind": "source", "load": <loader>}`. A module-level
+  `{"node": "SourceNode", "load": <loader>}`. A module-level
   function writes its import path, so a spec with such a loader has a YAML
   form. A `partial`, such as the loader of `load_npy`, or another callable
   serializes through pickle only, so the spec has a checkpoint but no YAML

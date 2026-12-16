@@ -312,7 +312,7 @@ def test_shift_curve_names_an_ordinal_parent_instead_of_dying_in_torch(ls_chain)
     df = df.assign(y=df["x2"] - 0.8 * df["t"])
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=2, batch_size=100, seed=0)
-    with pytest.raises(ValueError, match="ordinal parent"):
+    with pytest.raises(TypeError, match="ordinal parent"):
         flow.shift_curve("y", "t", np.linspace(0, 1, 5))
 
 

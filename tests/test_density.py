@@ -47,7 +47,7 @@ def test_do_overrides_the_parent_column(ls_chain):
 def test_density_rejects_an_ordinal_node():
     spec = {"x": ContinuousNode(), "y": OrdinalNode(3, LS("x"))}
     flow = CausalFlowDAG(spec, seed=0)
-    with pytest.raises(ValueError, match="requires a continuous node"):
+    with pytest.raises(TypeError, match="requires a continuous node"):
         flow.density(pd.DataFrame({"x": [0.0]}), "y", [0, 1, 2])
 
 
