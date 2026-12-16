@@ -90,10 +90,9 @@ def load_source(name: str, source: SourceNode, ids: Tensor) -> Tensor:
 class SourceNode:
     """A given input outside the DAG, read by the IDs of its column.
 
-    A source is plain data, as a term is: equality, copies, pickling and
-    [`spec_to_dict`][tramdag.spec.spec_to_dict] read ``vars()``. Two
-    sources are equal when their loaders are: the same function, or a
-    ``partial`` of the same function with the same arguments.
+    A source is plain data, as a term is. Two sources are equal when their
+    loaders are: the same function, or a ``partial`` of the same function
+    with the same arguments.
 
     Parameters
     ----------

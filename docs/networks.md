@@ -108,10 +108,10 @@ the DAG, such as an image, that a network reads.
   device of the model. A float output must have the dtype of the model.
   Another dtype is for output that is not float: an `EmbeddingBag` reads
   int64 tokens. tramdag checks the row count and the float dtype, and names
-  the source when `load` raises or returns the wrong kind. The batch
-  assembly calls `load` once per batch for all the terms that read the
-  source, in training and in every query. The checkpoint holds no data of
-  the source.
+  the source when `load` returns the wrong kind. `fit_jointly` and every
+  query call `load` once per batch for all the nodes that read the source.
+  `fit` calls it once per batch of each reading node. The checkpoint holds
+  no data of the source.
 - **`load_npy`.** [`load_npy(path)`][tramdag.sources.load_npy] gives a
   loader of the arrays of the IDs in one `.npy` file, opened memory-mapped at
   each call. New images go into that file under new IDs.
