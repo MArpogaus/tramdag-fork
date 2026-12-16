@@ -14,15 +14,12 @@ and ``Bernstein.marginal_init_theta`` must use the same level.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import torch
 from torch import Tensor
 from torch.nn.functional import logsigmoid, softplus
-
-if TYPE_CHECKING:
-    import pandas as pd
 from zuko.transforms import (
     BernsteinTransform,
     MonotonicAffineTransform,

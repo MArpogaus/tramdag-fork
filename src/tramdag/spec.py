@@ -84,32 +84,20 @@ def _format_class_name(cls: type, name: str) -> str:
 
 
 def _format_option(value: object) -> object:
-    """Give a module-level class or function as its import path, else ``value``.
+    """Give an option in its wire form, JSON- and YAML-safe.
 
-    A lambda or a nested function stays as it is and pickles, or fails to.
+    A dict, list or tuple is formatted item by item, a sequence as a
+    ``list``. A module-level class or function becomes its import path. A
+    lambda or a nested function stays as it is and pickles, or fails to.
     """
+    if isinstance(value, dict):
+        return {k: _format_option(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_format_option(v) for v in value]
     named = isinstance(value, type) or inspect.isfunction(value)
     if named and value.__qualname__ == value.__name__ and value.__name__ != "<lambda>":
         return _format_import_path(value)
     return value
-
-
-def _format_options(options: dict) -> dict:
-    """Give a wire ``options`` mapping, JSON- and YAML-safe.
-
-    Every list and tuple becomes a ``list`` and every module-level class or
-    function becomes its import path, at any depth, so an option that holds
-    other options, such as ``net_kwargs``, writes the same way.
-    """
-
-    def walk(value: object) -> object:
-        if isinstance(value, dict):
-            return {k: walk(v) for k, v in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [walk(v) for v in value]
-        return _format_option(value)
-
-    return {k: walk(v) for k, v in options.items()}
 
 
 def _serialize_node(node: NodeSpec) -> dict:
@@ -121,7 +109,7 @@ def _serialize_node(node: NodeSpec) -> dict:
     serializes through pickle only.
     """
     cls = type(node)
-    options = {k: _format_option(v) for k, v in vars(node).items()}
+    options = _format_option(vars(node))
     if "terms" in options:
         options["terms"] = [_serialize_term(t) for t in node.terms]
     return {"node": _format_class_name(cls, cls.__name__), **options}
@@ -137,12 +125,12 @@ def _serialize_term(term: Term) -> dict:
     function inside an option takes the same import path, so the entry stays
     JSON- and YAML-safe.
     """
-    options = dict(vars(term))
+    options = _format_option(vars(term))
     parents = options.pop("parents")
     return {
         "term": _format_class_name(type(term), term.name),
-        "parents": list(parents),
-        "options": _format_options(options),
+        "parents": parents,
+        "options": options,
     }
 
 
