@@ -56,6 +56,7 @@ nav:
   - scores: api/scores.md
   - callbacks: api/callbacks.md
   - plots: api/plots.md
+  - utils: api/utils.md
 
 hooks: [docs/hooks.py]
 

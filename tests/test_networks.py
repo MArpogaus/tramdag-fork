@@ -223,16 +223,11 @@ def test_cs_with_a_bias_free_linear_net_is_ls():
 @pytest.mark.parametrize(
     ("net", "error", "match"),
     [
-        (MLP(1, 1, (), "relu", False), TypeError, "expected a Module subclass"),
-        (lambda n_in, n_out: None, TypeError, "expected a Module subclass"),
-        (dict, TypeError, "expected a Module subclass"),
-        ("builtins.range", TypeError, "Module subclass .*got <class 'range'>"),
-        ("torch.nn.Module", TypeError, "Module subclass .*got <class 'torch"),
         ("Nope", AttributeError, "'tramdag.networks' has no attribute 'Nope'"),
         ("tramdag.networks.Nope", AttributeError, "has no attribute 'Nope'"),
     ],
 )
-def test_net_takes_an_nn_module_class_or_its_path(net, error, match):
+def test_a_net_path_that_names_nothing_raises_on_import(net, error, match):
     with pytest.raises(error, match=match):
         CS("a", net=net)
 

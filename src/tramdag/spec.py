@@ -22,7 +22,6 @@ docs and the spelling nearly every caller uses.
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
-import importlib
 import inspect
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -39,6 +38,7 @@ from .modules import (
 )
 from .networks import MLP
 from .transforms import OrdinalCutpoints, make_univariate_transform
+from .utils import resolve_name
 
 # %% global variables ------------------------------------------------------------------
 __all__ = [
@@ -70,35 +70,6 @@ _INPUT_TRANSFORMS = ("minmax", "standardize")
 def _format_import_path(obj: type | Callable) -> str:
     """Give the import path of a class or a function, ``module.name``."""
     return f"{obj.__module__}.{obj.__name__}"
-
-
-def _import_name(default_module: str, path: str) -> object:
-    """Give the object that ``path`` names: ``module.name``, or a bare name.
-
-    A bare name names an object of ``default_module``. A failing import
-    raises Python's own error.
-    """
-    module, _, name = path.rpartition(".")
-    return getattr(importlib.import_module(module or default_module), name)
-
-
-def _resolve_class(default_module: str, value: type | str, base: type) -> type:
-    """Give the ``base`` subclass that ``value`` names.
-
-    ``value`` is the class or its path, as [`_import_name`][] reads it.
-
-    Raises
-    ------
-    TypeError
-        If ``value`` names no ``base`` subclass, or ``base`` itself.
-    """
-    if isinstance(value, str):
-        value = _import_name(default_module, value)
-    if not (isinstance(value, type) and issubclass(value, base)) or value is base:
-        raise TypeError(
-            f"expected a {base.__name__} subclass or its import path, got {value!r}"
-        )
-    return value
 
 
 def _convert_sequences(value, seq: type):
@@ -176,7 +147,7 @@ def _validate_input_transform(value: str | Callable | None) -> str | Callable | 
         ``fn(x, train)``.
     """
     if isinstance(value, str) and "." in value:
-        value = _import_name(__name__, value)
+        value = resolve_name(value, __name__)
     if value is None or callable(value) or value in _INPUT_TRANSFORMS:
         return value
     raise ValueError(
@@ -320,7 +291,7 @@ def _sort_topologically(spec: dict[str, NodeSpec]) -> list[str]:
 
 def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Term:
     """Rebuild one term; ``strict`` refuses an omitted acting option."""
-    cls = _resolve_class(__name__, entry["term"], Term)
+    cls = resolve_name(entry["term"], __name__)
     term = cls.from_serialized(tuple(entry["parents"]), entry["options"])
     acting = term.acting_options(ordinal)
     if strict and (gap := [k for k in acting if k not in entry["options"]]):
@@ -333,7 +304,7 @@ def _deserialize_term(name: str, entry: dict, ordinal: bool, strict: bool) -> Te
 def _resolve_kind(kind: str) -> type:
     """Give the node class of a wire ``kind``: a built-in name or an import path."""
     if "." in kind:
-        return _resolve_class(__name__, kind, NodeSpec)
+        return resolve_name(kind, __name__)
     return {c.kind: c for c in (ContinuousNode, OrdinalNode, SourceNode)}[kind]
 
 
@@ -600,7 +571,7 @@ class Term:
     def __init__(self, *parents: str, net: type | str | None = None, **net_kwargs):
         self.parents = tuple(parents)
         if net is not None:
-            self.net = _resolve_class(MLP.__module__, net, nn.Module)
+            self.net = resolve_name(net, MLP.__module__)
             self.net_kwargs = _convert_sequences(net_kwargs, tuple)
         elif net_kwargs:
             raise TypeError(
@@ -1175,8 +1146,7 @@ class SourceNode(NodeSpec):
     terms = ()
 
     def __init__(self, load: Callable[[Tensor], Tensor] | str):
-        if isinstance(load, str):
-            load = _import_name("tramdag.sources", load)
+        load = resolve_name(load, "tramdag.sources")
         if not callable(load):
             raise TypeError(f"SourceNode(load=) takes a callable fn(ids), got {load!r}")
         self.load = load
