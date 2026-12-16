@@ -251,8 +251,8 @@ class Node(nn.Module):
         state dict and a loaded node does not recalibrate on its next fit.
     meta : dict
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
-    context : tuple[str, ...]
-        The sources that the node's terms read, in term order.
+    context : dict[str, SourceNode]
+        The sources that the node's terms read, by name, in term order.
     parent_nodes : dict[str, Node]
         The parent nodes by name, which the flow sets. Each gives the network
         input of its own column ([`encode_transform`][]). A lone node
@@ -301,9 +301,9 @@ class Node(nn.Module):
         return (self.intercept, *self.shifts.values())
 
     @property
-    def context(self) -> tuple[str, ...]:
-        """The sources that the node's terms read, in term order."""
-        return tuple(self._map_sources())
+    def context(self) -> dict[str, SourceNode]:
+        """The sources that the node's terms read, by name, in term order."""
+        return {c: s for m in self._list_term_modules() for c, s in m.context.items()}
 
     def encode_transform(self, x: Tensor) -> Tensor:
         """Give the node's column as the networks of its children read it.
@@ -342,10 +342,6 @@ class Node(nn.Module):
             if p in self.parent_nodes
             and self.parent_nodes[p].input_transform is not None
         }
-
-    def _map_sources(self) -> dict[str, SourceNode]:
-        """Give the sources that the node's terms read, by name."""
-        return {c: s for m in self._list_term_modules() for c, s in m.context.items()}
 
     def term_inputs(
         self, m: TermModule, values: dict[str, Tensor], reps: dict[str, Tensor]
@@ -393,7 +389,7 @@ class Node(nn.Module):
             index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
-        specs = self.schema | self._map_sources() | {self.name: self.node_spec}
+        specs = self.schema | self.context | {self.name: self.node_spec}
         p = next(self.parameters())
         return tensorize(df, cols, specs, p.dtype, p.device)
 
@@ -572,7 +568,7 @@ class Node(nn.Module):
         """
         if reps is None:
             readers = self._list_readers() | {
-                c: s.encode for c, s in self._map_sources().items()
+                c: s.encode for c, s in self.context.items()
             }
             reps = assemble_inputs(values, readers)
         theta, shift = self.theta_shift(values, reps, len(values[self.name]))

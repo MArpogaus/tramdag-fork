@@ -421,7 +421,7 @@ def test_a_missing_source_column_raises_by_name():
     with pytest.raises(KeyError, match=lacks):
         flow.sample(sources=df.drop(columns="c"))
     assert flow.sources == {"c": SourceNode(_column)}
-    assert flow.nodes["y"].context == ("c",)
+    assert list(flow.nodes["y"].context) == ["c"]
 
 
 def test_do_on_a_source_raises_with_the_sources_hint():

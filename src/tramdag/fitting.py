@@ -398,7 +398,7 @@ def train_loop(
     readers, sources = {}, {}
     for nd in nodes:
         readers |= nd._list_readers()
-        sources |= nd._map_sources()
+        sources |= nd.context
     loader = _make_batch_loader(values, sources, batch_size, seed, num_workers)
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
