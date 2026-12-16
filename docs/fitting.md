@@ -119,7 +119,7 @@ $h = \operatorname{logit} \hat F$.
 
 - An ordinal node targets the cumulative class log-odds and inverts
   `ordinal_cutpoints`
-  ([`ordinal_marginal_init_theta`][tramdag.transforms.ordinal_marginal_init_theta]).
+  ([`OrdinalCutpoints.marginal_init_theta`][tramdag.transforms.OrdinalCutpoints.marginal_init_theta]).
 - A continuous node sets the Bernstein control points to
   $\operatorname{logit} \hat F$ at equally spaced points of the calibrated
   range. Then it inverts the zuko parameterization

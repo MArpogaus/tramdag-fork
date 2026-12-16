@@ -26,11 +26,10 @@ from tramdag.transforms import (
     BOUND,
     Affine,
     Bernstein,
+    OrdinalCutpoints,
     Spline,
     logistic_log_prob,
     ordinal_cutpoints,
-    ordinal_log_prob,
-    ordinal_pmf,
 )
 
 # %% global variables ------------------------------------------------------------------
@@ -82,8 +81,8 @@ def test_ordinal_log_prob_matches_pmf():
     theta = torch.randn(128, 6)
     shift = torch.randn(128)
     y = torch.randint(0, 7, (128,)).float()
-    lp = ordinal_log_prob(theta, shift, y)
-    p = ordinal_pmf(theta, shift)[torch.arange(128), y.long()]
+    lp = OrdinalCutpoints(7).log_prob(theta, shift, y)
+    p = OrdinalCutpoints(7).pmf(theta, shift)[torch.arange(128), y.long()]
     ok = p > 1e-4
     assert ok.sum() > 100
     assert torch.allclose(lp[ok], torch.log(p[ok]), atol=2e-3)
@@ -97,7 +96,7 @@ def test_ordinal_log_prob_gradient_survives_saturation():
     theta = torch.zeros(8, 1, requires_grad=True)
     shift = torch.full((8,), -60.0, requires_grad=True)
     y = torch.ones(8)
-    lp = ordinal_log_prob(theta, shift, y)
+    lp = OrdinalCutpoints(2).log_prob(theta, shift, y)
     assert torch.isfinite(lp).all()
     lp.sum().backward()
     assert torch.isfinite(theta.grad).all()
@@ -110,7 +109,7 @@ def test_ordinal_cutpoints_increasing_and_pmf_sums_to_one():
     theta = torch.randn(64, 6)
     cuts = ordinal_cutpoints(theta)
     assert (cuts[:, 1:] >= cuts[:, :-1]).all()
-    pmf = ordinal_pmf(theta, torch.randn(64))
+    pmf = OrdinalCutpoints(7).pmf(theta, torch.randn(64))
     assert pmf.shape == (64, 7)
     assert (pmf >= 0).all()
     assert torch.allclose(pmf.sum(dim=1), torch.ones(64), atol=1e-5)

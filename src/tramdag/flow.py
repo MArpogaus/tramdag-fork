@@ -40,10 +40,7 @@ from .spec import (
     spec_to_dict,
     validate_and_sort,
 )
-from .transforms import (
-    ordinal_pmf,
-    sample_logistic,
-)
+from .transforms import sample_logistic
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["CausalFlowDAG"]
@@ -751,12 +748,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         KeyError
             If ``node`` or a ``do`` key is not a node.
         """
-        if not isinstance(self._find_node(node).node_spec, OrdinalNode):
+        nd = self._find_node(node)
+        if not isinstance(nd.node_spec, OrdinalNode):
             raise TypeError(
                 f"pmf() requires an ordinal node, {node!r} is continuous; use density()"
             )
         return (
-            self._evaluate_conditional(df, node, do, batch_size, ordinal_pmf)
+            self._evaluate_conditional(df, node, do, batch_size, nd.likelihood.pmf)
             .cpu()
             .numpy()
         )

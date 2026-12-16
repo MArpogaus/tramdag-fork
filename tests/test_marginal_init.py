@@ -24,7 +24,7 @@ import torch
 
 from tramdag import LS, CausalFlowDAG, ContinuousNode, I, OrdinalNode
 from tramdag.modules import ComplexInterceptModule, SimpleInterceptModule
-from tramdag.transforms import Bernstein, ordinal_marginal_init_theta, ordinal_pmf
+from tramdag.transforms import Bernstein, OrdinalCutpoints
 
 
 # %% private functions -----------------------------------------------------------------
@@ -66,8 +66,9 @@ def test_bernstein_marginal_init_is_calibrated_logistic_map():
 def test_ordinal_marginal_init_reproduces_class_frequencies():
     """Cutpoints from class counts reproduce the empirical class PMF."""
     counts = np.array([50, 30, 15, 5])
-    tt = ordinal_marginal_init_theta(counts)
-    pmf = ordinal_pmf(tt.unsqueeze(0), torch.zeros(1))[0].numpy()
+    likelihood = OrdinalCutpoints(len(counts))
+    tt = likelihood.marginal_init_theta(np.repeat(np.arange(len(counts)), counts))
+    pmf = likelihood.pmf(tt.unsqueeze(0), torch.zeros(1))[0].numpy()
     np.testing.assert_allclose(pmf, counts / counts.sum(), atol=1e-4)
 
 

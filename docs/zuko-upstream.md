@@ -73,7 +73,7 @@ the five.
 
 - **Quantile pre-scaling and `_ScaledUT`**: this is a modeling choice. zuko's
   `ComposedTransform` with `MonotonicAffineTransform` already composes it.
-- **The ordinal ordered-logit transform and log-space `ordinal_log_prob`**:
+- **The ordinal ordered-logit transform and log-space `OrdinalCutpoints.log_prob`**:
   this transform is not a bijection. It stays outside zuko's flow scope. It is
   torch.distributions material, if anywhere.
 - **LS, CS, CI and VC terms, the marginal-start policy, propensity centering

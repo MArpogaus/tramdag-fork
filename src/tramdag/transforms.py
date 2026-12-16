@@ -35,13 +35,7 @@ __all__ = [
     "Standardize",
     "logistic_icdf",
     "logistic_log_prob",
-    "ordinal_abduct",
-    "ordinal_bounds",
     "ordinal_cutpoints",
-    "ordinal_log_prob",
-    "ordinal_marginal_init_theta",
-    "ordinal_pmf",
-    "ordinal_sample",
     "sample_logistic",
 ]
 
@@ -72,31 +66,6 @@ def _log1mexp(x: Tensor) -> Tensor:
 
 
 # %% public functions ------------------------------------------------------------------
-def ordinal_bounds(
-    theta_tilde: Tensor, shift: Tensor, y: Tensor
-) -> tuple[Tensor, Tensor]:
-    """Give the shifted cutpoint interval of each observed level.
-
-    Parameters
-    ----------
-    theta_tilde : Tensor
-        Unconstrained cutpoint parameters, shape ``(n, levels - 1)``.
-    shift : Tensor
-        The node's shift, shape ``(n,)``.
-    y : Tensor
-        Observed levels ``0..levels-1``, shape ``(n,)``.
-
-    Returns
-    -------
-    tuple[Tensor, Tensor]
-        The lower and upper shifted cutpoint of each row's level, ``(n,)`` each.
-    """
-    cut = ordinal_cutpoints(theta_tilde) - shift.view(-1, 1)
-    idx = torch.arange(theta_tilde.shape[0], device=theta_tilde.device)
-    y = y.long()
-    return cut[idx, y], cut[idx, y + 1]
-
-
 def ordinal_cutpoints(theta_tilde: Tensor) -> Tensor:
     r"""Constrain unconstrained parameters to increasing cutpoints.
 
@@ -132,152 +101,6 @@ def ordinal_cutpoints(theta_tilde: Tensor) -> Tensor:
         ],
         dim=1,
     )
-
-
-def ordinal_marginal_init_theta(counts) -> Tensor:
-    r"""Give the unconstrained cutpoint parameters that match class counts.
-
-    The marginal $P(Y \le k) = \sigma(\vartheta_k)$ of the result matches
-    the empirical class frequencies.
-
-    Parameters
-    ----------
-    counts : array-like
-        Per-class count vector, length K. An empty class is handled by
-        ``_CDF_EPS``.
-
-    Returns
-    -------
-    Tensor
-        The unconstrained parameters ``theta_tilde``, shape ``(K-1,)``.
-
-    Notes
-    -----
-    Inverts ``ordinal_cutpoints``: the targets are
-    $c_k = \operatorname{logit} \hat F(k)$ from the empirical CDF, clamped off 0
-    and 1.
-    """
-    counts = np.asarray(counts, dtype=np.float64)
-    p = counts / counts.sum()
-    F = np.clip(np.cumsum(p)[:-1], _CDF_EPS, 1 - _CDF_EPS)
-    c = np.log(F) - np.log1p(-F)
-    diffs = np.maximum(np.diff(c), _CDF_EPS)
-    return torch.as_tensor(np.concatenate([c[:1], np.log(diffs)]))
-
-
-def ordinal_log_prob(theta_tilde: Tensor, shift: Tensor, y: Tensor) -> Tensor:
-    r"""Give $\log P(Y = y \mid \vartheta, s)$.
-
-    The model is $P(Y \le k) = \sigma(\vartheta_k - s)$.
-
-    Parameters
-    ----------
-    theta_tilde : Tensor
-        Unconstrained cutpoint parameters, shape ``(n, K-1)``.
-    shift : Tensor
-        Total shift, shape ``(n,)``.
-    y : Tensor
-        Observed levels in ``0..K-1``, shape ``(n,)``.
-
-    Returns
-    -------
-    Tensor
-        The log probabilities, shape ``(n,)``.
-
-    Notes
-    -----
-    Computed in log-space as ``logsigmoid(b) + log1mexp(logsigmoid(a) -
-    logsigmoid(b))``, taking per element the better-conditioned side (the CDF
-    or the survival side). Do not replace this with the difference of two
-    sigmoids: that form has exactly zero gradient once the sigmoids saturate
-    in float32, and a node stuck there never recovers.
-
-    The survival side is the CDF side of the negated, swapped bounds. One
-    evaluation with flipped inputs replaces the computation of both sides and the
-    selection between them.
-    """
-    lower, upper = ordinal_bounds(theta_tilde, shift, y)
-    flip = upper + lower > 0
-    a = torch.where(flip, -upper, lower)
-    b = torch.where(flip, -lower, upper)
-    return logsigmoid(b) + _log1mexp((logsigmoid(a) - logsigmoid(b)).clamp(max=-1e-7))
-
-
-def ordinal_pmf(theta_tilde: Tensor, shift: Tensor) -> Tensor:
-    """Give the class probabilities of every row.
-
-    Parameters
-    ----------
-    theta_tilde : Tensor
-        Unconstrained cutpoint parameters, shape ``(n, K-1)``.
-    shift : Tensor
-        Total shift, shape ``(n,)``.
-
-    Returns
-    -------
-    Tensor
-        The class probabilities, shape ``(n, K)``.
-    """
-    cdf = torch.sigmoid(ordinal_cutpoints(theta_tilde) - shift.view(-1, 1))
-    return cdf[:, 1:] - cdf[:, :-1]
-
-
-def ordinal_sample(theta_tilde: Tensor, shift: Tensor, z: Tensor) -> Tensor:
-    r"""Map latents to ordinal levels.
-
-    The rule is $x = \#\{j : \vartheta_j - s < z\}$ over the finite cutpoints.
-
-    Parameters
-    ----------
-    theta_tilde : Tensor
-        Unconstrained cutpoint parameters, shape ``(n, K-1)``.
-    shift : Tensor
-        Total shift, shape ``(n,)``.
-    z : Tensor
-        Latent values, shape ``(n,)``.
-
-    Returns
-    -------
-    Tensor
-        The levels as floats, shape ``(n,)``.
-    """
-    finite = ordinal_cutpoints(theta_tilde)[:, 1:-1] - shift.view(-1, 1)
-    return (z.view(-1, 1) > finite).sum(dim=1).to(shift.dtype)
-
-
-def ordinal_abduct(
-    theta_tilde: Tensor,
-    shift: Tensor,
-    y: Tensor,
-    generator: torch.Generator | None = None,
-) -> Tensor:
-    """Abduct the latent of an ordinal node (the abduction step).
-
-    The latent is drawn from the standard logistic, truncated to the
-    interval that is consistent with the observed level.
-
-    Parameters
-    ----------
-    theta_tilde : Tensor
-        Unconstrained cutpoint parameters, shape ``(n, K-1)``.
-    shift : Tensor
-        Total shift, shape ``(n,)``.
-    y : Tensor
-        Observed levels in ``0..K-1``, shape ``(n,)``.
-    generator : torch.Generator | None, optional
-        Random source for the truncated draw, by default ``None``.
-
-    Returns
-    -------
-    Tensor
-        The latents, shape ``(n,)``.
-    """
-    lower, upper = ordinal_bounds(theta_tilde, shift, y)
-    u_lo, u_hi = torch.sigmoid(lower), torch.sigmoid(upper)
-    u = u_lo + (u_hi - u_lo) * torch.rand(
-        lower.shape, device=lower.device, generator=generator
-    )
-    return logistic_icdf(u)
 
 
 def logistic_log_prob(z: Tensor) -> Tensor:
@@ -587,11 +410,14 @@ class Affine(_ScaledUT):
 
 
 class OrdinalCutpoints(torch.nn.Module):
-    """The likelihood of an ordinal node: increasing cutpoints of a logistic latent.
+    r"""The likelihood of an ordinal node: increasing cutpoints of a logistic latent.
 
-    It has the members of the continuous transforms that a node calls:
-    ``n_params``, ``calibrate``, ``log_prob``, ``sample``, ``abduct``,
-    ``dl_ds`` and ``marginal_init_theta``. It holds no state.
+    The model is $P(Y \le k) = \sigma(\vartheta_k - s)$ with the cutpoints
+    of [`ordinal_cutpoints`][tramdag.transforms.ordinal_cutpoints]. It has
+    the members of the continuous transforms that a node calls, plus
+    ``pmf``. It holds no state. In every method ``theta`` holds the
+    unconstrained cutpoint parameters, shape ``(n, levels - 1)``, ``shift``
+    the total shift and ``x`` the observed levels, shape ``(n,)`` each.
 
     Parameters
     ----------
@@ -607,28 +433,89 @@ class OrdinalCutpoints(torch.nn.Module):
     def calibrate(self, column) -> None:
         """Take nothing from the training column: cutpoints need no domain."""
 
+    def _bounds(self, theta: Tensor, shift: Tensor, x: Tensor) -> tuple[Tensor, Tensor]:
+        """Give the lower and upper shifted cutpoint of each row's level."""
+        cut = ordinal_cutpoints(theta) - shift.view(-1, 1)
+        idx = torch.arange(theta.shape[0], device=theta.device)
+        x = x.long()
+        return cut[idx, x], cut[idx, x + 1]
+
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
-        """Give ``log P(x)`` per row, in log space."""
-        return ordinal_log_prob(theta, shift, x)
+        """Give ``log P(x)`` per row, shape ``(n,)``.
+
+        Notes
+        -----
+        Computed in log-space as ``logsigmoid(b) + log1mexp(logsigmoid(a) -
+        logsigmoid(b))``, taking per element the better-conditioned side (the
+        CDF or the survival side). Do not replace this with the difference of
+        two sigmoids: that form has exactly zero gradient once the sigmoids
+        saturate in float32, and a node stuck there never recovers.
+
+        The survival side is the CDF side of the negated, swapped bounds. One
+        evaluation with flipped inputs replaces the computation of both sides
+        and the selection between them.
+        """
+        lower, upper = self._bounds(theta, shift, x)
+        flip = upper + lower > 0
+        a = torch.where(flip, -upper, lower)
+        b = torch.where(flip, -lower, upper)
+        return logsigmoid(b) + _log1mexp(
+            (logsigmoid(a) - logsigmoid(b)).clamp(max=-1e-7)
+        )
+
+    def pmf(self, theta: Tensor, shift: Tensor) -> Tensor:
+        """Give the class probabilities of every row, shape ``(n, levels)``."""
+        cdf = torch.sigmoid(ordinal_cutpoints(theta) - shift.view(-1, 1))
+        return cdf[:, 1:] - cdf[:, :-1]
 
     def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:
-        """Give the level of the latent ``u``."""
-        return ordinal_sample(theta, shift, u)
+        r"""Give the level $\#\{j : \vartheta_j - s < u\}$ of the latent ``u``.
 
-    def abduct(self, theta: Tensor, shift: Tensor, x: Tensor, generator=None) -> Tensor:
-        """Draw the latent of ``x`` from the truncated logistic."""
-        return ordinal_abduct(theta, shift, x, generator=generator)
+        The count runs over the finite cutpoints; the levels are floats.
+        """
+        finite = ordinal_cutpoints(theta)[:, 1:-1] - shift.view(-1, 1)
+        return (u.view(-1, 1) > finite).sum(dim=1).to(shift.dtype)
+
+    def abduct(
+        self,
+        theta: Tensor,
+        shift: Tensor,
+        x: Tensor,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Draw the latent of ``x`` from the standard logistic.
+
+        The draw is truncated to the interval that is consistent with the
+        observed level.
+        """
+        lower, upper = self._bounds(theta, shift, x)
+        u_lo, u_hi = torch.sigmoid(lower), torch.sigmoid(upper)
+        u = u_lo + (u_hi - u_lo) * torch.rand(
+            lower.shape, device=lower.device, generator=generator
+        )
+        return logistic_icdf(u)
 
     def dl_ds(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
         r"""Give $\partial \ell_i / \partial s_i$ per row (`docs/scores.md`)."""
-        lower, upper = ordinal_bounds(theta, shift, x)
+        lower, upper = self._bounds(theta, shift, x)
         sl, su = torch.sigmoid(lower), torch.sigmoid(upper)
         return (sl * (1 - sl) - su * (1 - su)) / (su - sl)
 
     def marginal_init_theta(self, column: np.ndarray) -> Tensor:
-        """Give the cutpoints of the empirical class log-odds of ``column``."""
+        r"""Give the parameters whose marginal matches the class frequencies.
+
+        The marginal $P(Y \le k) = \sigma(\vartheta_k)$ of the result matches
+        the class frequencies of ``column``; an empty class is handled by
+        ``_CDF_EPS``. This inverts ``ordinal_cutpoints``: the targets are
+        $c_k = \operatorname{logit} \hat F(k)$ from the empirical CDF, clamped
+        off 0 and 1.
+        """
         counts = np.bincount(column.astype(np.int64), minlength=self.levels)
-        return ordinal_marginal_init_theta(counts)
+        p = counts / counts.sum()
+        F = np.clip(np.cumsum(p)[:-1], _CDF_EPS, 1 - _CDF_EPS)
+        c = np.log(F) - np.log1p(-F)
+        diffs = np.maximum(np.diff(c), _CDF_EPS)
+        return torch.as_tensor(np.concatenate([c[:1], np.log(diffs)]))
 
 
 class InputTransform(torch.nn.Module):

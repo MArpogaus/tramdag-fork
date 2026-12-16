@@ -175,7 +175,7 @@ the sign of a coefficient.
 
 The probability of an observed level is the difference of two sigmoids. The
 code evaluates it in log space, which keeps a gradient where both sigmoids
-saturate ([`ordinal_log_prob`][tramdag.transforms.ordinal_log_prob]).
+saturate ([`OrdinalCutpoints.log_prob`][tramdag.transforms.OrdinalCutpoints.log_prob]).
 
 Parents enter every network as features. A continuous parent fills one
 column, raw or through its node's `input_transform`. An ordinal parent enters
