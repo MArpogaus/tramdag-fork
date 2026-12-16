@@ -338,7 +338,7 @@ def test_terms_pickle_and_deepcopy():
     assert copy.deepcopy(t) == t
 
 
-def test_ls_takes_no_input_transform():
+def test_ls_takes_no_network_option():
     """An LS weight is the raw-unit coefficient: the option is not one it takes,
     written or serialized.
     """

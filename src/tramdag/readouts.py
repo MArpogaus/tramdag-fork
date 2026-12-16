@@ -160,11 +160,11 @@ class ReadoutsMixin:
         """
         vc = self._find_vc_module(node, t)
 
-        def rows(chunk: dict[str, torch.Tensor], m: int) -> torch.Tensor:
+        def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> torch.Tensor:
             return vc.beta(vc.gather_modifiers(self._represent(chunk, vc.mods)), m)
 
         values = self._tensorize(df, vc.mods)
-        return map_chunks(rows, values, len(df), batch_size).cpu().numpy()
+        return map_chunks(compute_chunk, values, len(df), batch_size).cpu().numpy()
 
     def ls_coefficients(self) -> dict[str, dict[str, np.ndarray]]:
         """Give the per-node linear-shift weights.
@@ -266,11 +266,11 @@ class ReadoutsMixin:
         context = nd.intercept.context
         cols = [*nd.intercept.ci_parents, *context]
 
-        def rows(chunk: dict[str, torch.Tensor], m: int) -> tuple:
+        def compute_chunk(chunk: dict[str, torch.Tensor], m: int) -> tuple:
             feats = nd.term_inputs(nd.intercept, chunk, self._represent(chunk, cols))
             return tuple(nd.intercept.split_theta(feats, m))
 
-        raws = map_chunks(rows, self._tensorize(df, cols), len(df), batch_size)
+        raws = map_chunks(compute_chunk, self._tensorize(df, cols), len(df), batch_size)
         groups = [(*grp, *context) for grp in nd.intercept.groups]
         means = [raw.mean(dim=0) for raw in raws]
         return {
@@ -381,7 +381,9 @@ class ReadoutsMixin:
         needed = [*nd.parents, node, *self._list_query_columns(nd)]
         names = self._list_input_names([nd])
 
-        def rows(chunk: dict[str, torch.Tensor], n: int) -> dict[str, torch.Tensor]:
+        def compute_chunk(
+            chunk: dict[str, torch.Tensor], n: int
+        ) -> dict[str, torch.Tensor]:
             reps = self._represent(chunk, names)
             chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
             dlds = compute_dl_ds(nd, chunk, reps, chunk[node])
@@ -391,7 +393,7 @@ class ReadoutsMixin:
             return {k: torch.as_tensor(v) for k, v in out.items()}
 
         values = self._tensorize(df, needed)
-        joined = map_chunks(rows, values, len(df), batch_size)
+        joined = map_chunks(compute_chunk, values, len(df), batch_size)
         cols = {k: v.numpy() for k, v in joined.items()}
         if not cols:
             raise ValueError(

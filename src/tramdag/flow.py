@@ -399,11 +399,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 )
         values = self._tensorize(df.assign(**do), columns)
 
-        def rows(chunk: dict[str, Tensor], m: int) -> Tensor:
+        def compute_chunk(chunk: dict[str, Tensor], m: int) -> Tensor:
             reps = self._represent(chunk, columns)
             return then(*self._evaluate_theta_shift(nd, chunk, reps, m))
 
-        return map_chunks(rows, values, len(df), batch_size)
+        return map_chunks(compute_chunk, values, len(df), batch_size)
 
     def _calibrate(
         self,
@@ -461,7 +461,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nds = [self.nodes[name] for name in (self.order if nodes is None else nodes)]
         names = self._list_input_names(nds)
 
-        def rows(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
+        def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
             reps = self._represent(chunk, names)
             out = {}
             for nd in nds:
@@ -470,7 +470,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             return out
 
         n = next(iter(values.values())).shape[0]
-        return map_chunks(rows, values, n, batch_size)
+        return map_chunks(compute_chunk, values, n, batch_size)
 
     @torch.no_grad()
     def log_prob(
@@ -601,7 +601,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         self._check_do(do)
         n, index, values, u_vals = self._sample_inputs(n, u, seed, sources)
 
-        def rows(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
+        def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, Tensor]:
             values = {c: chunk[c] for c in self.sources}
             reps = self._represent(values, list(self.sources))
             for name in self.order:
@@ -617,7 +617,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                     reps[name] = nd.represent(values[name])
             return {name: values[name] for name in self.order}
 
-        return self._to_frame(map_chunks(rows, values | u_vals, n, batch_size), index)
+        return self._to_frame(
+            map_chunks(compute_chunk, values | u_vals, n, batch_size), index
+        )
 
     def _sample_inputs(
         self,
@@ -691,14 +693,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         values = self._tensorize(df)
         names = self._list_input_names(list(self.nodes.values()))
 
-        def rows(chunk: dict[str, Tensor], m: int) -> dict[str, tuple]:
+        def compute_chunk(chunk: dict[str, Tensor], m: int) -> dict[str, tuple]:
             reps = self._represent(chunk, names)
             return {
                 name: self._evaluate_theta_shift(self.nodes[name], chunk, reps, m)
                 for name in self.order
             }
 
-        conditionals = map_chunks(rows, values, len(df), batch_size)
+        conditionals = map_chunks(compute_chunk, values, len(df), batch_size)
         u = {}
         for name in self.order:
             theta, shift = conditionals[name]
@@ -804,7 +806,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         y = torch.tensor(np.array(grid), dtype=self._dtype, device=self.device)
         m = y.numel()
 
-        def on_grid(theta: Tensor, shift: Tensor) -> Tensor:
+        def evaluate_on_grid(theta: Tensor, shift: Tensor) -> Tensor:
             n = len(theta)
             log_p = nd.log_prob(
                 theta.repeat_interleave(m, 0), shift.repeat_interleave(m), y.repeat(n)
@@ -812,7 +814,9 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             return log_p.exp().view(n, m)
 
         return (
-            self._evaluate_conditional(df, node, do, batch_size, on_grid).cpu().numpy()
+            self._evaluate_conditional(df, node, do, batch_size, evaluate_on_grid)
+            .cpu()
+            .numpy()
         )
 
     def save(self, path: str | Path) -> None:
