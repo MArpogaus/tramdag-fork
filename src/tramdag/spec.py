@@ -1,7 +1,7 @@
 """The DAG specification: nodes, terms, validation and (de)serialization.
 
 A model is one dict of [`ContinuousNode`][], [`OrdinalNode`][] and the
-sources ([`SourceNode`][tramdag.sources.SourceNode]). Each node declares its
+sources ([`SourceNode`][]). Each node declares its
 transformation as an additive formula of [`Term`][] subclasses, a ``+`` sum,
 whose first entry is the intercept ([`Intercept`][], written or prepended as
 ``I()``) followed by shifts ([`LinearShift`][], [`ComplexShift`][],
@@ -25,10 +25,11 @@ from __future__ import annotations
 import importlib
 import inspect
 from collections.abc import Callable, Mapping
+from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from types import MappingProxyType
 
-from torch import nn
+from torch import Tensor, nn
 
 from .modules import (
     ComplexShiftModule,
@@ -37,7 +38,6 @@ from .modules import (
     intercept_module,
 )
 from .networks import MLP
-from .sources import SourceNode
 from .transforms import OrdinalCutpoints, make_univariate_transform
 
 # %% global variables ------------------------------------------------------------------
@@ -107,6 +107,13 @@ def _convert_sequences(value, seq: type):
     if isinstance(value, dict):
         return {k: _convert_sequences(v, seq) for k, v in value.items()}
     return value
+
+
+def _identify(fn: Callable) -> object:
+    """Give what makes two loaders equal: a ``partial`` by its parts."""
+    if isinstance(fn, partial):
+        return fn.func, fn.args, fn.keywords
+    return fn
 
 
 def _format_class_name(cls: type, name: str) -> str:
@@ -1002,11 +1009,15 @@ class VaryingCoefficient(Term):
 
 
 class NodeSpec:
-    """The base of the modelled node kinds, [`ContinuousNode`][] and [`OrdinalNode`][].
+    """The base of the node kinds.
+
+    The kinds are [`ContinuousNode`][], [`OrdinalNode`][] and [`SourceNode`][].
 
     A node is plain data: two nodes are equal when they share the class and
-    everything they carry. ``input_scale`` is ``None`` unless a
-    [`ContinuousNode`][] sets it.
+    everything they carry. A kind gives ``encode(x)``, the tensor of the
+    batch values ``x``, shape ``(n,)``. ``LS`` and a ``VC`` treatment read
+    this form; a network reads it through the node's ``input_scale``.
+    ``input_scale`` is ``None`` unless a [`ContinuousNode`][] sets it.
     """
 
     input_scale = None
@@ -1066,6 +1077,10 @@ class ContinuousNode(NodeSpec):
         """The keyword arguments of the transform, as the intercept holds them."""
         return self.terms[0].transform_kwargs
 
+    def encode(self, x: Tensor) -> Tensor:
+        """Give the values ``x``, shape ``(n,)``, as one column ``(n, 1)``."""
+        return x.view(-1, 1)
+
     def make_likelihood(self) -> nn.Module:
         """Build the node's likelihood: its monotone transform."""
         return make_univariate_transform(self.transform, **self.transform_kwargs)
@@ -1114,6 +1129,10 @@ class OrdinalNode(NodeSpec):
                 "intercept is the cutpoint vector, it has no transform to choose."
             )
 
+    def encode(self, x: Tensor) -> Tensor:
+        """Give the levels ``x``, shape ``(n,)``, one-hot, shape ``(n, levels)``."""
+        return nn.functional.one_hot(x.long(), num_classes=self.levels).to(x.dtype)
+
     def make_likelihood(self) -> nn.Module:
         """Build the node's likelihood: the cutpoints of its levels."""
         return OrdinalCutpoints(self.levels)
@@ -1121,6 +1140,86 @@ class OrdinalNode(NodeSpec):
     def __repr__(self):
         """Show the levels and the terms."""
         return f"OrdinalNode({self.levels}, {self.terms!r})"
+
+
+class SourceNode(NodeSpec):
+    """A given input outside the DAG, read by the IDs of its column.
+
+    A source is not in the likelihood, and the flow never samples or
+    abducts it. Every query reads it from the data frame and holds it fixed.
+    A ``CI`` or a ``CS`` names it as a parent. Two sources are equal when
+    their loaders are: the same function, or a ``partial`` of the same
+    function with the same arguments.
+
+    Parameters
+    ----------
+    load : callable
+        ``fn(ids) -> Tensor``: the network input of each row, shape
+        ``(n, ...)``, from the ID column ``ids``, shape ``(n, 1)``, on the
+        CPU in the model dtype. A float output has the model dtype. A
+        module-level function saves as its import path; a ``partial``, such
+        as [`load_npy`][tramdag.sources.load_npy], or another callable saves
+        through pickle only; a lambda cannot be saved.
+
+    Raises
+    ------
+    TypeError
+        If ``load`` is not callable.
+
+    Attributes
+    ----------
+    kind : str
+        ``"source"``, the family of the spec entry.
+    terms : tuple
+        Empty: a source has no parents and no terms.
+    """
+
+    kind = "source"
+    terms = ()
+
+    def __init__(self, load: Callable[[Tensor], Tensor]):
+        if not callable(load):
+            raise TypeError(f"SourceNode(load=) takes a callable fn(ids), got {load!r}")
+        self.load = load
+
+    def encode(self, x: Tensor) -> Tensor:
+        """Give ``load`` of the IDs ``x``, shape ``(n,)``, checked, on their device.
+
+        ``load`` gets the IDs as ``(n, 1)`` on the CPU in their dtype, the
+        dtype of the model. Its output moves to the device of ``x``.
+
+        Raises
+        ------
+        ValueError
+            If ``load`` does not return a tensor with one row for each ID, or
+            returns a floating tensor in another dtype than ``x``.
+        """
+        out = self.load(x.view(-1, 1).cpu())
+        if not (isinstance(out, Tensor) and out.shape[:1] == x.shape[:1]):
+            got = tuple(out.shape) if isinstance(out, Tensor) else type(out).__name__
+            raise ValueError(
+                f"load must return a torch.Tensor with {len(x)} rows, got {got}"
+            )
+        if out.is_floating_point() and out.dtype != x.dtype:
+            raise ValueError(
+                f"load must return a floating tensor in the model dtype "
+                f"{x.dtype}, got {out.dtype}"
+            )
+        return out.to(x.device)
+
+    def __eq__(self, other):
+        """Compare the class and the loader."""
+        return type(self) is type(other) and _identify(self.load) == _identify(
+            other.load
+        )
+
+    def __hash__(self):
+        """Hash the class, coarser than ``__eq__``."""
+        return hash(type(self))
+
+    def __repr__(self):
+        """Show the loader."""
+        return f"SourceNode(load={self.load!r})"
 
 
 # %% alias -----------------------------------------------------------------------------

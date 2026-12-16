@@ -18,7 +18,6 @@ import torch
 
 from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
-from .nodes import encode
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
 
 # %% global variables ------------------------------------------------------------------
@@ -319,7 +318,7 @@ class ReadoutsMixin:
         """
         nd = self._find_node(node)
         values = self._tensorize(df, nd.parents)
-        feats = {p: encode(values[p], nd.schema[p]) for p in nd.parents}
+        feats = {p: nd.schema[p].encode(values[p]) for p in nd.parents}
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
             arr = feats[p].cpu().numpy()

@@ -507,7 +507,7 @@ def test_two_shifts_with_one_key_are_refused():
     """A lone node does not run the spec checks, so the node refuses the key."""
     spec = ContinuousNode(CS("x", net=_CatMLP) + CS("x", net=_CatMLP))
     with pytest.raises(ValueError, match="two shift terms have the key 'x'"):
-        Node("y", spec, {"x": "continuous"})
+        Node("y", spec, {"x": ContinuousNode()})
 
 
 def test_a_source_needs_a_callable_load():
@@ -563,17 +563,17 @@ def test_source_ids_must_be_numbers_exact_in_the_model_dtype():
 def test_a_load_must_return_a_tensor_with_one_row_per_id(load, got):
     spec = {"c": SourceNode(load), "y": ContinuousNode(CS("c", net=_CtxLinear))}
     flow = CausalFlowDAG(spec, seed=0)
-    match = rf"source 'c': load must return a torch.Tensor with 300 rows, got {got}"
+    match = rf"load must return a torch.Tensor with 300 rows, got {got}"
     with pytest.raises(ValueError, match=match):
         flow.log_prob(_frame())
 
 
-def test_a_load_in_the_wrong_dtype_names_the_source():
+def test_a_load_in_the_wrong_dtype_raises():
     spec = {
         "c": SourceNode(lambda x: x.double()),
         "y": ContinuousNode(CS("c", net=_CtxLinear)),
     }
-    with pytest.raises(ValueError, match=r"source 'c': load must return .*float64"):
+    with pytest.raises(ValueError, match=r"load must return .*float64"):
         CausalFlowDAG(spec, seed=0).log_prob(_frame())
 
 

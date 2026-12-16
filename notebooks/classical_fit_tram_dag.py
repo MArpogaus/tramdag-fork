@@ -219,9 +219,7 @@ claim(
 # as the flow, R and `statsmodels`.
 
 # %%
-low = Node(
-    "low", spec_bw["low"], {"age": "continuous", "lwt": "continuous", "smoke": 2}
-)
+low = Node("low", spec_bw["low"], {p: spec_bw[p] for p in ("age", "lwt", "smoke")})
 low.fit_classical(bw[["age", "lwt", "smoke", "low"]])
 w_low = low.ls_coefficients()
 ll_low = -low.nll(bw) * len(bw)

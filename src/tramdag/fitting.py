@@ -30,12 +30,11 @@ from torch.utils.data import DataLoader
 
 from .callbacks import Callback
 from .modules import VaryingCoefficientModule
-from .sources import load_source
 
 if TYPE_CHECKING:
     from .flow import CausalFlowDAG
     from .nodes import Node
-    from .sources import SourceNode
+    from .spec import SourceNode
 
 
 # %% global variables ------------------------------------------------------------------
@@ -87,7 +86,7 @@ def _load_batch(
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Give the row indices of a batch and the load of each source for them."""
     idx = torch.tensor(rows)
-    loads = {k: load_source(k, s, ids[k][idx].view(-1, 1)) for k, s in sources.items()}
+    loads = {k: s.encode(ids[k][idx]) for k, s in sources.items()}
     return idx, loads
 
 
@@ -169,7 +168,7 @@ def _fit_epoch(
         idx = idx.to(column.device)
         trained += len(idx)
         batch = {k: v[idx] for k, v in values.items()}
-        reps = assemble_inputs(batch, readers, {})
+        reps = assemble_inputs(batch, readers)
         reps |= {k: v.to(column.device) for k, v in loaded.items()}
         nlls = _take_step(nodes, batch, reps, opt, penalized, n)
         for k, v in nlls.items():
@@ -290,21 +289,15 @@ def seeded(seed: int | None, name: str):
 
 
 def assemble_inputs(
-    values: dict[str, Tensor],
-    readers: dict[str, Callable[[Tensor], Tensor]],
-    sources: dict[str, SourceNode],
+    values: dict[str, Tensor], readers: dict[str, Callable[[Tensor], Tensor]]
 ) -> dict[str, Tensor]:
     """Give the network inputs of a batch, once per column.
 
-    Each reader gives the representation of its column, for example
-    [`Node.represent`][tramdag.nodes.Node.represent]; each source gives
-    the ``load`` of its ID column.
+    Each reader gives the network input of its column, for example
+    [`Node.represent`][tramdag.nodes.Node.represent] or the ``encode`` of a
+    source.
     """
-    out = {k: fn(values[k]) for k, fn in readers.items()}
-    return out | {
-        k: load_source(k, source, values[k].view(-1, 1))
-        for k, source in sources.items()
-    }
+    return {k: fn(values[k]) for k, fn in readers.items()}
 
 
 def map_chunks(

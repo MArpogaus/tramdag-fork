@@ -25,14 +25,13 @@ from .nodes import (
     Node,
     check_columns,
     check_level_values,
-    schema_entry,
     tensorize,
     write_checkpoint,
 )
 from .readouts import ReadoutsMixin
-from .sources import SourceNode
 from .spec import (
     NodeSpec,
+    SourceNode,
     Term,
     node_parents,
     spec_from_dict,
@@ -189,13 +188,13 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             raise ValueError(f"outcome needs exactly one sink, the DAG has {sinks!r}")
         return sinks[0]
 
-    def _build_schema(self, name: str) -> dict[str, str | int]:
-        """Give a node's parent schema, ``{parent: "continuous" | n_levels}``.
+    def _build_schema(self, name: str) -> dict[str, NodeSpec]:
+        """Give a node's parent schema, ``{parent: NodeSpec}``.
 
         The sources have no entry: the network reads them as its context.
         """
         parents = [p for p in node_parents(self.spec[name]) if p not in self.sources]
-        return {p: schema_entry(self.spec[p]) for p in parents}
+        return {p: self.spec[p] for p in parents}
 
     def _build_node(
         self, name: str, seed: int | None, zero_shift_networks: bool
@@ -252,9 +251,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             If an ordinal column is not a level index of its node.
         """
         cols = [*self.order, *self.sources] if cols is None else cols
-        ordinal = {
-            n: nd.entry for n, nd in self.nodes.items() if nd.entry != "continuous"
-        }
+        ordinal = {n: s.levels for n, s in self.spec.items() if s.kind == "ordinal"}
         return tensorize(
             df, cols, ordinal, self._dtype, self.device, tuple(self.sources)
         )
@@ -289,7 +286,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 )
             nd = self._find_node(name)
             if nd.kind == "ordinal":
-                check_level_values(name, [value], nd.entry)
+                check_level_values(name, [value], nd.node_spec.levels)
 
     def _represent(
         self, values: dict[str, Tensor], names: list[str] | tuple[str, ...]
@@ -302,8 +299,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         readers = {
             c: self.nodes[c].represent for c in names if c in self._read_by_networks
         }
-        sources = {c: self.sources[c] for c in names if c in self.sources}
-        return assemble_inputs(values, readers, sources)
+        sources = {c: self.sources[c].encode for c in names if c in self.sources}
+        return assemble_inputs(values, readers | sources)
 
     def _list_input_names(self, nodes: list[Node]) -> list[str]:
         """Name the columns that the networks of ``nodes`` read in a query.

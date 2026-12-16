@@ -3,7 +3,7 @@
 A module is constructed from its term and the node's parent schema,
 ``module(term, schema)`` (the intercept slot adds ``n_params``). This module
 imports nothing from [`spec`][tramdag.spec]: it reads the schema,
-``{parent: "continuous" | n_levels}``, and a term's ``parents`` and options,
+``{parent: NodeSpec}``, and a term's ``parents`` and options,
 so ``spec`` can import it. The architecture guide holds the term contract
 (docs/architecture.md).
 
@@ -35,13 +35,12 @@ from torch import Tensor, nn
 if TYPE_CHECKING:
     import pandas as pd
 
-    from .sources import SourceNode
-    from .spec import Term
+    from .spec import NodeSpec, SourceNode, Term
 
 
 # %% private functions -----------------------------------------------------------------
 def _build_network(
-    term: Term, schema: dict[str, str | int], parents: tuple[str, ...], n_out: int
+    term: Term, schema: dict[str, NodeSpec], parents: tuple[str, ...], n_out: int
 ) -> nn.Module:
     """Build the term's network over ``parents``, ``term.net(n_in, n_out, ...)``."""
     return term.net(feat_width(schema, parents), n_out, **term.net_kwargs)
@@ -70,13 +69,13 @@ def run_network(
     return out
 
 
-def feat_width(schema: dict[str, str | int], parents: tuple[str, ...]) -> int:
-    """Total feature width of the parents (ordinal one-hot, continuous raw)."""
-    return sum(1 if schema[p] == "continuous" else schema[p] for p in parents)
+def feat_width(schema: dict, parents: tuple[str, ...]) -> int:
+    """Give the total width of the parents' ``encode``, probed on one value."""
+    return sum(schema[p].encode(torch.zeros(1)).shape[1] for p in parents)
 
 
 def intercept_module(
-    term: Term, schema: dict[str, str | int], n_params: int
+    term: Term, schema: dict[str, NodeSpec], n_params: int
 ) -> InterceptModule:
     """Construct the node's intercept module from its ``I`` term.
 
@@ -264,13 +263,13 @@ class SimpleInterceptModule(InterceptModule):
     ----------
     term : Intercept
         The parentless intercept term.
-    schema : dict[str, str | int]
+    schema : dict[str, NodeSpec]
         The parent schema (unused: no parents to size).
     n_params : int
         Number of transform parameters.
     """
 
-    def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec], n_params: int):
         super().__init__()
         self.theta = nn.Parameter(torch.zeros(n_params))
 
@@ -298,14 +297,14 @@ class ComplexInterceptModule(InterceptModule):
     ----------
     term : Intercept
         The intercept term, with at least one parent or source.
-    schema : dict[str, str | int]
-        The parent schema, ``{parent: "continuous" | n_levels}``, for the
+    schema : dict[str, NodeSpec]
+        The parent schema, ``{parent: NodeSpec}``, for the
         parents' feature widths.
     n_params : int
         Number of transform parameters to produce.
     """
 
-    def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec], n_params: int):
         super().__init__()
         self.n_params = n_params
         self.net = _build_network(term, schema, term.parents, n_params)
@@ -329,14 +328,14 @@ class AdditiveInterceptModule(InterceptModule):
     term : Intercept
         The intercept term with ``allow_interaction=False`` and two or more
         parents.
-    schema : dict[str, str | int]
-        The parent schema, ``{parent: "continuous" | n_levels}``, for the
+    schema : dict[str, NodeSpec]
+        The parent schema, ``{parent: NodeSpec}``, for the
         parents' feature widths.
     n_params : int
         Number of transform parameters to produce.
     """
 
-    def __init__(self, term: Term, schema: dict[str, str | int], n_params: int):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec], n_params: int):
         super().__init__()
         self.n_params = n_params
         self.groups = [(p,) for p in term.parents]
@@ -367,14 +366,13 @@ class LinearShiftModule(ShiftModule):
     ----------
     term : LinearShift
         The term, with its one parent.
-    schema : dict[str, str | int]
+    schema : dict[str, NodeSpec]
         The parent schema, for the parent's feature width.
     """
 
-    def __init__(self, term: Term, schema: dict[str, str | int]):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec]):
         super().__init__(term)
         self.fc = nn.Linear(feat_width(schema, self.parents), 1, bias=False)
-        self.parent_is_ord = schema[self.parents[0]] != "continuous"
 
     @property
     def weight(self) -> Tensor:
@@ -397,7 +395,7 @@ class LinearShiftModule(ShiftModule):
         """
         (parent,) = self.parents
         psi = (dlds.unsqueeze(1) * feats[parent]).cpu().numpy()
-        if self.parent_is_ord:
+        if psi.shape[1] > 1:
             return {f"{parent}[{k}]": psi[:, k] for k in range(psi.shape[1])}
         return {self.key: psi[:, 0]}
 
@@ -413,12 +411,12 @@ class ComplexShiftModule(ShiftModule):
     ----------
     term : ComplexShift
         The term, with its parents.
-    schema : dict[str, str | int]
-        The parent schema, ``{parent: "continuous" | n_levels}``, for the
+    schema : dict[str, NodeSpec]
+        The parent schema, ``{parent: NodeSpec}``, for the
         parents' feature widths.
     """
 
-    def __init__(self, term: Term, schema: dict[str, str | int]):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec]):
         super().__init__(term)
         self.net = _build_network(term, schema, self.parents, 1)
         self.context = dict(term.context)
@@ -447,22 +445,21 @@ class VaryingCoefficientModule(ShiftModule):
     ----------
     term : VaryingCoefficient
         The term: treatment first in ``parents``, then the modifiers.
-    schema : dict[str, str | int]
+    schema : dict[str, NodeSpec]
         The parent schema, for the modifiers' feature widths and the
         treatment's kind.
     """
 
     order = 1
 
-    def __init__(self, term: Term, schema: dict[str, str | int]):
+    def __init__(self, term: Term, schema: dict[str, NodeSpec]):
         super().__init__(term)
-        t, mods = self.parents[0], self.parents[1:]
+        mods = self.parents[1:]
         self.penalty = float(term.penalty)
         self.beta0 = nn.Parameter(torch.zeros(()))
         self.register_buffer("center", torch.zeros(()))
         self.net = _build_network(term, schema, mods, 1) if mods else None
         self.mods = mods
-        self.t_is_ord = schema[t] != "continuous"
         self.propensity_col = term.propensity
         self.post_init()
 
@@ -495,7 +492,7 @@ class VaryingCoefficientModule(ShiftModule):
         propensity column (the regressor ``t - e_hat(x)`` of Robinson, 1988). It is
         also the score of ``beta0``, so ``score_columns`` reads it here.
         """
-        t = feats[self.key][:, -1:] if self.t_is_ord else feats[self.key]
+        t = feats[self.key][:, -1:]
         if self.propensity_col:
             t = t - feats[self.propensity_col].view(-1, 1)
         return t

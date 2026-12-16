@@ -25,7 +25,7 @@ A source is plain data, as a term is, and imports nothing from `spec.py`.
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`SourceNode`][tramdag.sources.SourceNode] | A given input: its `load(ids)` gives the network input of each row. [networks.md](networks.md#sources) holds the contract. |
+| [`SourceNode`][tramdag.spec.SourceNode] | A given input: its `load(ids)` gives the network input of each row. [networks.md](networks.md#sources) holds the contract. |
 | [`load_npy()`][tramdag.sources.load_npy] | A loader of the images of the integer IDs, from one `.npy` array. |
 | `load_source` | Calls `load` on the CPU, checks the rows and the dtype, and moves the output to the model device. |
 

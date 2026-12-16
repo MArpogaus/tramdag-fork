@@ -16,7 +16,6 @@ import time
 import warnings
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -39,11 +38,11 @@ from .fitting import (
     train_loop,
 )
 from .modules import LinearShiftModule, TermModule, VaryingCoefficientModule
-from .sources import SourceNode
 from .spec import (
     Intercept,
     LinearShift,
     NodeSpec,
+    SourceNode,
     node_parents,
     spec_from_dict,
     spec_to_dict,
@@ -69,7 +68,7 @@ def _find_unscaled_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
     names = [
         p
         for p in node.network_parents
-        if node.schema[p] == "continuous" and p not in scaled
+        if node.schema[p].kind == "continuous" and p not in scaled
     ]
     return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
@@ -99,23 +98,6 @@ def _check_exact_ids(c: str, values: np.ndarray, column: Tensor) -> None:
 
 
 # %% public functions ------------------------------------------------------------------
-def encode(values: Tensor, entry: str | int) -> Tensor:
-    """Encode one column as a parent feature.
-
-    ``entry`` is a schema entry: ``"continuous"`` stays raw, shape ``(n, 1)``;
-    a level count one-hot encodes, shape ``(n, levels)``.
-    """
-    if entry == "continuous":
-        return values.view(-1, 1)
-    one_hot = nn.functional.one_hot(values.long(), num_classes=entry)
-    return one_hot.to(values.dtype)
-
-
-def schema_entry(node_spec: NodeSpec) -> str | int:
-    """Give a node's schema entry: ``"continuous"`` or its level count."""
-    return "continuous" if node_spec.kind == "continuous" else node_spec.levels
-
-
 def check_columns(df: pd.DataFrame, cols) -> None:
     """Name the columns ``df`` lacks, before any tensor op would."""
     missing = [c for c in cols if c not in df.columns]
@@ -274,11 +256,11 @@ class Node(nn.Module):
 
     It is an intercept plus additive shift terms. The intercept produces the
     transform parameters $\vartheta$. The shift terms add up on the latent
-    scale. The node-kind maths lives in the four methods ``log_prob``,
-    ``sample``, ``abduct`` and ``marginal_theta``, in the module function
-    ``encode`` and in the score derivative of ``scores``. The
-    rest of the package reads ``kind`` or the schema entry to check, convert
-    or display values.
+    scale. The node kind lives in the spec: its ``encode`` gives the tensor
+    of the node's values, and its ``make_likelihood`` builds the
+    ``likelihood`` module that ``log_prob``, ``sample`` and ``abduct``
+    call. The rest of the package reads ``kind`` to check, convert or
+    display values.
 
     The node builds one module per shift term in formula order, so one
     seeded stream gives the same draws. Each shift names its own key: the
@@ -293,10 +275,9 @@ class Node(nn.Module):
         The node's column name.
     node_spec : NodeSpec
         Specification of the node.
-    schema : dict[str, str | int]
-        The parent schema, ``{parent: "continuous" | n_levels}``. It sizes
-        the parent features: a continuous parent enters raw, an ordinal one
-        one-hot over its levels.
+    schema : dict[str, NodeSpec]
+        The parent schema, ``{parent: NodeSpec}``. Each parent's ``encode``
+        gives its features and sizes the networks that read it.
     seed : int | None, optional
         If given, seeds the weight initialization from ``(seed, name)``. The
         weights are then those of this node in ``CausalFlowDAG(spec,
@@ -334,7 +315,7 @@ class Node(nn.Module):
         self,
         name: str,
         node_spec: NodeSpec,
-        schema: dict[str, str | int],
+        schema: dict[str, NodeSpec],
         seed: int | None = None,
     ):
         super().__init__()
@@ -347,7 +328,6 @@ class Node(nn.Module):
             self.schema = {p: schema[p] for p in self.parents}
             self.likelihood = node_spec.make_likelihood()
             n_params = self.likelihood.n_params
-            self.entry = schema_entry(node_spec)
             scale = node_spec.input_scale
             self.input_scale = None if scale is None else _InputScale(scale)
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
@@ -381,7 +361,7 @@ class Node(nn.Module):
         ``(n, 1)``, through its frozen ``input_scale`` when it has one; an
         ordinal node gives it one-hot over its levels.
         """
-        out = encode(x, self.entry)
+        out = self.node_spec.encode(x)
         return out if self.input_scale is None else self.input_scale(out)
 
     @property
@@ -400,7 +380,7 @@ class Node(nn.Module):
         return {
             p: self.parent_nodes[p].represent
             if p in self.parent_nodes
-            else partial(encode, entry=self.schema[p])
+            else self.schema[p].encode
             for p in self.network_parents
         }
 
@@ -443,7 +423,7 @@ class Node(nn.Module):
         return (
             reps
             | {c: values[c] for c in m._list_side_columns()}
-            | {p: encode(values[p], self.schema[p]) for p in m.raw_parents}
+            | {p: self.schema[p].encode(values[p]) for p in m.raw_parents}
         )
 
     def tensorize(self, df: pd.DataFrame, cols=None) -> dict[str, Tensor]:
@@ -462,8 +442,8 @@ class Node(nn.Module):
             index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
-        entries = self.schema | {self.name: self.entry}
-        levels = {c: e for c, e in entries.items() if e != "continuous"}
+        specs = self.schema | {self.name: self.node_spec}
+        levels = {c: s.levels for c, s in specs.items() if s.kind == "ordinal"}
         p = next(self.parameters())
         return tensorize(df, cols, levels, p.dtype, p.device, self.context)
 
@@ -668,7 +648,10 @@ class Node(nn.Module):
         computes them from ``values``.
         """
         if reps is None:
-            reps = assemble_inputs(values, self._list_readers(), self._map_sources())
+            readers = self._list_readers() | {
+                c: s.encode for c, s in self._map_sources().items()
+            }
+            reps = assemble_inputs(values, readers)
         theta, shift = self.theta_shift(values, reps, len(values[self.name]))
         return self.log_prob(theta, shift, values[self.name])
 
@@ -857,7 +840,7 @@ class Node(nn.Module):
         A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.
         """
-        reps = assemble_inputs(values, self._list_readers(), {})
+        reps = assemble_inputs(values, self._list_readers())
         for m in self.shifts.values():
             m.finalize(self.term_inputs(m, values, reps))
 
@@ -1038,7 +1021,7 @@ class Node(nn.Module):
         with torch.no_grad():
             for m in vcs:
                 w = report["coefficients"][m.key]
-                m.beta0.fill_(float(w[1] - w[0] if m.t_is_ord else w[0]))
+                m.beta0.fill_(float(w[-1] - w[0] if len(w) > 1 else w[0]))
         return report
 
     def save(self, path: str | Path) -> None:

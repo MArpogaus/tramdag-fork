@@ -44,7 +44,7 @@ def test_a_node_fitted_alone_equals_the_node_in_a_flow(ls_chain):
     """
     df = ls_chain["draw"](600, 0)
     flow = CausalFlowDAG(_ls_spec(), seed=0)
-    schema = {"x1": "continuous", "x2": "continuous", "t": 2}
+    schema = {"x1": ContinuousNode(), "x2": ContinuousNode(), "t": OrdinalNode(2)}
     alone = Node("y", flow.spec["y"], schema, seed=0)
     flow.fit(df, epochs=5, batch_size=128, seed=3)
     alone.fit(df[["y", "x1", "x2", "t"]], epochs=5, batch_size=128, seed=3)
@@ -89,7 +89,7 @@ def test_processes_give_the_serial_result(ls_chain):
 
 def test_a_node_round_trips_through_save_and_load(ls_chain, tmp_path):
     df = ls_chain["draw"](400, 2)
-    node = Node("x2", ContinuousNode(LS("x1")), {"x1": "continuous"})
+    node = Node("x2", ContinuousNode(LS("x1")), {"x1": ContinuousNode()})
     node.fit(df, epochs=3, batch_size=128)
     node.save(tmp_path / "x2.pt")
     loaded = Node.load(tmp_path / "x2.pt")

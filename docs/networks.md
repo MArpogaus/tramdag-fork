@@ -82,7 +82,7 @@ the DAG, such as an image, that a network reads.
 ## Sources
 
 - **A given input.** A source is a spec entry next to the nodes, a
-  [`SourceNode`][tramdag.sources.SourceNode]. The spec does not model it. It
+  [`SourceNode`][tramdag.spec.SourceNode]. The spec does not model it. It
   is not in the likelihood, and the flow never samples or abducts it.
   [model.md](model.md#what-the-model-cannot-do) says what a query then
   means. A numeric covariate outside the DAG is a root node
