@@ -98,14 +98,17 @@ class TermModule(nn.Module):
     ``context`` maps each source the term's network reads to its
     ``SourceNode``; none by default. ``raw_parents`` names the parents
     that the term reads outside its network, as raw or one-hot columns: the
-    parent of an ``LS`` and the treatment of a ``VC``; none by default. A
-    side column is a frame column that a term reads beyond its parents and
-    sources, such as the propensity of a centered ``VC``. The side-column
-    hooks give none by default.
+    parent of an ``LS`` and the treatment of a ``VC``; none by default.
+    ``side_columns`` names the frame columns that a term reads beyond its
+    parents and sources, such as the propensity of a centered ``VC``; none
+    by default. A term with side columns gives the hooks
+    ``_check_side_columns``, ``_compute_live_side`` and
+    ``_list_extra_columns``, and only such a term gets them called.
     """
 
     context: Mapping[str, SourceNode] = MappingProxyType({})
     raw_parents: tuple[str, ...] = ()
+    side_columns: tuple[str, ...] = ()
 
     def _gather_inputs(
         self, feats: dict, parents: tuple[str, ...]
@@ -132,25 +135,6 @@ class TermModule(nn.Module):
         this and gives those as ``"intercept"`` or ``"linear"``.
         """
         return {"networks": list(self.parameters())}
-
-    def _list_side_columns(self) -> tuple[str, ...]:
-        """Name the side columns of this term.
-
-        Training reads them from ``train_df`` like any other column, so the
-        validation split and the minibatch slicing come for free.
-        """
-        return ()
-
-    def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
-        """Check the side columns of this term in the training frame."""
-
-    def _compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
-        """Recompute the side columns from the fitted flow, at query time."""
-        return {}
-
-    def _list_extra_columns(self, flow) -> list[str]:
-        """List the columns a query needs to recompute the side columns."""
-        return []
 
 
 class ShiftModule(TermModule, ABC):
@@ -461,6 +445,7 @@ class VaryingCoefficientModule(ShiftModule):
         self.net = _build_network(term, schema, mods, 1) if mods else None
         self.mods = mods
         self.propensity_col = term.propensity
+        self.side_columns = (term.propensity,) if term.propensity else ()
         self.post_init()
 
     @property
@@ -544,10 +529,6 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def _list_side_columns(self) -> tuple[str, ...]:
-        """Name the propensity column a centered term reads from the frame."""
-        return (self.propensity_col,) if self.propensity_col else ()
-
     def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
         """Require the propensity column of a centered term, with probabilities.
 
@@ -555,8 +536,6 @@ class VaryingCoefficientModule(ShiftModule):
         fold.
         """
         col = self.propensity_col
-        if not col:
-            return
         if col not in df.columns:
             raise ValueError(
                 f"the centered VC on node {node_name!r} needs its "
@@ -571,24 +550,23 @@ class VaryingCoefficientModule(ShiftModule):
             )
 
     def _compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
-        """Give the full-data propensity from the flow's own treatment node.
+        r"""Give the full-data propensity from the flow's own treatment node.
 
-        Detached (no gradient reaches the treatment node from this node's
-        loss) and derived from the current parent values, so
+        $P(t = 1 \mid \mathrm{pa}) = \sigma(s - \vartheta_0)$. The spec
+        refuses chained centering, so the treatment node has no side column
+        of its own. Detached (no gradient reaches the treatment node from
+        this node's loss) and derived from the current parent values, so
         ``do``-mutilated sampling centers with the intervened ``t``. Training
         uses the frozen column.
         """
-        if not self.propensity_col:
-            return {}
-        p1 = flow._compute_propensity(flow.nodes[self.key], values, reps, n).detach()
-        return {self.propensity_col: p1}
+        with torch.no_grad():
+            theta, shift = flow.nodes[self.key].theta_shift(values, reps, n)
+            return {self.propensity_col: torch.sigmoid(shift - theta[:, 0])}
 
     def _list_extra_columns(self, flow) -> list[str]:
         """Give the treatment's parents and sources.
 
         A treatment cannot be centered itself, so one level is all there is.
         """
-        if not self.propensity_col:
-            return []
         treatment = flow.nodes[self.key]
         return [*treatment.parents, *treatment.context]

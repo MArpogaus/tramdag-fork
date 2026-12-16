@@ -341,9 +341,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """
         out = {}
         for m in nd._list_term_modules():
-            cols = m._list_side_columns()
-            if all(c in values for c in cols):
-                out.update({c: values[c] for c in cols})
+            if all(c in values for c in m.side_columns):
+                out.update({c: values[c] for c in m.side_columns})
             else:
                 out.update(m._compute_live_side(self, values, reps, n))
         return out
@@ -356,22 +355,12 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         themselves, so one level is all there is).
         """
         extra = [
-            p for m in nd._list_term_modules() for p in m._list_extra_columns(self)
+            p
+            for m in nd._list_term_modules()
+            if m.side_columns
+            for p in m._list_extra_columns(self)
         ]
         return [c for c in dict.fromkeys([*nd.context, *extra]) if c not in nd.parents]
-
-    @torch.no_grad()
-    def _compute_propensity(
-        self, nd: Node, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
-    ) -> Tensor:
-        r"""Give $P(\text{node} = 1 \mid \mathrm{pa})$ for a binary ordinal treatment.
-
-        $P(x \le 0) = \sigma(\vartheta_0 - s)$, so the answer is
-        $\sigma(s - \vartheta_0)$. The spec refuses chained centering, so a
-        treatment node has no side column.
-        """
-        theta, shift = self._evaluate_theta_shift(nd, values, reps, n)
-        return torch.sigmoid(shift - theta[:, 0])
 
     def _evaluate_conditional(
         self,

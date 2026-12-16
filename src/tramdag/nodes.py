@@ -374,7 +374,7 @@ class Node(nn.Module):
         """
         return (
             reps
-            | {c: values[c] for c in m._list_side_columns()}
+            | {c: values[c] for c in m.side_columns}
             | {p: self.schema[p].encode(values[p]) for p in m.raw_parents}
         )
 
@@ -565,7 +565,7 @@ class Node(nn.Module):
 
     def _list_side_columns(self) -> list[str]:
         """Name the side columns of the node's terms, such as a propensity."""
-        cols = [c for m in self._list_term_modules() for c in m._list_side_columns()]
+        cols = [c for m in self._list_term_modules() for c in m.side_columns]
         return list(dict.fromkeys(cols))
 
     def _list_fit_columns(self) -> tuple[str, ...]:
@@ -575,7 +575,8 @@ class Node(nn.Module):
     def _check_side_columns(self, train_df: pd.DataFrame) -> None:
         """Check the side columns of every term in the training frame."""
         for m in self._list_term_modules():
-            m._check_side_columns(self.name, train_df)
+            if m.side_columns:
+                m._check_side_columns(self.name, train_df)
 
     def row_log_prob(
         self, values: dict[str, Tensor], reps: dict[str, Tensor] | None = None

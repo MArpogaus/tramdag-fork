@@ -98,7 +98,7 @@ classDiagram
         raw_parents: the parents read outside a network
         _gather_inputs(feats, parents)
         parameter_groups()
-        side columns: _list_side_columns(), _check_side_columns(node_name, df),
+        side_columns, and for a term with any: _check_side_columns,
             _list_extra_columns(flow), _compute_live_side(...)
     }
     class ShiftModule {
@@ -172,9 +172,10 @@ treatment of a `VC`.
   view of the training rows, without the sources.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
 - A side column is a frame column beyond the parents and sources, such as
-  the propensity of a centered `VC`. `_list_side_columns()` names them,
+  the propensity of a centered `VC`. The attribute `side_columns` names
+  them. Only a term with side columns gets the hooks called.
   `_check_side_columns(node_name, df)` refuses a bad training frame with a
-  `ValueError`, and `_compute_live_side` recomputes them in a query from
+  `ValueError`. `_compute_live_side` recomputes the columns in a query, from
   the columns that `_list_extra_columns` names.
 
 ## Node kinds
