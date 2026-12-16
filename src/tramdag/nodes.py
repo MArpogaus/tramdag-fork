@@ -451,7 +451,7 @@ class Node(nn.Module):
         """
         if bool(self.calibrated):
             return self
-        self.tensorize(train_df)
+        values = self.tensorize(train_df)
         stale = [
             p
             for p, nd in self._map_transformed_parents().items()
@@ -476,25 +476,13 @@ class Node(nn.Module):
             )
         self.likelihood.calibrate(train_df[self.name])
         if self.input_transform is not None:
-            self._freeze_input_transform(train_df[self.name])
+            self.input_transform.fit(self.node_spec.encode(values[self.name]))
         if marginal_init:
             theta = self.likelihood.marginal_init_theta(train_df[self.name].to_numpy())
             if theta is not None:
                 self.intercept.marginal_start(theta)
         self.calibrated.fill_(True)
         return self
-
-    def _freeze_input_transform(self, column: pd.Series) -> None:
-        """Fit the input transform to the encoded training column.
-
-        The column takes the dtype and the device of the node's parameters, so
-        a float64 model freezes float64 statistics.
-        """
-        p = next(self.parameters())
-        values = torch.tensor(
-            column.to_numpy(dtype=np.float64), dtype=p.dtype, device=p.device
-        )
-        self.input_transform.fit(self.node_spec.encode(values))
 
     def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
         """Give ``log p(x | pa)`` per row as a tensor, from ``theta`` and ``shift``.
