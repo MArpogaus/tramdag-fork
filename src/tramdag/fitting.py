@@ -690,16 +690,8 @@ class FitMixin:
             Adam step size of the default optimizer, one value or one per
             node. The default (None) is 1e-2. A node cannot get both a
             ``learning_rate`` and an ``optimizer``.
-        batch_size : int, optional
-            Rows per gradient step, by default 512. A fit that reads a
-            source also validates in chunks of this size.
-        validation_data : pd.DataFrame | None, optional
-            Validation rows, with the same columns as ``train_df``, by
-            default None.
-        validation_split : float | None, optional
+        batch_size, validation_data, validation_split, verbose
             As in [`Node.fit`][tramdag.nodes.Node.fit].
-        verbose : int, optional
-            0 (default) is silent; ``N >= 1`` prints every ``N`` epochs.
         seed : int | None, optional
             Seeds the minibatch shuffling and the random draws of the
             networks, by default None. Every node fits with this ``seed``,
@@ -890,19 +882,10 @@ class FitMixin:
             Passes over the data. Required; there is no default.
         learning_rate : float, optional
             As in [`Node.fit`][tramdag.nodes.Node.fit].
-        batch_size : int, optional
-            Rows per gradient step, by default 512. A fit that reads a
-            source also validates in chunks of this size.
-        validation_data : pd.DataFrame | None, optional
-            Validation rows, with the same columns as ``train_df``, by
-            default None. A centered
-            ``VC`` validates against the live propensity of its treatment
-            node.
-        validation_split : float | None, optional
-            As in [`Node.fit`][tramdag.nodes.Node.fit].
-        verbose : int, optional
-            0 (default) is silent; ``N >= 1`` prints the summed NLLs every
-            ``N`` epochs and on the final epoch.
+        batch_size, validation_data, validation_split, verbose
+            As in [`Node.fit`][tramdag.nodes.Node.fit]. A centered ``VC``
+            validates against the live propensity of its treatment node, and
+            the progress line prints the summed NLLs.
         seed : int | None, optional
             Seeds the minibatch shuffling and the random draws of the
             networks, by default None. The row order of every epoch is that
