@@ -37,7 +37,7 @@ class MLP(nn.Sequential):
     activation : type | str, optional
         The activation class, or its name in ``torch.nn`` or import path
         ([`resolve_name`][tramdag.utils.resolve_name]), by default
-        ``"ReLU"``.
+        ``nn.ReLU``.
     batch_norm : bool, optional
         Normalize each hidden layer before its activation. It needs more than
         one row per batch, and the fitted function depends on the training
@@ -50,7 +50,7 @@ class MLP(nn.Sequential):
         n_in: int,
         n_out: int,
         units: tuple[int, ...] = (64, 128, 64),
-        activation: type | str = "ReLU",
+        activation: type | str = nn.ReLU,
         batch_norm: bool = False,
     ):
         act = resolve_name(activation, "torch.nn")

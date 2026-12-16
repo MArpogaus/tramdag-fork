@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 
 from .spec import (
-    ContinuousNode,
     NodeSpec,
     OrdinalNode,
     SourceNode,
@@ -171,19 +170,20 @@ def _draw_node(
     x, y = xy
     w = _measure_node_width(name, node, scale)
     h = NODE_H * scale
-    face, edge = st["node_face"][_name_family(node)], st["node_edge"]
-    if isinstance(node, ContinuousNode):
+    family = _name_family(node)
+    face, edge = st["node_face"][family], st["node_edge"]
+    if family == "continuous":
         patch = Ellipse((x, y), w, h, fc=face, ec=edge, zorder=3)
     else:
         patch = FancyBboxPatch(
             (x - w / 2, y - h / 2),
             w,
             h,
-            boxstyle=NODE_BOX[_name_family(node)],
+            boxstyle=NODE_BOX[family],
             fc=face,
             ec=edge,
             lw=1.2,
-            ls="--" if isinstance(node, SourceNode) else "-",
+            ls="--" if family == "source" else "-",
             zorder=3,
         )
     ax.add_patch(patch)

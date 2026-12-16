@@ -145,7 +145,7 @@ statistics from the node's training column: `"MinMax"`, `"Standardize"`, or
 a subclass of `InputTransform`. Every network that reads the node sees the same
 scaled column. `LS` and the `VC` treatment read the raw column, so their
 coefficients keep their units. The node's own density and transform stay on
-the data scale ([networks.md](networks.md#input-scaling)).
+the data scale ([networks.md](networks.md#input-transforms)).
 
 Use `input_transform="Standardize"` on a continuous parent with values far from
 unit scale, because a network that reads raw inputs fits poorly

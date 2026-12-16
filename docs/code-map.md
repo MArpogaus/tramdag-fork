@@ -17,7 +17,7 @@ tensors, so it serializes and compares without torch.
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
 | [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] / [`SourceNode`][tramdag.spec.SourceNode] | The node kinds. Each gives `encode` and, when modelled, `make_likelihood` ([architecture.md](architecture.md#node-kinds)). A source's `load(ids)` gives the network input of each row ([networks.md](networks.md#sources)). |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A node entry is its kind and its constructor keywords. A custom term or node class, a `net` and a module-level function write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a node that a network reads and that omits an option. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A node entry is its class and its constructor keywords. A custom term or node class, a `net` and a module-level function write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a node that a network reads and that omits an option. |
 
 ## `sources.py`: the loaders of sources
 
@@ -25,14 +25,14 @@ tensors, so it serializes and compares without torch.
 |----------------------------------|------------------------------------------------------------------------------|
 | [`load_npy()`][tramdag.sources.load_npy] | A loader of the images of the integer IDs, from one `.npy` array. |
 
-## `transforms.py`: the monotone map h and the ordinal transform
+## `transforms.py`: the map h, the ordinal likelihood, the input transforms
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
 | [`Bernstein`][tramdag.transforms.Bernstein] / [`Spline`][tramdag.transforms.Spline] / [`Affine`][tramdag.transforms.Affine] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
-| [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The likelihood module of an ordinal node, with the members of the continuous transforms. |
-| [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The ordinal likelihood, its inverses and `pmf`. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
+| [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The likelihood module of an ordinal node, with the members of the continuous transforms: its inverses and `pmf`. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
+| [`InputTransform`][tramdag.transforms.InputTransform] / [`MinMax`][tramdag.transforms.MinMax] / [`Standardize`][tramdag.transforms.Standardize] | How the networks of a node's children read its column ([networks.md](networks.md#input-transforms)). |
 
 ## `flow.py`: the model
 
@@ -155,6 +155,13 @@ call imports it, never the package import.
 take `ax=` to draw into a given layout. `plot_dag` draws every edge by the term
 that owns it, and every source by its family, so a new loader needs no plot
 code.
+
+## `utils.py`: the shared helpers
+
+[`resolve_name()`][tramdag.utils.resolve_name] turns a class or function option
+into its object, by class, by name in a module or by import path, and
+[`PlainData`][tramdag.utils.PlainData] is the comparable, hashable base of the
+spec classes. `networks.md` holds the rule of the options.
 
 ## What is *not* in the package
 

@@ -73,6 +73,11 @@ holds the setup and the reasons behind the tooling.
   `error-message-style` hook for the case and the period of a one-line
   message, review for the rest.
 - A message says what is wrong and what to do instead. Guard: review.
+- A class or function option that names nothing raises the error of
+  [`resolve_name()`][tramdag.utils.resolve_name]. It is an `AttributeError`
+  when the module has no such attribute and a `ModuleNotFoundError` when
+  there is no such module. No wrapper names the option or lists the
+  choices. Guard: review.
 - A condition that the caller can recover from warns with `warnings.warn`.
   The `stacklevel` points at the user's call. Guard: review.
 

@@ -101,14 +101,25 @@ class TermModule(nn.Module):
     parent of an ``LS`` and the treatment of a ``VC``; none by default.
     ``side_columns`` names the frame columns that a term reads beyond its
     parents and sources, such as the propensity of a centered ``VC``; none
-    by default. A term with side columns gives the hooks
-    ``_check_side_columns``, ``_compute_live_side`` and
-    ``_list_extra_columns``, and only such a term gets them called.
+    by default. Only a term that names side columns gets its three hooks
+    ``check_side_columns``, ``compute_live_side`` and ``list_extra_columns``
+    called; the base holds each of them as a no-op.
     """
 
     context: Mapping[str, SourceNode] = MappingProxyType({})
     raw_parents: tuple[str, ...] = ()
     side_columns: tuple[str, ...] = ()
+
+    def check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
+        """Take nothing from the training frame."""
+
+    def compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
+        """Give no side column: this term reads none."""
+        return {}
+
+    def list_extra_columns(self, flow) -> list[str]:
+        """Name no column beyond the parents."""
+        return []
 
     def _gather_inputs(
         self, feats: dict, parents: tuple[str, ...]
@@ -430,8 +441,7 @@ class VaryingCoefficientModule(ShiftModule):
     term : VaryingCoefficient
         The term: treatment first in ``parents``, then the modifiers.
     schema : dict[str, NodeSpec]
-        The parent schema, for the modifiers' feature widths and the
-        treatment's kind.
+        The parent schema, for the modifiers' feature widths.
     """
 
     order = 1
@@ -529,7 +539,7 @@ class VaryingCoefficientModule(ShiftModule):
         t = self.regressor(feats)
         return {self.key: (dlds * t.squeeze(-1)).cpu().numpy()}
 
-    def _check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
+    def check_side_columns(self, node_name: str, df: pd.DataFrame) -> None:
         """Require the propensity column of a centered term, with probabilities.
 
         ``docs/varying-coefficients.md`` says how to compute the column out of
@@ -549,7 +559,7 @@ class VaryingCoefficientModule(ShiftModule):
                 "hold probabilities in [0, 1]"
             )
 
-    def _compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
+    def compute_live_side(self, flow, values: dict, reps: dict, n: int) -> dict:
         r"""Give the full-data propensity from the flow's own treatment node.
 
         $P(t = 1 \mid \mathrm{pa}) = \sigma(s - \vartheta_0)$. The spec
@@ -563,7 +573,7 @@ class VaryingCoefficientModule(ShiftModule):
             theta, shift = flow.nodes[self.key].theta_shift(values, reps, n)
             return {self.propensity_col: torch.sigmoid(shift - theta[:, 0])}
 
-    def _list_extra_columns(self, flow) -> list[str]:
+    def list_extra_columns(self, flow) -> list[str]:
         """Give the treatment's parents and sources.
 
         A treatment cannot be centered itself, so one level is all there is.

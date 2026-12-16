@@ -212,9 +212,9 @@ class Node(nn.Module):
     transform parameters $\vartheta$. The shift terms add up on the latent
     scale. The node kind lives in the spec: its ``encode`` gives the tensor
     of the node's values, and its ``make_likelihood`` builds the
-    ``likelihood`` module that ``log_prob``, ``sample`` and ``abduct``
-    call. The rest of the package checks the spec class to check, convert
-    or display values.
+    ``likelihood`` module that the flow's readouts score and sample
+    through. The rest of the package checks the spec class to check,
+    convert or display values.
 
     The node builds one module per shift term in formula order, so one
     seeded stream gives the same draws. Each shift names its own key: the
@@ -472,9 +472,9 @@ class Node(nn.Module):
             )
         self.likelihood.calibrate(train_df[self.name])
         if self.input_transform is not None:
-            self.input_transform.fit(self.node_spec.encode(values[self.name]))
+            self.input_transform.calibrate(self.node_spec.encode(values[self.name]))
         if marginal_init:
-            theta = self.likelihood.marginal_init_theta(train_df[self.name].to_numpy())
+            theta = self.likelihood.marginal_init_theta(train_df[self.name])
             if theta is not None:
                 self.intercept.marginal_start(theta)
         self.calibrated.fill_(True)
@@ -521,7 +521,7 @@ class Node(nn.Module):
         }
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
-        r"""Give every parameter of the node once, by its kind.
+        r"""Give every parameter of the node once, by its role.
 
         An optimizer factory builds its parameter groups from this, for
         example weight decay on ``"networks"`` only.
@@ -554,7 +554,7 @@ class Node(nn.Module):
         """Check the side columns of every term in the training frame."""
         for m in self._list_term_modules():
             if m.side_columns:
-                m._check_side_columns(self.name, train_df)
+                m.check_side_columns(self.name, train_df)
 
     def row_log_prob(
         self, values: dict[str, Tensor], reps: dict[str, Tensor] | None = None

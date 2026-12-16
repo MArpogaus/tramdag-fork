@@ -1,6 +1,7 @@
-"""Univariate transforms, the ordinal likelihood and the logistic latent.
+"""Univariate transforms, the ordinal likelihood and the input transforms.
 
-``docs/model.md`` is the guide to the model that they form.
+``docs/model.md`` is the guide to the model that they form, and
+``docs/networks.md`` to the way a node's children read its column.
 
 Notes
 -----
@@ -13,11 +14,15 @@ and ``Bernstein.marginal_init_theta`` must use the same level.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 from torch import Tensor
 from torch.nn.functional import logsigmoid, softplus
+
+if TYPE_CHECKING:
+    import pandas as pd
 from zuko.transforms import (
     BernsteinTransform,
     MonotonicAffineTransform,
@@ -162,7 +167,7 @@ class _ScaledUT(torch.nn.Module):
         self.register_buffer("xmin", torch.tensor(0.0))
         self.register_buffer("xmax", torch.tensor(1.0))
 
-    def marginal_init_theta(self, column: np.ndarray | None) -> Tensor | None:
+    def marginal_init_theta(self, column: pd.Series | None) -> Tensor | None:
         """Give the calibrated marginal start, or ``None`` for no such start.
 
         ``Bernstein`` overrides with its empirical-marginal start; a
@@ -170,13 +175,13 @@ class _ScaledUT(torch.nn.Module):
 
         Parameters
         ----------
-        column : numpy.ndarray | None
+        column : pandas.Series | None
             The node's raw training column. ``None`` asks for the
             data-free start.
         """
         return None
 
-    def calibrate(self, column) -> None:
+    def calibrate(self, column: pd.Series) -> None:
         """Map the ``range_q``/``1 - range_q`` quantiles of ``column`` to the domain.
 
         ``column`` is the node's training column, a ``pandas.Series`` named
@@ -299,7 +304,7 @@ class Bernstein(_ScaledUT):
     def _build(self, theta: Tensor):
         return BernsteinTransform(theta, bound=BOUND)
 
-    def marginal_init_theta(self, column: np.ndarray | None) -> Tensor:
+    def marginal_init_theta(self, column: pd.Series | None) -> Tensor:
         r"""Give the unconstrained Bernstein coefficients of the marginal start.
 
         With ``column`` the control points follow the node's **empirical
@@ -313,7 +318,7 @@ class Bernstein(_ScaledUT):
 
         Parameters
         ----------
-        column : numpy.ndarray | None, optional
+        column : pandas.Series | None, optional
             The node's raw training column. ``None`` gives the linear map,
             which needs no data.
 
@@ -352,7 +357,7 @@ class Bernstein(_ScaledUT):
         theta = np.concatenate([[points[0] + shift], np.log(np.expm1(diffs[1:n]))])
         return torch.as_tensor(theta, dtype=self.xmin.dtype, device=self.xmin.device)
 
-    def _init_control_points(self, column: np.ndarray | None, order: int) -> np.ndarray:
+    def _init_control_points(self, column: pd.Series | None, order: int) -> np.ndarray:
         r"""Give the ``order + 1`` target control points of the marginal start.
 
         $\operatorname{logit}$ of the empirical CDF at the equally spaced domain values
@@ -430,7 +435,7 @@ class OrdinalCutpoints(torch.nn.Module):
         self.levels = levels
         self.n_params = levels - 1
 
-    def calibrate(self, column) -> None:
+    def calibrate(self, column: pd.Series) -> None:
         """Take nothing from the training column: cutpoints need no domain."""
 
     def _bounds(self, theta: Tensor, shift: Tensor, x: Tensor) -> tuple[Tensor, Tensor]:
@@ -501,7 +506,7 @@ class OrdinalCutpoints(torch.nn.Module):
         sl, su = torch.sigmoid(lower), torch.sigmoid(upper)
         return (sl * (1 - sl) - su * (1 - su)) / (su - sl)
 
-    def marginal_init_theta(self, column: np.ndarray) -> Tensor:
+    def marginal_init_theta(self, column: pd.Series) -> Tensor:
         r"""Give the parameters whose marginal matches the class frequencies.
 
         The marginal $P(Y \le k) = \sigma(\vartheta_k)$ of the result matches
@@ -510,7 +515,7 @@ class OrdinalCutpoints(torch.nn.Module):
         $c_k = \operatorname{logit} \hat F(k)$ from the empirical CDF, clamped
         off 0 and 1.
         """
-        counts = np.bincount(column.astype(np.int64), minlength=self.levels)
+        counts = np.bincount(column.to_numpy().astype(np.int64), minlength=self.levels)
         p = counts / counts.sum()
         F = np.clip(np.cumsum(p)[:-1], _CDF_EPS, 1 - _CDF_EPS)
         c = np.log(F) - np.log1p(-F)
@@ -521,15 +526,15 @@ class OrdinalCutpoints(torch.nn.Module):
 class InputTransform(torch.nn.Module):
     """The base of the input transforms: how a network reads a node's column.
 
-    ``fit`` freezes the statistics from the encoded training column once, at
-    the calibration; ``forward`` applies them to a batch. Both get the
+    ``calibrate`` freezes the statistics from the encoded training column
+    once; ``forward`` applies them to a batch. Both get the
     column as ``(n, width)`` in the model dtype. A subclass keeps its
     statistics as buffers, so they ride in the state dict. A transform
     without statistics overrides ``forward`` only.
     """
 
-    def fit(self, column: Tensor) -> None:
-        """Take nothing from the training column."""
+    def calibrate(self, column: Tensor) -> None:
+        """Take nothing from the encoded training column."""
 
 
 class MinMax(InputTransform):
@@ -540,7 +545,7 @@ class MinMax(InputTransform):
         self.register_buffer("lo", torch.zeros(1))
         self.register_buffer("hi", torch.ones(1))
 
-    def fit(self, column: Tensor) -> None:
+    def calibrate(self, column: Tensor) -> None:
         """Freeze the training minimum and maximum."""
         self.lo.copy_(column.min(0).values)
         self.hi.copy_(column.max(0).values)
@@ -558,7 +563,7 @@ class Standardize(InputTransform):
         self.register_buffer("mean", torch.zeros(1))
         self.register_buffer("std", torch.ones(1))
 
-    def fit(self, column: Tensor) -> None:
+    def calibrate(self, column: Tensor) -> None:
         """Freeze the training mean and standard deviation."""
         self.mean.copy_(column.mean(0))
         self.std.copy_(column.std(0))

@@ -182,5 +182,5 @@ def test_a_lone_node_reads_an_ordinal_parent_one_hot_into_its_network():
 
 
 def test_the_ordinal_start_keeps_a_cutpoint_for_an_unseen_top_level():
-    theta = OrdinalCutpoints(4).marginal_init_theta(np.array([0, 1, 1, 2]))
+    theta = OrdinalCutpoints(4).marginal_init_theta(pd.Series([0, 1, 1, 2]))
     assert theta.shape == (3,)

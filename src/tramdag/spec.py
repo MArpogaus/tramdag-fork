@@ -94,14 +94,31 @@ def _format_option(value: object) -> object:
     return value
 
 
+def _format_options(options: dict) -> dict:
+    """Give a wire ``options`` mapping, JSON- and YAML-safe.
+
+    Every list and tuple becomes a ``list`` and every module-level class or
+    function becomes its import path, at any depth, so an option that holds
+    other options, such as ``net_kwargs``, writes the same way.
+    """
+
+    def walk(value: object) -> object:
+        if isinstance(value, dict):
+            return {k: walk(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [walk(v) for v in value]
+        return _format_option(value)
+
+    return {k: walk(v) for k, v in options.items()}
+
+
 def _serialize_node(node: NodeSpec) -> dict:
     """Give one node's wire entry: its class and its constructor keywords.
 
     A class of this module writes its name, any other its import path, as a
-    term does. The terms
-    write their wire form, and a module-level function, such as a source's
-    ``load``, its import path; any other callable serializes through pickle
-    only.
+    term does. The terms write their wire form, and a module-level function,
+    such as a source's ``load``, its import path; any other callable
+    serializes through pickle only.
     """
     cls = type(node)
     options = {k: _format_option(v) for k, v in vars(node).items()}
@@ -116,14 +133,16 @@ def _serialize_term(term: Term) -> dict:
     ``parents`` is the one entry the wire keeps out of ``options``: it is a
     positional argument of every term constructor, and a hand-written spec
     names it that way. A term of this module is written by its name; any
-    other class by its import path, ``module.ClassName``.
+    other class by its import path, ``module.ClassName``. Any other class or
+    function inside an option takes the same import path, so the entry stays
+    JSON- and YAML-safe.
     """
-    options = {k: _format_option(v) for k, v in vars(term).items()}
+    options = dict(vars(term))
     parents = options.pop("parents")
     return {
         "term": _format_class_name(type(term), term.name),
         "parents": list(parents),
-        "options": _convert_sequences(options, list),
+        "options": _format_options(options),
     }
 
 
@@ -284,7 +303,10 @@ def _deserialize_node(
         options["terms"] = terms
     node = cls(**options)
     if strict and (gap := vars(node).keys() - options.keys()):
-        raise ValueError(f"node {name!r}: a network reads it, and it omits {min(gap)}")
+        raise ValueError(
+            f"node {name!r}: strict loading needs every option of a node that a "
+            f"network reads; write {min(gap)!r}"
+        )
     return node
 
 
@@ -374,6 +396,8 @@ def validate_and_sort(spec: dict[str, NodeSpec]) -> list[str]:
         If a parent is unknown, a parent enters through more than one
         edge-owning term, a VC treatment is unsupported, a source breaks a
         rule of the sources, or the graph has a cycle.
+    TypeError
+        If a ``VC`` term's ``propensity`` centers a continuous treatment.
     """
     for name, node in spec.items():
         if not isinstance(node, SourceNode):
@@ -409,8 +433,9 @@ def spec_to_dict(spec: dict[str, NodeSpec]) -> dict:
     object must be defined at module level; one defined in ``__main__`` (a
     script, a notebook cell) loads in the same process only.
 
-    ``net_kwargs`` is written as given. The defaults of ``net`` are not
-    written, so a change of them changes a loaded model.
+    A class inside ``net_kwargs``, such as a ``torch.nn`` activation, takes
+    the same import path. The defaults of ``net`` are not written, so a
+    change of them changes a loaded model.
 
     Parameters
     ----------
@@ -478,7 +503,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
 
 # %% public classes --------------------------------------------------------------------
 class Term(PlainData):
-    """One additive term of a node's transformation; each kind is a subclass.
+    """One additive term of a node's transformation; each term is a subclass.
 
     Terms add: ``I("a") + CS("b")`` is the plain list of the two terms, a
     node's formula. A term is plain data (comparable, hashable,
@@ -534,7 +559,7 @@ class Term(PlainData):
     def __init__(self, *parents: str, net: type | str | None = None, **net_kwargs):
         self.parents = tuple(parents)
         if net is not None:
-            self.net = resolve_name(net, MLP.__module__)
+            self.net = resolve_name(net, "tramdag.networks")
             self.net_kwargs = _convert_sequences(net_kwargs, tuple)
         elif net_kwargs:
             raise TypeError(
@@ -826,8 +851,7 @@ class VaryingCoefficient(Term):
     ValueError
         If ``t`` is also a modifier, or ``penalty`` is negative.
     TypeError
-        If ``propensity`` is neither a string nor None, or ``net`` is no
-        ``nn.Module`` class.
+        If ``propensity`` is neither a string nor None.
     """
 
     name = "VC"
@@ -958,7 +982,8 @@ class ContinuousNode(NodeSpec):
     Raises
     ------
     TypeError
-        If a formula entry is not a term.
+        If a formula entry is not a term, or a ``VC`` term's ``propensity``
+        is neither a string nor None.
     ValueError
         If the formula has more than one intercept term, the intercept is
         not first.
@@ -1043,13 +1068,16 @@ class SourceNode(NodeSpec):
     ----------
     load : callable | str
         ``fn(ids) -> Tensor``, or the import path of such a function
-        ([`resolve_name`][tramdag.utils.resolve_name]): the network input of
-        each row, shape
-        ``(n, ...)``, from the ID column ``ids``, shape ``(n, 1)``, on the
-        CPU in the model dtype. A float output has the model dtype. A
-        module-level function saves as its import path; a ``partial``, such
-        as [`load_npy`][tramdag.sources.load_npy], or another callable saves
-        through pickle only; a lambda cannot be saved.
+        ([`resolve_name`][tramdag.utils.resolve_name]). A bare name resolves
+        in ``tramdag.sources``; it names a loader that takes the IDs alone,
+        so a factory such as [`load_npy`][] has to be called first, in a
+        module-level ``partial``. The function is the network input of
+        each row, shape ``(n, ...)``, from the ID column ``ids``, shape
+        ``(n, 1)``, on the CPU in the model dtype. A float output has the
+        model dtype. A module-level function saves as its import path; a
+        ``partial``, such as [`load_npy`][tramdag.sources.load_npy], or
+        another callable saves through pickle only; a lambda cannot be
+        saved.
 
     Raises
     ------

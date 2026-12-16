@@ -354,14 +354,14 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         """Give the node's side columns, frozen or live.
 
         Training frames carry the side columns as ordinary columns; queries
-        recompute them from the fitted flow (``TermModule._compute_live_side``).
+        recompute them from the fitted flow (``TermModule.compute_live_side``).
         """
         out = {}
         for m in nd._list_term_modules():
             if all(c in values for c in m.side_columns):
                 out.update({c: values[c] for c in m.side_columns})
             else:
-                out.update(m._compute_live_side(self, values, reps, n))
+                out.update(m.compute_live_side(self, values, reps, n))
         return out
 
     def _list_query_columns(self, nd: Node) -> list[str]:
@@ -375,7 +375,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             p
             for m in nd._list_term_modules()
             if m.side_columns
-            for p in m._list_extra_columns(self)
+            for p in m.list_extra_columns(self)
         ]
         return [c for c in dict.fromkeys([*nd.context, *extra]) if c not in nd.parents]
 
@@ -397,8 +397,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nd = self._find_node(node)
         do = do or {}
         self._check_do(do)
-        side = self._list_query_columns(nd)
-        columns = list(nd.parents) + side
+        columns = self._list_input_names([nd])
         for name in do:
             if name not in columns:
                 raise ValueError(

@@ -235,8 +235,7 @@ class ReadoutsMixin:
         dict
             Two keys. ``"baseline"`` is the absorbed constant, a ``(P,)``
             array: the sum of the per-term means. ``P`` is the node's
-            transform-parameter count: ``ut.n_params`` for a continuous
-            node, ``levels - 1`` cutpoint parameters for an ordinal node.
+            transform-parameter count, the ``n_params`` of its likelihood.
             ``"contributions"`` is ``{term_label: (n, P) array}``: each
             term's mean-centered contribution at each row, columns summing
             to about zero over the rows. ``term_label`` is the network's

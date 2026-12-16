@@ -68,7 +68,7 @@ class _Center(InputTransform):
         super().__init__()
         self.register_buffer("mean", torch.zeros(1))
 
-    def fit(self, column):
+    def calibrate(self, column):
         self.mean.copy_(column.mean(0))
 
     def forward(self, x):
@@ -147,7 +147,7 @@ def test_each_node_freezes_its_own_column():
     np.testing.assert_allclose(means, df[["x2", "x1"]].mean(), rtol=1e-6)
 
 
-def test_a_custom_transform_fits_on_the_encoded_training_column():
+def test_a_custom_transform_calibrates_on_the_encoded_training_column():
     df = _frame()
     spec = {
         "x1": ContinuousNode(input_transform=_Center),
@@ -429,7 +429,7 @@ def test_the_wire_form_carries_the_scale_and_strict_loading_needs_it():
     del wire["x2"]["input_transform"]
     assert spec_from_dict(wire, strict=True) == SPEC
     del wire["x1"]["input_transform"]
-    with pytest.raises(ValueError, match=r"node 'x1': a network reads it"):
+    with pytest.raises(ValueError, match=r"node 'x1': strict loading needs"):
         spec_from_dict(wire, strict=True)
 
 

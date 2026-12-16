@@ -206,5 +206,5 @@ def test_strict_spec_loading_needs_input_transform_of_a_network_read_node():
     del d["age"]["input_transform"]
     assert spec_from_dict(d, strict=True)["y"].terms[1] == spec["y"].terms[1]
     d["y"]["terms"][1]["parents"] = ["age"]
-    with pytest.raises(ValueError, match=r"node 'age'.*omits input_transform"):
+    with pytest.raises(ValueError, match=r"node 'age': strict loading needs"):
         spec_from_dict(d, strict=True)

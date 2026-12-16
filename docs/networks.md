@@ -107,8 +107,8 @@ the DAG, such as an image, that a network reads.
   shape `(n, ...)`, for example an image per row, and tramdag moves it to the
   device of the model. A float output must have the dtype of the model.
   Another dtype is for output that is not float: an `EmbeddingBag` reads
-  int64 tokens. tramdag checks the row count and the float dtype, and names
-  the source when `load` returns the wrong kind. `fit_jointly` and every
+  int64 tokens. tramdag checks the row count and the float dtype of what
+  `load` returns. `fit_jointly` and every
   query call `load` once per batch for all the nodes that read the source.
   `fit` calls it once per batch of each reading node. The checkpoint holds
   no data of the source.
@@ -170,12 +170,13 @@ the DAG, such as an image, that a network reads.
   subclass of [`InputTransform`][tramdag.transforms.InputTransform]
   ([model.md](model.md#the-three-knobs)). Each network reader of
   the node sees the same scaled column. An `LS` and the treatment of a `VC`
-  read the raw column. An ordinal node enters one-hot and takes no scale. A
-  source takes no scale: its `load` gives what the network reads.
+  read the raw column. An ordinal node enters one-hot and takes no
+  `input_transform`. A source takes none: its `load` gives what the network
+  reads.
 - **The statistics.** The first fit freezes the statistics from the node's
   own training column, in the node's state dict. The scaling warning names
-  every continuous parent without an `input_transform` that a network reads. It
-  checks no source.
+  every continuous parent without an `input_transform` that a network
+  reads. It checks no source.
 - **A node alone.** A node reads its parents through the `encode_transform`
   of the flow's parent nodes. A lone `Node` has no parent nodes and reads
   its parents through the `encode` of their specs. So `Node.save` refuses
@@ -185,11 +186,12 @@ the DAG, such as an image, that a network reads.
   or call `calibrate` of the parent first.
 - **A custom transform.** A subclass of `InputTransform` gets the encoded
   column, of shape `(n, width)`, in the dtype and on the device of the
-  model. `fit(column)` freezes its statistics from the training column, as
-  buffers; `forward(x)` applies them to a batch. A transform without
-  statistics overrides `forward` only.
-- **Queries.** The scale also runs at query time. So a random augmentation
-  belongs in the network, under `self.training`, not in the scale.
+  model. `calibrate(column)` freezes its statistics from the training
+  column, as buffers; `forward(x)` applies them to a batch. A transform
+  without statistics overrides `forward` only.
+- **Queries.** The `input_transform` also runs at query time. So a random
+  augmentation belongs in the network, under `self.training`, not in the
+  transform.
 - **Saving.** A spec writes the import path of its transform class, so
   define the class at module level.
 

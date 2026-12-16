@@ -17,7 +17,7 @@ graph TD
         modules["modules.py<br/>one nn.Module per term, built from (term, schema):<br/>ShiftModule/InterceptModule hooks,<br/>intercept_module, feat_width;<br/>LinearShiftModule ComplexShiftModule<br/>VaryingCoefficientModule,<br/>SimpleInterceptModule ComplexInterceptModule<br/>AdditiveInterceptModule"]
         networks["networks.py<br/>MLP: the default network<br/>of every networked term,<br/>CNN"]
         transforms["transforms.py<br/>Bernstein/Spline/Affine,<br/>OrdinalCutpoints, ordinal_cutpoints,<br/>MinMax/Standardize, logistic latent"]
-        nodes["nodes.py<br/>Node: intercept + shifts + likelihood,<br/>input transform, encode_transform,<br/>log_prob, sample, abduct,<br/>calibrate, fit, fit_classical,<br/>save/load"]
+        nodes["nodes.py<br/>Node: intercept + shifts + likelihood,<br/>input transform, encode_transform,<br/>calibrate, fit, fit_classical,<br/>save/load"]
         flow["flow.py<br/>CausalFlowDAG: construct, resolve the sources,<br/>calibrate (private), log_prob,<br/>sample/abduct/pmf/density,<br/>save/load; composes the mixins"]
     end
     subgraph functions["behavior by concern"]
@@ -96,8 +96,8 @@ classDiagram
         raw_parents: the parents read outside a network
         _gather_inputs(feats, parents)
         parameter_groups()
-        side_columns, and for a term with any: _check_side_columns,
-            _list_extra_columns(flow), _compute_live_side(...)
+        side_columns, check_side_columns, list_extra_columns(flow),
+            compute_live_side(flow, values, reps, n)
     }
     class ShiftModule {
         __init__(term): sets parents and raw_parents
@@ -171,10 +171,10 @@ treatment of a `VC`.
 - `score_columns(feats, dlds)` gives `{column: (n,) numpy array}`.
 - A side column is a frame column beyond the parents and sources, such as
   the propensity of a centered `VC`. The attribute `side_columns` names
-  them. Only a term with side columns gets the hooks called.
-  `_check_side_columns(node_name, df)` refuses a bad training frame with a
-  `ValueError`. `_compute_live_side` recomputes the columns in a query, from
-  the columns that `_list_extra_columns` names.
+  them. `check_side_columns(node_name, df)` refuses a bad training frame
+  with a `ValueError`. `compute_live_side` recomputes the columns in a
+  query, from the columns that `list_extra_columns` names. The base class
+  holds all three as a no-op, and a term overrides only the ones it needs.
 
 ## Node kinds
 
