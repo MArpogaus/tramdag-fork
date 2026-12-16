@@ -19,7 +19,7 @@ import torch
 from .fitting import map_chunks
 from .modules import VaryingCoefficientModule
 from .scores import CRIT_5PCT, compute_dl_ds, list_default_candidates, sup_bb_pvalue
-from .spec import ContinuousNode, OrdinalNode
+from .spec import OrdinalNode
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
@@ -299,8 +299,10 @@ class ReadoutsMixin:
 
         Use ``drop_first=True`` to get the design a classical reference
         expects (``statsmodels`` ``OrderedModel``, R ``polr``). It drops the
-        level-0 column of each ordinal parent, so the remaining coefficients
-        match ``w[k] - w[0]`` on the flow side.
+        first column of each parent whose encoding has several columns, the
+        level 0 of a one-hot ordinal parent, so the remaining coefficients
+        match ``w[k] - w[0]`` on the flow side. The columns follow the
+        ``LS`` score columns: one per encoding column.
 
         Parameters
         ----------
@@ -309,7 +311,8 @@ class ReadoutsMixin:
         node : str
             Name of the node whose parents are encoded.
         drop_first : bool, optional
-            Drop each ordinal parent's level-0 column, by default ``False``.
+            Drop the first column of each multi-column parent, by default
+            ``False``.
 
         Returns
         -------
@@ -329,7 +332,7 @@ class ReadoutsMixin:
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
             arr = feats[p].cpu().numpy()
-            if isinstance(self.spec[p], ContinuousNode):
+            if arr.shape[1] == 1:
                 cols[p] = arr[:, 0]
             else:
                 for k in range(1 if drop_first else 0, arr.shape[1]):

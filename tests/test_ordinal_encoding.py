@@ -47,6 +47,14 @@ class ThermometerOrdinal(OrdinalNode):
         return (x.view(-1, 1) > steps).to(x.dtype)
 
 
+class Quadratic(ContinuousNode):
+    """A continuous node read as two columns: x and x squared."""
+
+    def encode(self, x):
+        """Give the columns ``x`` and ``x**2``."""
+        return torch.stack([x, x**2], dim=1)
+
+
 # %% public functions ------------------------------------------------------------------
 def test_one_hot_ls_weights_are_identified_only_up_to_a_constant():
     """Three seeds reach the same NLL with weights that differ by a constant.
@@ -150,3 +158,14 @@ def test_a_custom_ordinal_encoding_reaches_ls_networks_and_the_wire_form():
     wire = yaml.safe_load(yaml.dump(spec_to_dict(spec)))
     assert wire["p"]["node"] == "test_ordinal_encoding.ThermometerOrdinal"
     assert spec_from_dict(wire, strict=True) == spec
+
+
+def test_the_design_matrix_names_one_column_per_encoding_column():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"x": rng.normal(size=50)})
+    df["y"] = df["x"] ** 2 + rng.logistic(size=50)
+    spec = {"x": Quadratic(), "y": ContinuousNode(I() + LS("x"))}
+    flow = CausalFlowDAG(spec, seed=0)
+    design = flow.design_matrix(df, "y")
+    assert design.columns.tolist() == ["x[0]", "x[1]"]
+    np.testing.assert_allclose(design["x[1]"], df["x"] ** 2, rtol=1e-6)
