@@ -390,22 +390,6 @@ def test_a_wide_source_legend_does_not_squeeze_a_small_dag():
     plt.close("all")
 
 
-@pytest.mark.parametrize(
-    ("key", "face"), [("ordinal", "ordinal"), ("nope", "source"), (None, "source")]
-)
-def test_a_source_names_its_face(key, face):
-    import matplotlib.pyplot as plt
-
-    spec = {"k": SourceNode(_identity, key), "y": ContinuousNode(CS("k", net=_Net))}
-    ax = plot_dag(spec)
-    patch = ax.patches[list(_layout_names(spec)).index("k")]
-    assert patch.get_facecolor() == mpl.colors.to_rgba(
-        STYLES["light"]["node_face"][face]
-    )
-    assert "given" in {t.get_text() for t in ax.texts}
-    plt.close("all")
-
-
 @pytest.mark.parametrize("backend", ["svg", "pdf"])
 def test_plot_dag_draws_on_a_vector_backend(backend):
     """A new figure measures its legend on a backend without an Agg canvas."""

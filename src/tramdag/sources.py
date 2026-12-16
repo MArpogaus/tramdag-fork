@@ -107,11 +107,6 @@ class SourceNode:
         module-level function saves as its import path; a ``partial``, such
         as [`load_npy`][tramdag.sources.load_npy], or another callable saves
         through pickle only; a lambda cannot be saved.
-    style : str | None, optional
-        The key of the face in the ``node_face`` mapping of a
-        [`plot_dag`][tramdag.plots.plot_dag] style. ``None``, the default,
-        or a key that the style does not hold, draws the face of all
-        sources.
 
     Raises
     ------
@@ -129,18 +124,15 @@ class SourceNode:
     kind = "source"
     terms = ()
 
-    def __init__(self, load: Callable[[Tensor], Tensor], style: str | None = None):
+    def __init__(self, load: Callable[[Tensor], Tensor]):
         if not callable(load):
             raise TypeError(f"SourceNode(load=) takes a callable fn(ids), got {load!r}")
         self.load = load
-        self.style = style
 
     def __eq__(self, other):
-        """Compare the class, the loader and the style."""
-        return (
-            type(self) is type(other)
-            and _identify(self.load) == _identify(other.load)
-            and self.style == other.style
+        """Compare the class and the loader."""
+        return type(self) is type(other) and _identify(self.load) == _identify(
+            other.load
         )
 
     def __hash__(self):

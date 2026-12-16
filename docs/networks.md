@@ -119,9 +119,7 @@ the DAG, such as an image, that a network reads.
   and reads its data at each call, so it pickles small. Bind the options
   with `functools.partial`. A path or text column needs such a loader, which
   maps the IDs into a corpus. Define the function at module level in an
-  importable module, so that a checkpoint loads in another process. The
-  keyword `style` of `SourceNode` names a face key of
-  [`plot_dag`][tramdag.plots.plot_dag].
+  importable module, so that a checkpoint loads in another process.
 - **Every frame.** A fit frame and every query frame carry the source
   columns; a missing one raises a `KeyError` that names it.
   `sample(sources=df)` draws one row per row of `df`.
@@ -129,7 +127,7 @@ the DAG, such as an image, that a network reads.
   with `+`. Two shift terms with the same key raise. A name holds no `.`,
   because a module name cannot.
 - **Checkpoints and YAML.** A spec writes a source as
-  `{"kind": "source", "load": <loader>, "style": <key>}`. A module-level
+  `{"kind": "source", "load": <loader>}`. A module-level
   function writes its import path, so a spec with such a loader has a YAML
   form. A `partial`, such as the loader of `load_npy`, or another callable
   serializes through pickle only, so the spec has a checkpoint but no YAML

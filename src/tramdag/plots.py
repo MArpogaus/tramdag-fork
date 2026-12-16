@@ -110,11 +110,8 @@ def _format_kind_label(node: NodeSpec) -> str:
 
 
 def _pick_node_face(node, st: dict) -> str:
-    """Give the face of a node's kind; a source may name its own key in ``style``."""
-    faces = st["node_face"]
-    if node.kind == "source":
-        return faces.get(node.style, faces["source"])
-    return faces[node.kind]
+    """Give the face of a node's kind."""
+    return st["node_face"][node.kind]
 
 
 def _place_nodes(

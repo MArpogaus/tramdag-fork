@@ -114,7 +114,7 @@ def _format_class_name(cls: type, name: str) -> str:
 
 
 def _serialize_source(node: SourceNode) -> dict:
-    """Give one source's wire entry: its loader and its plot style.
+    """Give one source's wire entry: its loader.
 
     A module-level function writes its import path; any other callable stays
     as it is and serializes through pickle only.
@@ -122,7 +122,7 @@ def _serialize_source(node: SourceNode) -> dict:
     load = node.load
     if inspect.isfunction(load) and load.__qualname__ == load.__name__ != "<lambda>":
         load = _format_import_path(load)
-    return {"kind": node.kind, "load": load, "style": node.style}
+    return {"kind": node.kind, "load": load}
 
 
 def _serialize_term(term: Term) -> dict:
@@ -325,8 +325,8 @@ def _deserialize_node(
     raise ValueError(f"node {name!r}: unknown kind {entry['kind']!r}")
 
 
-def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
-    """Rebuild one source; ``strict`` refuses an omitted option.
+def _deserialize_source(entry: dict) -> SourceNode:
+    """Rebuild one source.
 
     A ``load`` path names a function by the rules of [`_import_name`][], with
     ``tramdag.sources`` for a bare name.
@@ -334,10 +334,7 @@ def _deserialize_source(name: str, entry: dict, strict: bool) -> SourceNode:
     options = {k: v for k, v in entry.items() if k != "kind"}
     if isinstance(options.get("load"), str):
         options["load"] = _import_name("tramdag.sources", options["load"])
-    source = SourceNode(**options)
-    if strict and (gap := vars(source).keys() - options.keys()):
-        raise ValueError(f"node {name!r}: the source omits option {min(gap)!r}")
-    return source
+    return SourceNode(**options)
 
 
 # %% public functions ------------------------------------------------------------------
@@ -505,8 +502,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     strict : bool, optional
         Refuse an entry that omits an option that shapes its term, see
         [`acting_options`][tramdag.spec.Term.acting_options], a continuous
-        entry that a network reads and that omits ``input_scale``, or an
-        option of a source's ``__init__``. Default False.
+        entry that a network reads and that omits ``input_scale``. Default
+        False.
 
     Returns
     -------
@@ -519,8 +516,8 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
         If a term's checks refuse the entry, or ``strict`` finds an omitted
         option.
     TypeError
-        If the entry names a class that is no term or source, or the class
-        does not take the options the entry names.
+        If the entry names a class that is no term, a source ``load`` that
+        is not callable, or options that the class does not take.
     """
     terms = {
         name: [
@@ -532,7 +529,7 @@ def spec_from_dict(d: dict, *, strict: bool = False) -> dict[str, NodeSpec]:
     }
     read = {p for ts in terms.values() for t in ts for p in t.network_parents}
     return {
-        name: _deserialize_source(name, entry, strict)
+        name: _deserialize_source(entry)
         if entry["kind"] == "source"
         else _deserialize_node(name, entry, terms[name], strict and name in read)
         for name, entry in d.items()

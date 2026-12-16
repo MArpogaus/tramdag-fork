@@ -642,7 +642,7 @@ def test_a_source_spec_round_trips(tmp_path):
     form; a ``partial`` such as ``load_npy`` serializes through pickle only.
     """
     spec = {
-        "s": SourceNode(_column, style="ordinal"),
+        "s": SourceNode(_column),
         "c": SourceNode(load_npy(tmp_path / "images.npy")),
         "x": ContinuousNode(),
         "y": ContinuousNode(I("s", net=_CatMLP) + CS("x", "c", net=_CatMLP)),
@@ -651,10 +651,8 @@ def test_a_source_spec_round_trips(tmp_path):
     assert wire["s"] == {
         "kind": "source",
         "load": "test_sources._column",
-        "style": "ordinal",
     }
     assert wire["c"]["load"].args == (str(tmp_path / "images.npy"),)
-    assert wire["c"]["style"] is None
     assert spec_from_dict(wire, strict=True) == spec
     assert copy.deepcopy(spec) == spec
     assert pickle.loads(pickle.dumps(spec)) == spec
@@ -681,16 +679,6 @@ def test_a_partial_with_tuple_arguments_survives_a_checkpoint(tmp_path):
     flow = CausalFlowDAG(spec, seed=0)
     flow.save(tmp_path / "m.pt")
     assert CausalFlowDAG.load(tmp_path / "m.pt").spec == flow.spec
-
-
-def test_strict_loading_refuses_a_source_that_omits_its_style():
-    wire = spec_to_dict(
-        {"c": SourceNode(_column), "y": ContinuousNode(CS("c", net=_CtxLinear))}
-    )
-    del wire["c"]["style"]
-    assert spec_from_dict(wire)["c"] == SourceNode(_column)
-    with pytest.raises(ValueError, match=r"node 'c': the source omits option 'style'"):
-        spec_from_dict(wire, strict=True)
 
 
 def test_a_lambda_loader_cannot_be_saved(tmp_path):
