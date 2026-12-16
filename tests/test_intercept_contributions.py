@@ -68,7 +68,7 @@ def test_shapes_and_parents():
     flow = _additive_ci_flow()
     df = _data(n=123)
     res = flow.intercept_contributions(df, "x3")
-    P = flow.nodes["x3"].ut.n_params
+    P = flow.nodes["x3"].likelihood.n_params
     assert res["baseline"].shape == (P,)
     for contrib in res["contributions"].values():
         assert contrib.shape == (123, P)

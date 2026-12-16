@@ -28,6 +28,7 @@ from zuko.transforms import (
 __all__ = [
     "AffineUT",
     "BernsteinUT",
+    "OrdinalCutpoints",
     "SplineUT",
     "logistic_icdf",
     "logistic_log_prob",
@@ -378,6 +379,45 @@ class _ScaledUT(torch.nn.Module):
         """
         return None
 
+    def calibrate(self, column) -> None:
+        """Map the ``range_q``/``1 - range_q`` quantiles of ``column`` to the domain.
+
+        ``column`` is the node's training column, a ``pandas.Series`` named
+        after the node.
+
+        Raises
+        ------
+        ValueError
+            If the two quantiles coincide.
+        """
+        q = column.quantile([self.range_q, 1.0 - self.range_q])
+        if q.iloc[1] <= q.iloc[0]:
+            raise ValueError(
+                f"node {column.name!r}: the {self.range_q:.0%} and "
+                f"{1 - self.range_q:.0%} quantiles coincide at {q.iloc[0]}. "
+                "A continuous node needs a spread of values; a level index "
+                "needs OrdinalNode()."
+            )
+        self.set_range(q.iloc[0], q.iloc[1])
+
+    def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
+        """Give ``log p(x)`` per row: a logistic latent through the transform."""
+        z0, ladj = self.forward(theta, x)
+        return logistic_log_prob(z0 + shift) + ladj
+
+    def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:
+        """Push the latent ``u`` forward to an observed value."""
+        return self.inverse(theta, u - shift)
+
+    def abduct(self, theta: Tensor, shift: Tensor, x: Tensor, generator=None) -> Tensor:
+        """Give the exact latent of ``x``; ``generator`` is unused."""
+        return self.forward(theta, x)[0] + shift
+
+    def dl_ds(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
+        r"""Give $\partial \ell_i / \partial s_i$ per row (`docs/scores.md`)."""
+        z0, _ = self.forward(theta, x)
+        return 1.0 - 2.0 * torch.sigmoid(z0 + shift)
+
     def set_range(self, xmin: float, xmax: float) -> None:
         """Set the data range that maps onto the pre-scaled domain.
 
@@ -570,3 +610,48 @@ class AffineUT(_ScaledUT):
 
     def _build(self, theta: Tensor):
         return MonotonicAffineTransform(theta[..., 0], theta[..., 1])
+
+
+class OrdinalCutpoints(torch.nn.Module):
+    """The likelihood of an ordinal node: increasing cutpoints of a logistic latent.
+
+    It has the members of the continuous transforms that a node calls:
+    ``n_params``, ``calibrate``, ``log_prob``, ``sample``, ``abduct``,
+    ``dl_ds`` and ``marginal_init_theta``. It holds no state.
+
+    Parameters
+    ----------
+    levels : int
+        Number of ordered classes.
+    """
+
+    def __init__(self, levels: int):
+        super().__init__()
+        self.levels = levels
+        self.n_params = levels - 1
+
+    def calibrate(self, column) -> None:
+        """Take nothing from the training column: cutpoints need no domain."""
+
+    def log_prob(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
+        """Give ``log P(x)`` per row, in log space."""
+        return ordinal_log_prob(theta, shift, x)
+
+    def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:
+        """Give the level of the latent ``u``."""
+        return ordinal_sample(theta, shift, u)
+
+    def abduct(self, theta: Tensor, shift: Tensor, x: Tensor, generator=None) -> Tensor:
+        """Draw the latent of ``x`` from the truncated logistic."""
+        return ordinal_abduct(theta, shift, x, generator=generator)
+
+    def dl_ds(self, theta: Tensor, shift: Tensor, x: Tensor) -> Tensor:
+        r"""Give $\partial \ell_i / \partial s_i$ per row (`docs/scores.md`)."""
+        lower, upper = ordinal_bounds(theta, shift, x)
+        sl, su = torch.sigmoid(lower), torch.sigmoid(upper)
+        return (sl * (1 - sl) - su * (1 - su)) / (su - sl)
+
+    def marginal_init_theta(self, column: np.ndarray) -> Tensor:
+        """Give the cutpoints of the empirical class log-odds of ``column``."""
+        counts = np.bincount(column.astype(np.int64), minlength=self.levels)
+        return ordinal_marginal_init_theta(counts)

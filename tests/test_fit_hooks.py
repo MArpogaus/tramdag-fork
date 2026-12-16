@@ -334,7 +334,7 @@ def test_validation_split_takes_the_tail(ls_chain):
     flow.fit(df, epochs=2, validation_split=0.25, batch_size=50, seed=0)
     assert len(flow.history["val"]) == 2
     head = df.iloc[:150]
-    lo = float(flow.nodes["x1"].ut.xmin)
+    lo = float(flow.nodes["x1"].likelihood.xmin)
     assert lo == pytest.approx(head["x1"].quantile(0.05), abs=1e-6)
     with pytest.raises(ValueError, match="not both"):
         flow.fit(df, epochs=1, validation_data=df, validation_split=0.5)

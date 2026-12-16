@@ -229,7 +229,10 @@ def test_affine_zero_theta_is_the_logistic_density():
     flow._calibrate(df)
     with torch.no_grad():
         flow.nodes["x"].intercept.theta.zero_()
-    xmin, xmax = (float(v) for v in (flow.nodes["x"].ut.xmin, flow.nodes["x"].ut.xmax))
+    xmin, xmax = (
+        float(v)
+        for v in (flow.nodes["x"].likelihood.xmin, flow.nodes["x"].likelihood.xmax)
+    )
     z = (df["x"].to_numpy() - xmin) / (xmax - xmin) * 2 * BOUND - BOUND
     expected = logistic_log_prob(torch.tensor(z, dtype=torch.float32))
     expected = expected + np.log(2 * BOUND / (xmax - xmin))
@@ -248,7 +251,7 @@ def test_range_q_option_sets_the_domain():
         {"x": ContinuousNode(I(transform_kwargs={"range_q": 0.0}))}, seed=0
     )
     flow._calibrate(df)
-    ut = flow.nodes["x"].ut
+    ut = flow.nodes["x"].likelihood
     assert (float(ut.xmin), float(ut.xmax)) == pytest.approx((-4.0, 6.0))
     d = spec_from_dict(spec_to_dict(flow.spec))
     assert d["x"].terms[0] == flow.spec["x"].terms[0]

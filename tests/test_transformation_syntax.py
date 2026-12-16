@@ -266,7 +266,7 @@ def test_transform_arguments_apply_without_naming_the_transform():
     assert node.transform == "bernstein"
     assert node.transform_kwargs == {"n_coeffs": 40}
     flow = CausalFlowDAG({"x": node}, seed=0)
-    assert flow.nodes["x"].ut.n_params == 40
+    assert flow.nodes["x"].likelihood.n_params == 40
 
 
 def test_a_source_node_is_canonical_too():

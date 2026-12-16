@@ -38,6 +38,7 @@ from .modules import (
 )
 from .networks import MLP
 from .sources import SourceNode
+from .transforms import OrdinalCutpoints, make_univariate_transform
 
 # %% global variables ------------------------------------------------------------------
 __all__ = [
@@ -1065,6 +1066,10 @@ class ContinuousNode(NodeSpec):
         """The keyword arguments of the transform, as the intercept holds them."""
         return self.terms[0].transform_kwargs
 
+    def make_likelihood(self) -> nn.Module:
+        """Build the node's likelihood: its monotone transform."""
+        return make_univariate_transform(self.transform, **self.transform_kwargs)
+
     def __repr__(self):
         """Show the terms, the transform and the input scale."""
         return (
@@ -1108,6 +1113,10 @@ class OrdinalNode(NodeSpec):
                 "I(transform=...) is for continuous nodes. An ordinal node's "
                 "intercept is the cutpoint vector, it has no transform to choose."
             )
+
+    def make_likelihood(self) -> nn.Module:
+        """Build the node's likelihood: the cutpoints of its levels."""
+        return OrdinalCutpoints(self.levels)
 
     def __repr__(self):
         """Show the levels and the terms."""

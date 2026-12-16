@@ -18,8 +18,6 @@ import math
 
 import torch
 
-from .transforms import ordinal_bounds
-
 # %% global variables ------------------------------------------------------------------
 __all__ = ["sup_bb_pvalue"]
 
@@ -37,12 +35,7 @@ def compute_dl_ds(nd, values: dict, reps: dict, x: torch.Tensor) -> torch.Tensor
     The forms are in the scores guide (`docs/scores.md`).
     """
     theta, shift = nd.theta_shift(values, reps, x.shape[0])
-    if nd.kind == "continuous":
-        z0, _ = nd.ut.forward(theta, x)
-        return 1.0 - 2.0 * torch.sigmoid(z0 + shift)
-    lower, upper = ordinal_bounds(theta, shift, x)
-    sl, su = torch.sigmoid(lower), torch.sigmoid(upper)
-    return (sl * (1 - sl) - su * (1 - su)) / (su - sl)
+    return nd.likelihood.dl_ds(theta, shift, x)
 
 
 def list_default_candidates(flow, node: str, t: str) -> list[str]:

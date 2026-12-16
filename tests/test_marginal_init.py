@@ -89,7 +89,7 @@ def test_marginal_init_only_touches_simple_intercepts():
     assert not torch.allclose(flow.nodes["y"].intercept.theta.detach(), root_y_before)
     np.testing.assert_allclose(
         flow.nodes["x1"].intercept.theta.detach().numpy(),
-        flow.nodes["x1"].ut.marginal_init_theta(df["x1"].to_numpy()).numpy(),
+        flow.nodes["x1"].likelihood.marginal_init_theta(df["x1"].to_numpy()).numpy(),
         atol=1e-6,
     )
     for k, v in flow.nodes["x2"].intercept.state_dict().items():
@@ -110,7 +110,7 @@ def test_calibrate_sets_the_marginal_start_when_asked():
     flow._calibrate(df, marginal_init=True)
     np.testing.assert_allclose(
         flow.nodes["x1"].intercept.theta.detach().numpy(),
-        flow.nodes["x1"].ut.marginal_init_theta(df["x1"].to_numpy()).numpy(),
+        flow.nodes["x1"].likelihood.marginal_init_theta(df["x1"].to_numpy()).numpy(),
         atol=1e-6,
     )
 
@@ -128,7 +128,7 @@ def test_fit_forwards_the_flag_and_defaults_to_the_zero_start():
     on.fit(df, epochs=1, batch_size=400, learning_rate=0.0, marginal_init=True)
     np.testing.assert_allclose(
         on.nodes["x1"].intercept.theta.detach().numpy(),
-        on.nodes["x1"].ut.marginal_init_theta(df["x1"].to_numpy()).numpy(),
+        on.nodes["x1"].likelihood.marginal_init_theta(df["x1"].to_numpy()).numpy(),
         atol=1e-6,
     )
 
@@ -199,7 +199,7 @@ def test_bernstein_marginal_init_follows_the_empirical_marginal():
         df = pd.DataFrame({"x": column})
         flow = CausalFlowDAG({"x": ContinuousNode()}, seed=0)
         flow._calibrate(df)
-        linear = flow.nodes["x"].ut.marginal_init_theta(None)
+        linear = flow.nodes["x"].likelihood.marginal_init_theta(None)
         flow.nodes["x"].intercept.marginal_start(linear)
         nll_linear = float(sum(flow.nll(df).values()))
 

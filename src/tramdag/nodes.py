@@ -48,14 +48,6 @@ from .spec import (
     spec_from_dict,
     spec_to_dict,
 )
-from .transforms import (
-    logistic_log_prob,
-    make_univariate_transform,
-    ordinal_abduct,
-    ordinal_log_prob,
-    ordinal_marginal_init_theta,
-    ordinal_sample,
-)
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["Node"]
@@ -353,14 +345,8 @@ class Node(nn.Module):
             terms = node_spec.terms
             self.parents = tuple(node_parents(node_spec))
             self.schema = {p: schema[p] for p in self.parents}
-            if node_spec.kind == "continuous":
-                self.ut = make_univariate_transform(
-                    node_spec.transform, **node_spec.transform_kwargs
-                )
-                n_params = self.ut.n_params
-            else:
-                self.ut = None
-                n_params = node_spec.levels - 1
+            self.likelihood = node_spec.make_likelihood()
+            n_params = self.likelihood.n_params
             self.entry = schema_entry(node_spec)
             scale = node_spec.input_scale
             self.input_scale = None if scale is None else _InputScale(scale)
@@ -557,20 +543,11 @@ class Node(nn.Module):
                 UserWarning,
                 stacklevel=stacklevel,
             )
-        if self.ut is not None:
-            q = train_df[self.name].quantile([self.ut.range_q, 1.0 - self.ut.range_q])
-            if q.iloc[1] <= q.iloc[0]:
-                raise ValueError(
-                    f"node {self.name!r}: the {self.ut.range_q:.0%} and "
-                    f"{1 - self.ut.range_q:.0%} quantiles coincide at {q.iloc[0]}. "
-                    "A continuous node needs a spread of values; a level index "
-                    "needs OrdinalNode()."
-                )
-            self.ut.set_range(q.iloc[0], q.iloc[1])
+        self.likelihood.calibrate(train_df[self.name])
         if self.input_scale is not None:
             self._freeze_input_scale(train_df[[self.name]])
         if marginal_init:
-            theta = self.marginal_theta(train_df[self.name].to_numpy())
+            theta = self.likelihood.marginal_init_theta(train_df[self.name].to_numpy())
             if theta is not None:
                 self.intercept.marginal_start(theta)
         self.calibrated.fill_(True)
@@ -595,35 +572,15 @@ class Node(nn.Module):
         through ``row_log_prob``. ``CausalFlowDAG.log_prob`` sums these terms
         over the nodes per data-frame row and gives a numpy array.
         """
-        if self.kind == "continuous":
-            u0, ladj = self.ut.forward(theta, x)
-            return logistic_log_prob(u0 + shift) + ladj
-        return ordinal_log_prob(theta, shift, x)
+        return self.likelihood.log_prob(theta, shift, x)
 
     def sample(self, theta: Tensor, shift: Tensor, u: Tensor) -> Tensor:
         """Push the latent ``u`` forward to an observed value."""
-        if self.kind == "continuous":
-            return self.ut.inverse(theta, u - shift)
-        return ordinal_sample(theta, shift, u)
+        return self.likelihood.sample(theta, shift, u)
 
     def abduct(self, theta: Tensor, shift: Tensor, x: Tensor, generator=None) -> Tensor:
         """Recover the latent: exact (continuous) or truncated-sampled (ordinal)."""
-        if self.kind == "continuous":
-            u0, _ = self.ut.forward(theta, x)
-            return u0 + shift
-        return ordinal_abduct(theta, shift, x, generator=generator)
-
-    def marginal_theta(self, column: np.ndarray):
-        r"""Give the node's marginal-start $\vartheta$, or ``None`` when there is none.
-
-        Ordinal: the empirical class log-odds. Continuous: the transform's own
-        marginal start over the same column (``None`` for spline/affine,
-        nothing to set). Only a free intercept applies it.
-        """
-        if self.kind == "ordinal":
-            counts = np.bincount(column.astype(np.int64), minlength=self.entry)
-            return ordinal_marginal_init_theta(counts)
-        return self.ut.marginal_init_theta(column)
+        return self.likelihood.abduct(theta, shift, x, generator=generator)
 
     def theta_shift(
         self, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
