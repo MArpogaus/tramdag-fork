@@ -11,7 +11,6 @@ read-outs read ``kind``, ``parents``, ``context``, ``shifts``, ``intercept``,
 from __future__ import annotations
 
 import copy
-import io
 import pickle
 import time
 import warnings
@@ -191,9 +190,9 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     """Save ``payload`` plus a ``meta`` block with ``torch.save``.
 
     ``meta`` holds the tramdag version, the save time and the device. The
-    payload pickles in memory, goes to a file next to ``path`` and then
-    replaces ``path``, so a failed save leaves the file at ``path`` as it
-    was.
+    payload goes to a file next to ``path``, which then replaces ``path``,
+    so a failed save leaves the file at ``path`` as it was. A symbolic link
+    at ``path`` gets its target replaced.
 
     Raises
     ------
@@ -204,26 +203,23 @@ def write_checkpoint(path: str | Path, payload: dict, device) -> None:
     """
     from . import __version__
 
-    path = Path(path)
+    path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = {
         "tramdag_version": __version__,
         "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "device": str(device),
     }
-    buffer = io.BytesIO()
+    staging = path.with_name(f".{path.name}.tmp")
     try:
-        torch.save(payload | {"meta": meta}, buffer)
+        torch.save(payload | {"meta": meta}, staging)
+        staging.replace(path)
     except (pickle.PicklingError, AttributeError) as err:
         raise ValueError(
             "the spec does not serialize: a callable input_scale or source "
             "load must be picklable, a module-level function, a partial of one "
             "or an instance of a module-level class; define it at module level"
         ) from err
-    staging = path.with_name(f".{path.name}.tmp")
-    try:
-        staging.write_bytes(buffer.getvalue())
-        staging.replace(path)
     finally:
         staging.unlink(missing_ok=True)
 
