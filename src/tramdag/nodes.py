@@ -251,8 +251,6 @@ class Node(nn.Module):
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
     context : tuple[str, ...]
         The sources that the node's terms read, in term order.
-    entry : str | int
-        The node's schema entry: ``"continuous"`` or its level count.
     parent_nodes : dict[str, Node]
         The parent nodes by name, which the flow sets. Each gives the network
         input of its own column ([`encode_transform`][]). A lone node
