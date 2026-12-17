@@ -1,0 +1,14 @@
+tab/fit 43aefc94543f
+tab/fit/vals 56a0e2bdf3e3
+tab/fit/lp -2438.580322265625
+tab/fit/sample 80.0143010020256
+src/fit 43c8123d3b10
+src/fit/vals f3e51f843abe
+src/fit/lp -1531.535400390625
+tab/fit_jointly 43aefc94543f
+tab/fit_jointly/vals 56a0e2bdf3e3
+tab/fit_jointly/lp -2438.580322265625
+tab/fit_jointly/sample 80.0143010020256
+src/fit_jointly 43c8123d3b10
+src/fit_jointly/vals f3e51f843abe
+src/fit_jointly/lp -1531.535400390625

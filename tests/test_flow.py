@@ -273,7 +273,7 @@ def test_shift_curve_matches_the_manual_composition(ls_chain):
     nd = flow.nodes["x2"]
     with torch.no_grad():
         cs = nd.shifts["x1"]
-        manual = cs({"x1": x}).numpy().ravel()
+        manual = cs({"x1": x}, len(x)).numpy().ravel()
     assert np.allclose(flow.shift_curve("x2", "x1", grid), manual)
     with pytest.raises(KeyError, match="available"):
         flow.shift_curve("x2", "nope", grid)
@@ -376,7 +376,7 @@ def test_zero_shift_networks_zeroes_only_the_cs_output_layers(init):
     df = pd.DataFrame({"x0": [-1.0, 0.5, 2.0], "x1": [0.3, -2.0, 1.0]})
     x2 = zeroed.nodes["x2"]
     values = x2.tensorize(df, ["x0", "x1"])
-    _, shift = x2.theta_shift(values, zeroed._encode_transform(values, ["x0", "x1"]), 3)
+    _, shift = x2(x2.inputs(values), 3)
     assert torch.equal(shift, torch.zeros(3))
 
 
@@ -425,7 +425,7 @@ def test_a_seeded_node_starts_as_in_its_seeded_flow():
         "y": OrdinalNode(3, CI("x") + CS("z") + VC("x", t="t")),
     }
     flow = CausalFlowDAG(spec, seed=5)
-    node = Node("y", spec["y"], flow._build_schema("y"), seed=5)
+    node = Node("y", spec["y"], spec, seed=5)
     want = flow.nodes["y"].state_dict()
     assert all(torch.equal(v, want[k]) for k, v in node.state_dict().items())
 

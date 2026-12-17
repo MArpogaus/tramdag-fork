@@ -30,11 +30,12 @@ from torch.utils.data import DataLoader
 
 from .callbacks import Callback
 from .modules import VaryingCoefficientModule
+from .spec import encode
 
 if TYPE_CHECKING:
     from .flow import CausalFlowDAG
     from .nodes import Node
-    from .spec import SourceNode
+    from .spec import NodeSpec, SourceNode
 
 
 # %% global variables ------------------------------------------------------------------
@@ -90,6 +91,13 @@ def _load_batch(
     return idx, loads
 
 
+def _split_kinds(nodes: list) -> tuple[dict, dict]:
+    """Give the tabular kinds and the sources that the nodes read, each once."""
+    kinds = {c: k for nd in nodes for c, k in nd.kinds.items()}
+    tabular = {c: k for c, k in kinds.items() if k.tabular}
+    return tabular, {c: k for c, k in kinds.items() if not k.tabular}
+
+
 def _make_batch_loader(
     values: dict[str, Tensor],
     sources: dict[str, SourceNode],
@@ -126,7 +134,7 @@ def _make_batch_loader(
 def _take_step(
     nodes: list,
     batch: dict[str, Tensor],
-    reps: dict[str, Tensor],
+    x: dict[str, Tensor],
     opt: torch.optim.Optimizer,
     penalized: list,
     n: int,
@@ -135,7 +143,7 @@ def _take_step(
 
     The loss is the sum of the nodes' mean NLLs plus each penalty over ``n``.
     """
-    nlls = {nd.name: -nd.row_log_prob(batch, reps).mean() for nd in nodes}
+    nlls = {nd.name: -nd.row_log_prob(batch, x).mean() for nd in nodes}
     loss = sum(nlls.values())
     for m in penalized:
         loss = loss + m.regularizer() / n
@@ -148,7 +156,7 @@ def _take_step(
 def _fit_epoch(
     nodes: list,
     values: dict[str, Tensor],
-    readers: dict[str, Callable[[Tensor], Tensor]],
+    kinds: dict[str, NodeSpec],
     loader: DataLoader,
     opt: torch.optim.Optimizer,
     penalized: list,
@@ -157,22 +165,24 @@ def _fit_epoch(
 
     The loss of a step is the sum of the nodes' mean NLLs, so one node is
     ``Node.fit`` and all nodes are ``fit_jointly``. Each batch takes its rows
-    of every column, the network input of each reader's column and, from
-    ``loader``, the load of each source, once for all nodes. The mean runs
-    over the rows stepped on, not over ``n``: the loader leaves out a
-    one-row batch. The penalty joins the loss but not the history.
+    of every column, the ``encode`` of each tabular column in ``kinds``, the
+    side columns and, from ``loader``, the load of each source, once for all
+    nodes. The mean runs over the rows stepped on, not over ``n``: the
+    loader leaves out a one-row batch. The penalty joins the loss but not
+    the history.
     """
     column = values[nodes[0].name]
     n = len(column)
+    side = [c for nd in nodes for c in nd.side_columns]
     acc = dict.fromkeys([nd.name for nd in nodes], 0.0)
     trained = 0
     for idx, loaded in loader:
         idx = idx.to(column.device)
         trained += len(idx)
         batch = {k: v[idx] for k, v in values.items()}
-        reps = assemble_inputs(batch, readers)
-        reps |= {k: v.to(column.device) for k, v in loaded.items()}
-        nlls = _take_step(nodes, batch, reps, opt, penalized, n)
+        x = encode(kinds, batch) | {c: batch[c] for c in side if c in batch}
+        x |= {k: v.to(column.device) for k, v in loaded.items()}
+        nlls = _take_step(nodes, batch, x, opt, penalized, n)
         for k, v in nlls.items():
             acc[k] += float(v.detach()) * len(idx)
     if trained == 0:
@@ -290,18 +300,6 @@ def seeded(seed: int | None, name: str):
         yield
 
 
-def assemble_inputs(
-    values: dict[str, Tensor], readers: dict[str, Callable[[Tensor], Tensor]]
-) -> dict[str, Tensor]:
-    """Give the network inputs of a batch, once per column.
-
-    Each reader gives the network input of its column, for example
-    [`Node.encode_transform`][tramdag.nodes.Node.encode_transform] or the
-    ``encode`` of a source.
-    """
-    return {k: fn(values[k]) for k, fn in readers.items()}
-
-
 def map_chunks(
     fn: Callable[[dict[str, Tensor], int], object],
     values: dict[str, Tensor],
@@ -385,20 +383,16 @@ def train_loop(
     """Run the epoch loop of ``Node.fit`` (one node) and ``fit_jointly`` (all).
 
     ``target`` is what the callbacks hook: the node or the flow; ``label``
-    names it in the progress line. The nodes' readers and sources give the
-    network inputs of each batch ([`assemble_inputs`][]), each column once
-    for all nodes. The sources load in ``num_workers`` processes, through a
-    ``DataLoader`` over the batches of the seeded shuffle. ``validate`` gives
-    the validation NLL per node, or None without validation. Each node's
-    history gets its own entries. ``seed`` seeds the minibatch shuffle and,
-    through ``seeded``, torch's global stream for the loop, keyed
-    ``fit/<label>``.
+    names it in the progress line. Each batch encodes every column through
+    the kinds that the nodes read, each column once for all nodes. The
+    sources load in ``num_workers`` processes, through a ``DataLoader`` over
+    the batches of the seeded shuffle. ``validate`` gives the validation NLL
+    per node, or None without validation. Each node's history gets its own
+    entries. ``seed`` seeds the minibatch shuffle and, through ``seeded``,
+    torch's global stream for the loop, keyed ``fit/<label>``.
     """
     callbacks = list(callbacks)
-    readers, sources = {}, {}
-    for nd in nodes:
-        readers |= nd._map_parent_encode_transforms()
-        sources |= nd.context
+    tabular, sources = _split_kinds(nodes)
     loader = _make_batch_loader(values, sources, batch_size, seed, num_workers)
     with seeded(seed, f"fit/{label}"):
         penalized = _list_penalized_modules(nodes)
@@ -408,7 +402,7 @@ def train_loop(
             cb.on_fit_begin(target, opt)
         for epoch in range(1, epochs + 1):
             target.train()
-            train = _fit_epoch(nodes, values, readers, loader, opt, penalized)
+            train = _fit_epoch(nodes, values, tabular, loader, opt, penalized)
             target.eval()
             val = validate()
             _record_history(nodes, train, val)
@@ -430,7 +424,7 @@ def train_loop(
         for cb in callbacks:
             cb.on_fit_end(target, opt)
         for nd in nodes:
-            nd._finalize_shifts(values)
+            nd.finalize_shifts(values)
         target.eval()
 
 
@@ -785,7 +779,7 @@ class FitMixin:
         later = (
             []
             if validation_data is None
-            else [n for n in self.order if self.nodes[n]._list_side_columns()]
+            else [n for n in self.order if self.nodes[n].side_columns]
         )
         self._fit_nodes(train_df, {n: jobs[n] for n in jobs if n not in later}, n_jobs)
         for name in later:
@@ -803,7 +797,7 @@ class FitMixin:
         if validation_data is not None:
             self._tensorize(validation_data)
         for nd in self.nodes.values():
-            nd._check_side_columns(train_df)
+            nd.check_side_columns(train_df)
 
     def _fit_nodes(self, train_df: pd.DataFrame, jobs: dict, n_jobs: int) -> None:
         """Run ``Node.fit`` for each job, serially or in forked workers.
@@ -835,14 +829,13 @@ class FitMixin:
         The live values run in chunks of ``batch_size`` rows.
         """
         nd = self.nodes[name]
-        cols = self._list_input_names([nd])
 
-        def compute_chunk(chunk: dict, reps: dict, m: int) -> dict[str, Tensor]:
-            live = self._gather_side_columns(nd, chunk, reps, m)
-            return {c: live[c] for c in nd._list_side_columns()}
+        def compute_chunk(chunk: dict, x: dict, m: int) -> dict[str, Tensor]:
+            live = self._inputs(nd, x, m)
+            return {c: live[c] for c in nd.side_columns}
 
-        values = self._tensorize(df, cols)
-        live = self._map_rows(compute_chunk, values, cols, batch_size)
+        values = self._tensorize(df, self._list_query_columns([nd]))
+        live = self._map_rows(compute_chunk, values, [nd], batch_size, len(df))
         return df.assign(**{c: v.cpu().numpy() for c, v in live.items()})
 
     def fit_jointly(
@@ -924,7 +917,7 @@ class FitMixin:
         self._check_frames(train_df, validation_data)
         self._calibrate(train_df, marginal_init=marginal_init, stacklevel=4)
         nodes = [self.nodes[name] for name in self.order]
-        side = [c for nd in nodes for c in nd._list_side_columns()]
+        side = [c for nd in nodes for c in nd.side_columns]
         values = self._tensorize(
             train_df, [*self.order, *self.sources, *dict.fromkeys(side)]
         )

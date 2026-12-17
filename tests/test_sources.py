@@ -42,8 +42,8 @@ from tramdag import (
     plot_marginals,
 )
 from tramdag.fitting import _make_batch_loader
-from tramdag.modules import ShiftModule
-from tramdag.spec import Term, spec_from_dict, spec_to_dict, validate_and_sort
+from tramdag.modules import TermModule
+from tramdag.spec import Term, encode, spec_from_dict, spec_to_dict, validate_and_sort
 
 # %% global variables ------------------------------------------------------------------
 CALLS = []
@@ -421,7 +421,7 @@ def test_a_missing_source_column_raises_by_name():
     with pytest.raises(KeyError, match=lacks):
         flow.sample(sources=df.drop(columns="c"))
     assert flow.sources == {"c": SourceNode(_column)}
-    assert list(flow.nodes["y"].context) == ["c"]
+    assert list(flow.nodes["y"].sources) == ["c"]
 
 
 def test_do_on_a_source_raises_with_the_sources_hint():
@@ -478,8 +478,8 @@ def test_a_scaled_parent_reaches_the_network_next_to_a_source():
     df = _frame(40)
     spec = {
         "c": SourceNode(_column),
-        "x": ContinuousNode(input_transform="MinMax"),
-        "y": ContinuousNode(CS("x", "c", net=_Echo)),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CS("x", "c", net=_Echo, input_transform="MinMax")),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=1, batch_size=40, seed=0)
@@ -767,7 +767,7 @@ def test_sources_reach_the_net_in_the_order_written():
     flow = CausalFlowDAG(spec, seed=0)
     shift = flow.nodes["y"].shifts["c2+c1"]
     feats = _tensors(df[["c1", "c2"]], ["c1", "c2"])
-    got = shift(flow._encode_transform(feats, ["c1", "c2"]))
+    got = shift(encode(flow.spec, feats), len(df))
     np.testing.assert_array_equal(got, feats["c2"] + 10 * feats["c1"])
 
 
@@ -784,15 +784,15 @@ def test_a_scaled_parent_and_the_source_reach_the_net_in_term_order():
     )
     spec = {
         "c": SourceNode(_square),
-        "x": ContinuousNode(input_transform="MinMax"),
-        "y": ContinuousNode(CS("c", "x", net=_Echo)),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(CS("c", "x", net=_Echo, input_transform="MinMax")),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow._calibrate(df)
     node = flow.nodes["y"]
     shift = node.shifts["x+c"]
     feats = _tensors(df, ["x", "c"])
-    shift(node.term_inputs(shift, feats, flow._encode_transform(feats, ["x", "c"])))
+    shift(node.inputs(feats), len(df))
     x, c = shift.net.seen
     xv, cv = feats["x"], feats["c"]
     np.testing.assert_allclose(x[:, 0], (xv - xv.min()) / (xv.max() - xv.min()))
@@ -809,16 +809,12 @@ class _ReadsSource(Term):
     net = MLP
 
 
-class _BareShift(ShiftModule):
+class _BareShift(TermModule):
     """Give a zero shift for a custom term that reads a source."""
 
-    def __init__(self, term, schema):
-        super().__init__(term)
-        self.context = term.context
-
-    def forward(self, feats):
+    def forward(self, x, n):
         """Give zeros, one per row."""
-        return torch.zeros(len(next(iter(feats.values()))))
+        return torch.zeros(n)
 
 
 class _TokenNet(nn.Module):
@@ -888,3 +884,25 @@ class _Echo(nn.Module):
     def forward(self, x, c):
         self.seen = (x, c)
         return self.fc(c.reshape(len(x), -1)[:, :1]) * 0
+
+
+def test_a_query_loads_no_source_that_its_nodes_do_not_read():
+    CALLS.clear()
+    spec = {
+        "c": SourceNode(_count),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(_frame())
+    flow.log_prob(_frame(), nodes=["x"])
+    assert CALLS == []
+    flow.log_prob(_frame(), nodes=["y"])
+    assert CALLS == [300]
+
+
+def test_a_network_that_reads_only_sources_gets_an_empty_input_of_the_model():
+    spec = {"c": SourceNode(_column), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    flow = CausalFlowDAG(spec, seed=0).double()
+    x = flow.nodes["y"].shifts["c"].net_input.tabular({}, 3)
+    assert (x.shape, x.dtype) == ((3, 0), torch.float64)

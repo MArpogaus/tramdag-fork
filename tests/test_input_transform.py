@@ -1,9 +1,10 @@
-"""``ContinuousNode(input_transform=)``: how the networks of the children read a node.
+"""``input_transform=`` on a network term: how one network reads its inputs.
 
-Only the networks (complex intercept, complex shift, VC modifiers) see the
-scaled column; a linear shift and a VC treatment stay raw, so their weights
-keep their units. Named scales freeze their statistics from the node's own
-encoded training column at calibration, never from the batch.
+Only the networks (complex intercept, complex shift, VC modifiers) take a
+transform, over their whole tabular input; a linear shift and a VC treatment
+stay raw, so their weights keep their units. Named scales freeze their
+statistics column by column from the network's training input at
+calibration, never from the batch.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -12,15 +13,15 @@ import pandas as pd
 import pytest
 import torch
 
-from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, OrdinalNode
-from tramdag.spec import spec_from_dict, spec_to_dict
-from tramdag.transforms import InputTransform, MinMax
+from tramdag import CI, CS, LS, VC, CausalFlowDAG, ContinuousNode, Node, OrdinalNode
+from tramdag.spec import encode, spec_from_dict, spec_to_dict
+from tramdag.transforms import InputTransform, MinMax, Standardize
 
 # %% global variables ------------------------------------------------------------------
 SPEC = {
-    "x1": ContinuousNode(input_transform="MinMax"),
-    "x2": ContinuousNode(CI("x1", units=[4])),
-    "x3": ContinuousNode(CS("x1", units=[4]) + LS("x2")),
+    "x1": ContinuousNode(),
+    "x2": ContinuousNode(CI("x1", units=[4], input_transform="MinMax")),
+    "x3": ContinuousNode(CS("x1", units=[4], input_transform="MinMax") + LS("x2")),
 }
 
 
@@ -64,9 +65,9 @@ class _Halve(InputTransform):
 
 
 class _Center(InputTransform):
-    def __init__(self):
-        super().__init__()
-        self.register_buffer("mean", torch.zeros(1))
+    def __init__(self, width):
+        super().__init__(width)
+        self.register_buffer("mean", torch.zeros(width))
 
     def calibrate(self, column):
         self.mean.copy_(column.mean(0))
@@ -75,10 +76,41 @@ class _Center(InputTransform):
         return x - self.mean
 
 
+class _MixedScale(InputTransform):
+    """MinMax on the first and the last column, Standardize on the middle one."""
+
+    def __init__(self, width):
+        super().__init__(width)
+        self.outer = MinMax(2)
+        self.middle = Standardize(1)
+
+    def calibrate(self, x):
+        self.outer.calibrate(x[:, [0, 2]])
+        self.middle.calibrate(x[:, [1]])
+
+    def forward(self, x):
+        outer = self.outer(x[:, [0, 2]])
+        return torch.cat([outer[:, :1], self.middle(x[:, [1]]), outer[:, 1:]], dim=1)
+
+
+class _RawFirst(InputTransform):
+    """Keep the first column raw and MinMax the second."""
+
+    def __init__(self, width):
+        super().__init__(width)
+        self.second = MinMax(1)
+
+    def calibrate(self, x):
+        self.second.calibrate(x[:, 1:])
+
+    def forward(self, x):
+        return torch.cat([x[:, :1], self.second(x[:, 1:])], dim=1)
+
+
 # %% public functions ------------------------------------------------------------------
 def test_an_unknown_input_transform_name_raises():
     with pytest.raises(AttributeError, match="has no attribute 'zscale'"):
-        ContinuousNode(input_transform="zscale")
+        CS("x", input_transform="zscale")
 
 
 def test_an_ordinal_node_takes_no_input_transform():
@@ -90,27 +122,26 @@ def test_net_inputs_span_unit_interval_after_first_fit():
     df = _frame()
     flow = CausalFlowDAG(SPEC, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
-    values = _tensors(df)
-    feats = flow._encode_transform(values, list(df))
+    feats = encode(flow.spec, _tensors(df))
     for module in (flow.nodes["x2"].intercept, flow.nodes["x3"].shifts["x1"]):
-        scaled, _ = module._gather_inputs(feats, ("x1",))
+        scaled = module.net_input(feats, len(df))[0]
         assert torch.allclose(scaled.min(0).values, torch.zeros(scaled.shape[1]))
         assert torch.allclose(scaled.max(0).values, torch.ones(scaled.shape[1]))
     flow.fit(df + 10.0, epochs=1, batch_size=100, seed=0)
-    lo = float(flow.nodes["x1"].input_transform.lo[0])
+    lo = float(flow.nodes["x2"].intercept.net_input.input_transform.lo[0])
     assert lo == pytest.approx(df["x1"].min())
 
 
 def test_standardize_freezes_train_mean_and_std():
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform="Standardize"),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform="Standardize")),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
     x = torch.tensor(df["x1"].to_numpy(), dtype=torch.float32)
-    z = flow.nodes["x1"].encode_transform(x)
+    z = flow.nodes["x2"].intercept.net_input({"x1": x.view(-1, 1)}, len(x))[0]
     expected = (x - x.mean()) / x.std(correction=1)
     assert torch.allclose(z.ravel(), expected, atol=1e-5)
 
@@ -119,13 +150,13 @@ def test_standardize_freezes_train_mean_and_std():
 def test_a_float64_flow_freezes_float64_statistics(scale):
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform=scale),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=scale)),
     }
     flow = CausalFlowDAG(spec, seed=0).double()
     flow._calibrate(df)
     x1 = df["x1"].to_numpy()
-    tr = flow.nodes["x1"].input_transform
+    tr = flow.nodes["x2"].intercept.net_input.input_transform
     if scale == "Standardize":
         np.testing.assert_allclose(tr.mean.item(), x1.mean(), rtol=1e-14, atol=0)
         np.testing.assert_allclose(tr.std.item(), x1.std(ddof=1), rtol=1e-14, atol=0)
@@ -134,29 +165,29 @@ def test_a_float64_flow_freezes_float64_statistics(scale):
         assert (tr.lo.item(), tr.hi.item()) == (x1.min(), x1.max())
 
 
-def test_each_node_freezes_its_own_column():
+def test_each_column_freezes_its_own_statistics():
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform="Standardize"),
-        "x2": ContinuousNode(input_transform="Standardize"),
-        "x3": ContinuousNode(CS("x2", "x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(CS("x2", "x1", units=[4], input_transform="Standardize")),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow._calibrate(df)
-    means = [flow.nodes[c].input_transform.mean.item() for c in ("x2", "x1")]
+    means = flow.nodes["x3"].shifts["x2+x1"].net_input.input_transform.mean.tolist()
     np.testing.assert_allclose(means, df[["x2", "x1"]].mean(), rtol=1e-6)
 
 
 def test_a_custom_transform_calibrates_on_the_encoded_training_column():
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform=_Center),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=_Center)),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
     batch = torch.tensor([1.0, 2.0, 3.0])
-    got = flow.nodes["x1"].encode_transform(batch)
+    got = flow.nodes["x2"].intercept.net_input({"x1": batch.view(-1, 1)}, 3)[0]
     mean = float(torch.tensor(df["x1"].to_numpy(), dtype=torch.float32).mean())
     assert torch.allclose(got, batch.view(-1, 1) - mean, atol=1e-6)
 
@@ -168,8 +199,8 @@ def test_save_rejects_a_local_class_and_accepts_a_module_class(tmp_path):
 
     df = _frame()
     lam = {
-        "x1": ContinuousNode(input_transform=Local),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=Local)),
     }
     flow = CausalFlowDAG(lam, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
@@ -177,8 +208,8 @@ def test_save_rejects_a_local_class_and_accepts_a_module_class(tmp_path):
         flow.save(tmp_path / "no.pt")
 
     ok = {
-        "x1": ContinuousNode(input_transform=_Halve),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=_Halve)),
     }
     flow = CausalFlowDAG(ok, seed=0)
     flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
@@ -198,8 +229,8 @@ def test_save_load_keeps_option_and_calibration(tmp_path):
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     flow.save(tmp_path / "flow.pt")
     loaded = CausalFlowDAG.load(tmp_path / "flow.pt")
-    assert isinstance(loaded.nodes["x1"].input_transform, MinMax)
-    assert loaded.spec["x1"].input_transform is MinMax
+    assert isinstance(loaded.nodes["x2"].intercept.net_input.input_transform, MinMax)
+    assert loaded.spec["x2"].terms[0].input_transform is MinMax
     u = pd.DataFrame(np.random.default_rng(1).logistic(size=(20, 3)), columns=SPEC)
     pd.testing.assert_frame_equal(
         flow.sample(20, u=u, do={"x1": 9.0}), loaded.sample(20, u=u, do={"x1": 9.0})
@@ -213,10 +244,9 @@ def test_mixed_node_scales_only_its_network():
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     nd = flow.nodes["x3"]
     values = _tensors(df)
-    feats = flow._encode_transform(values, list(df))
     grid = df["x1"].to_numpy()
     with torch.no_grad():
-        _, shift = nd.theta_shift(values, feats, len(df))
+        _, shift = nd(nd.inputs(values), len(df))
     cs = flow.shift_curve("x3", "x1", grid)
     ls = float(flow.ls_coefficients()["x3"]["x2"][0]) * df["x2"].to_numpy()
     np.testing.assert_allclose(shift.numpy(), cs + ls, atol=1e-5)
@@ -224,7 +254,7 @@ def test_mixed_node_scales_only_its_network():
 
 def test_one_parent_reads_raw_in_ls_and_scaled_in_a_vc_head():
     """``LS("x") + VC("x", t="t")``: the LS weight multiplies the raw ``x``,
-    the VC head reads ``x`` through the scale of its node.
+    the VC head reads ``x`` through the scale of its term.
     """
     rng = np.random.default_rng(3)
     n = 200
@@ -232,21 +262,25 @@ def test_one_parent_reads_raw_in_ls_and_scaled_in_a_vc_head():
     t = rng.integers(0, 2, n)
     df = pd.DataFrame({"x": x, "t": t, "y": 0.1 * x + t + rng.normal(size=n)})
     spec = {
-        "x": ContinuousNode(input_transform="MinMax"),
+        "x": ContinuousNode(),
         "t": OrdinalNode(2),
-        "y": ContinuousNode(LS("x") + VC("x", t="t", units=[4])),
+        "y": ContinuousNode(
+            LS("x") + VC("x", t="t", units=[4], input_transform="MinMax")
+        ),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     nd = flow.nodes["y"]
     values = _tensors(df)
     with torch.no_grad():
-        _, shift = nd.theta_shift(values, flow._encode_transform(values, ["x", "t"]), n)
+        _, shift = nd(nd.inputs(values), n)
     w = float(flow.ls_coefficients()["y"]["x"][0])
     beta = flow.varying_coefficients(df, "y")
     xs = (x - x.min()) / (x.max() - x.min())
+    vc = nd.shifts["t"]
     with torch.no_grad():
-        head = nd.shifts["t"].beta(torch.tensor(xs, dtype=torch.float32)[:, None], n)
+        net = vc.net(torch.tensor(xs, dtype=torch.float32)[:, None]).squeeze(-1)
+        head = vc.beta0 + net - vc.center
     np.testing.assert_allclose(beta, head.numpy(), atol=1e-6)
     np.testing.assert_allclose(shift.numpy(), w * x + beta * t, rtol=1e-5, atol=1e-4)
 
@@ -261,23 +295,23 @@ def test_read_outs_use_the_scaled_inputs():
         {"x1": x1, "x2": x2, "t": t, "y": x1 - x2 + t * x1 + rng.normal(size=n)}
     )
     spec = {
-        "x1": ContinuousNode(input_transform="MinMax"),
-        "x2": ContinuousNode(input_transform="MinMax"),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
         "t": OrdinalNode(2, LS("x1")),
         "y": ContinuousNode(
-            CI("x1", "x2", units=[4], allow_interaction=False)
-            + VC("x1", t="t", units=[4])
+            CI("x1", "x2", units=[4], allow_interaction=False, input_transform="MinMax")
+            + VC("x1", t="t", units=[4], input_transform="MinMax")
         ),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
     nd = flow.nodes["y"]
-    feats = flow._encode_transform(_tensors(df), list(df))
+    feats = encode(flow.spec, _tensors(df))
     with torch.no_grad():
         vc = nd.shifts["t"]
-        beta = vc.beta(vc._gather_inputs(feats, ("x1",))[0], len(df))
+        beta = vc.beta(feats, len(df))
         parts = flow.intercept_contributions(df, "y")
-        raw = nd.intercept.nets[0](nd.intercept._gather_inputs(feats, ("x1",))[0])
+        raw = nd.intercept.nets[0](*nd.intercept.net_inputs[0](feats, len(df)))
     np.testing.assert_allclose(flow.varying_coefficients(df, "y"), beta.numpy().ravel())
     np.testing.assert_allclose(
         parts["contributions"]["x1"], (raw - raw.mean(0)).numpy(), atol=1e-6
@@ -293,8 +327,7 @@ def test_ordinal_parent_passes_through_one_hot():
     flow = CausalFlowDAG(spec, seed=0)
     flow.fit(df, epochs=1, batch_size=4, seed=0)
     values = _tensors(df)
-    feats = flow._encode_transform(values, ["k"])
-    x, _ = flow.nodes["y"].shifts["k"]._gather_inputs(feats, ("k",))
+    x = flow.nodes["y"].shifts["k"].net_input(encode(flow.spec, values), len(df))[0]
     assert torch.equal(x, torch.nn.functional.one_hot(values["k"].long(), 3).float())
 
 
@@ -345,48 +378,49 @@ def test_unscaled_warning_points_at_the_user_call(entry):
 def test_calibrate_is_silent_with_a_scale_or_a_small_parent(recwarn):
     big = _age_frame(True)
     spec = {
-        "age": ContinuousNode(input_transform="Standardize"),
-        "y": ContinuousNode(CS("age", units=[4])),
+        "age": ContinuousNode(),
+        "y": ContinuousNode(CS("age", units=[4], input_transform="Standardize")),
     }
     CausalFlowDAG(spec, seed=0)._calibrate(big)
-    spec["age"] = ContinuousNode()
+    spec["y"] = ContinuousNode(CS("age", units=[4]))
     CausalFlowDAG(spec, seed=0)._calibrate(_age_frame(False))
     spec["y"] = ContinuousNode(LS("age"))
     CausalFlowDAG(spec, seed=0)._calibrate(big)
     assert not [w for w in recwarn if "input_transform" in str(w.message)]
 
 
-def test_each_parent_enters_a_joint_network_as_its_node_scales_it():
-    """A joint network reads each parent through the scale of its node; a
-    parent without a scale stays raw.
+def test_a_custom_transform_scales_each_column_of_a_joint_network_its_own_way():
+    """One transform over the joint input of a network can scale each column
+    its own way; a column it leaves alone stays raw.
     """
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform="MinMax"),
-        "x2": ContinuousNode(input_transform="Standardize"),
-        "x3": ContinuousNode(input_transform="MinMax"),
-        "y": ContinuousNode(CS("x1", "x2", "x3", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(),
+        "x3": ContinuousNode(),
+        "y": ContinuousNode(
+            CS("x1", "x2", "x3", units=[4], input_transform=_MixedScale)
+        ),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow._calibrate(df.assign(y=0.0 + df["x1"]))
+    scale = flow.nodes["y"].shifts["x1+x2+x3"].net_input.input_transform
     cols = torch.tensor(df[["x1", "x3"]].to_numpy(), dtype=torch.float32)
-    lo = torch.cat([flow.nodes[c].input_transform.lo for c in ("x1", "x3")])
-    hi = torch.cat([flow.nodes[c].input_transform.hi for c in ("x1", "x3")])
+    lo, hi = scale.outer.lo, scale.outer.hi
     assert torch.equal(lo, cols.min(0).values)
     assert torch.equal(hi, cols.max(0).values)
     x2 = torch.tensor(df[["x2"]].to_numpy(), dtype=torch.float32)
-    assert torch.equal(flow.nodes["x2"].input_transform.mean, x2.mean(0))
+    assert torch.equal(scale.middle.mean, x2.mean(0))
 
     spec = {
         "x1": ContinuousNode(),
-        "x2": ContinuousNode(input_transform="MinMax"),
-        "y": ContinuousNode(CS("x1", "x2")),
+        "x2": ContinuousNode(),
+        "y": ContinuousNode(CS("x1", "x2", input_transform=_RawFirst)),
     }
     flow = CausalFlowDAG(spec, seed=0)
     flow._calibrate(df.assign(y=0.0 + df["x1"]))
     values = _tensors(df)
-    feats = flow._encode_transform(values, ["x1", "x2"])
-    x, _ = flow.nodes["y"].shifts["x1+x2"]._gather_inputs(feats, ("x1", "x2"))
+    x = flow.nodes["y"].shifts["x1+x2"].net_input(encode(flow.spec, values), len(df))[0]
     assert torch.equal(x[:, 0], values["x1"])
     assert not torch.equal(x[:, 1], values["x2"])
 
@@ -403,64 +437,50 @@ def test_an_ordinal_parent_keeps_the_scaling_warning_of_a_continuous_one():
         flow._calibrate(df)
 
 
-def test_node_save_refuses_a_node_with_a_scaled_parent(tmp_path):
+def test_a_lone_node_saves_and_loads_the_scale_of_its_network(tmp_path):
     df = _frame()
     flow = CausalFlowDAG(SPEC, seed=0)
     flow.fit(df, epochs=1, batch_size=100, seed=0)
-    with pytest.raises(ValueError, match=r"node 'x2' reads \['x1'\]"):
-        flow.nodes["x2"].save(tmp_path / "x2.pt")
-    flow.nodes["x1"].save(tmp_path / "x1.pt")
+    flow.nodes["x2"].save(tmp_path / "x2.pt")
+    loaded = Node.load(tmp_path / "x2.pt")
+    want = flow.nodes["x2"].intercept.net_input.input_transform
+    got = loaded.intercept.net_input.input_transform
+    assert (float(got.lo[0]), float(got.hi[0])) == (
+        float(want.lo[0]),
+        float(want.hi[0]),
+    )
+    assert loaded.nll(df) == pytest.approx(flow.nodes["x2"].nll(df), rel=1e-6)
 
 
-def test_a_node_refuses_a_parent_scale_that_no_fit_froze():
+def test_a_lone_node_freezes_the_scale_of_its_own_network():
     df = _frame()
     flow = CausalFlowDAG(SPEC, seed=0)
-    with pytest.raises(ValueError, match=r"node 'x2' reads the parent\(s\) \['x1'\]"):
-        flow.nodes["x2"].fit(df, epochs=1, batch_size=100)
-    flow.nodes["x1"].calibrate(df)
     flow.nodes["x2"].fit(df, epochs=1, batch_size=100)
+    lo = float(flow.nodes["x2"].intercept.net_input.input_transform.lo[0])
+    assert lo == pytest.approx(df["x1"].min())
+    assert not bool(flow.nodes["x1"].calibrated)
 
 
 def test_the_wire_form_carries_the_scale_and_strict_loading_needs_it():
     wire = spec_to_dict(SPEC)
-    assert wire["x1"]["input_transform"] == "tramdag.transforms.MinMax"
-    assert wire["x2"]["input_transform"] is None
+    ci = wire["x2"]["terms"][0]["options"]
+    assert ci["input_transform"] == "tramdag.transforms.MinMax"
+    assert "input_transform" not in wire["x1"]["terms"][0]["options"]
+    assert "input_transform" not in wire["x3"]["terms"][2]["options"]
     assert spec_from_dict(wire, strict=True) == SPEC
-    del wire["x2"]["input_transform"]
-    assert spec_from_dict(wire, strict=True) == SPEC
-    del wire["x1"]["input_transform"]
-    with pytest.raises(ValueError, match=r"node 'x1': strict loading needs"):
+    del ci["input_transform"]
+    assert spec_from_dict(wire)["x2"].terms[0].input_transform is None
+    with pytest.raises(
+        ValueError, match=r"node 'x2': .* omits option 'input_transform'"
+    ):
         spec_from_dict(wire, strict=True)
-
-
-def test_a_parent_that_only_an_ls_reads_runs_no_scale():
-    """The LS reads its parent raw, so the scale of the parent never runs."""
-    calls = []
-
-    class Counting(InputTransform):
-        def forward(self, x):
-            calls.append(len(x))
-            return x
-
-    df = _frame()
-    spec = {
-        "x1": ContinuousNode(input_transform=Counting),
-        "x2": ContinuousNode(LS("x1")),
-    }
-    flow = CausalFlowDAG(spec, seed=0)
-    flow.fit(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
-    flow.fit_jointly(df[["x1", "x2"]], epochs=1, batch_size=100, seed=0)
-    flow.fit_classical(df[["x1", "x2"]])
-    flow.log_prob(df)
-    flow.sample(5, seed=0)
-    assert calls == []
 
 
 def test_a_parent_that_only_an_ls_reads_needs_no_frozen_scale(tmp_path):
     """The guards of calibration and save look at the network parents only."""
     df = _frame()
     spec = {
-        "x1": ContinuousNode(input_transform="Standardize"),
+        "x1": ContinuousNode(),
         "x2": ContinuousNode(LS("x1")),
     }
     flow = CausalFlowDAG(spec, seed=0)
@@ -470,9 +490,22 @@ def test_a_parent_that_only_an_ls_reads_needs_no_frozen_scale(tmp_path):
 
 def test_a_module_level_input_transform_writes_its_import_path():
     spec = {
-        "x1": ContinuousNode(input_transform=_Halve),
-        "x2": ContinuousNode(CS("x1", units=(4,))),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CS("x1", units=(4,), input_transform=_Halve)),
     }
     wire = spec_to_dict(spec)
-    assert wire["x1"]["input_transform"] == "test_input_transform._Halve"
+    assert wire["x2"]["terms"][1]["options"]["input_transform"] == (
+        "test_input_transform._Halve"
+    )
     assert spec_from_dict(wire, strict=True) == spec
+
+
+@pytest.mark.parametrize("scale", ["MinMax", "Standardize"])
+def test_a_constant_network_column_refuses_a_scale(scale):
+    """A constant column gives a scale no spread; calibration says what to do."""
+    df = _frame().assign(x1=2.0)
+    node = Node("x2", ContinuousNode(CS("x1", input_transform=scale)), SPEC)
+    with pytest.raises(
+        ValueError, match=r"column\(s\) \[0\].*constant.*input_transform"
+    ):
+        node.calibrate(df)

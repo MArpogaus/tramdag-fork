@@ -1,10 +1,11 @@
 """The node model: one TRAM regression per variable, alone or in a flow.
 
-`Node` bundles a variable's intercept (transform parameters), monotone
-transform and shift modules, and fits itself; `CausalFlowDAG` holds one per
-node and the DAG lives in which parents each node reads. ``scores.py`` and the
-read-outs read ``node_spec``, ``parents``, ``context``, ``shifts``,
-``intercept``, ``likelihood``, ``term_inputs`` and ``theta_shift`` by name.
+[`Node`][tramdag.nodes.Node] bundles a variable's likelihood, intercept and
+shift modules, and fits itself. It reads its inputs through the kinds of what
+it reads, so a lone node and a node in a flow run the same code.
+``CausalFlowDAG`` holds one node per variable, and the DAG lives in which
+parents each node reads. The shared helpers (``tensorize``, the column checks
+and the checkpoint writer) serve both the node and the flow.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -26,7 +27,6 @@ from torch import Tensor, nn
 from .callbacks import Callback
 from .fitting import (
     DECREMENT_TOL,
-    assemble_inputs,
     check_learning_rate,
     compute_newton_step,
     make_optimizer,
@@ -37,52 +37,51 @@ from .fitting import (
     split_validation,
     train_loop,
 )
-from .modules import LinearShiftModule, TermModule, VaryingCoefficientModule
+from .modules import LinearShiftModule, NetInput, TermModule, VaryingCoefficientModule
 from .spec import (
     ContinuousNode,
     Intercept,
     LinearShift,
     NodeSpec,
     OrdinalNode,
-    SourceNode,
+    encode,
     node_parents,
     spec_from_dict,
     spec_to_dict,
 )
+from .transforms import InputTransform
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["Node"]
 
 UNSCALED_LIMIT = 10.0
 
-_PARENT_MODEL = ("terms", "input_transform")
-
 
 # %% private functions -----------------------------------------------------------------
-def _find_untransformed_parents(node: Node, train_df: pd.DataFrame) -> list[str]:
+def _find_unscaled_parents(node: Node, df: pd.DataFrame) -> list[str]:
     """List the continuous parents a network reads raw while far from unit scale.
 
-    A network term reads its parents (a ``VC`` its modifiers) through their
-    nodes' ``encode_transform``. A continuous parent is listed when no
-    ``input_transform`` scales it and its training column has a magnitude
-    above ``UNSCALED_LIMIT``. A lone node has no parent nodes, so it lists every
-    such parent.
+    A parent is listed when a network of the node reads it without an
+    ``input_transform`` and its training column has a magnitude above
+    ``UNSCALED_LIMIT``.
     """
-    transformed = node._map_transformed_parents()
     names = [
-        p
-        for p in node.network_parents
-        if isinstance(node.schema[p], ContinuousNode) and p not in transformed
+        c
+        for m in node.modules()
+        if isinstance(m, NetInput) and type(m.input_transform) is InputTransform
+        for c in m.columns
+        if isinstance(node.kinds[c], ContinuousNode)
     ]
-    return [p for p in names if np.abs(train_df[p].to_numpy()).max() > UNSCALED_LIMIT]
+    names = list(dict.fromkeys(names))
+    return [p for p in names if np.abs(df[p].to_numpy()).max() > UNSCALED_LIMIT]
 
 
-def _read_numeric_column(df: pd.DataFrame, c: str, context) -> np.ndarray:
+def _read_numeric_column(df: pd.DataFrame, c: str, ids: bool) -> np.ndarray:
     """Give the column ``c`` as a float64 array, or name it when it is not numeric."""
     try:
         return np.ascontiguousarray(df[c].to_numpy(dtype=float))
     except (TypeError, ValueError) as err:
-        hint = "; give each row one fixed integer ID" if c in context else ""
+        hint = "; give each row one fixed integer ID" if ids else ""
         raise ValueError(f"column {c!r} is not numeric: {err}{hint}") from err
 
 
@@ -132,11 +131,11 @@ def check_level_values(name: str, values, levels: int) -> None:
 
 
 def tensorize(
-    df: pd.DataFrame, cols, specs: dict[str, NodeSpec], dtype, device
+    df: pd.DataFrame, cols, kinds: dict[str, NodeSpec], dtype, device
 ) -> dict[str, Tensor]:
     """DataFrame columns -> one ``(n,)`` tensor each, in ``dtype`` on ``device``.
 
-    ``specs`` gives the spec of each column that has one. An ordinal column
+    ``kinds`` gives the kind of each column that has one. An ordinal column
     is checked to hold level indices first, any other column to hold finite
     values. A source column must hold non-negative integers that ``dtype``
     holds exactly, such as image IDs.
@@ -151,17 +150,17 @@ def tensorize(
         non-integer value, or an integer that ``dtype`` cannot hold.
     """
     check_columns(df, cols)
-    levels = {c: s.levels for c, s in specs.items() if isinstance(s, OrdinalNode)}
-    context = [c for c, s in specs.items() if isinstance(s, SourceNode)]
     out = {}
     for c in cols:
-        values = _read_numeric_column(df, c, context)
-        if c in levels:
-            check_level_values(c, values, levels[c])
+        kind = kinds.get(c)
+        ids = kind is not None and not kind.tabular
+        values = _read_numeric_column(df, c, ids)
+        if isinstance(kind, OrdinalNode):
+            check_level_values(c, values, kind.levels)
         elif not np.isfinite(values).all():
             raise ValueError(f"column {c!r} holds nan or inf values")
         out[c] = torch.tensor(values, dtype=dtype, device=device)
-        if c in context:
+        if ids:
             _check_exact_ids(c, values, out[c])
     return out
 
@@ -210,28 +209,28 @@ class Node(nn.Module):
 
     It is an intercept plus additive shift terms. The intercept produces the
     transform parameters $\vartheta$. The shift terms add up on the latent
-    scale. The node kind lives in the spec: its ``encode`` gives the tensor
-    of the node's values, and its ``make_likelihood`` builds the
-    ``likelihood`` module that the flow's readouts score and sample
-    through. The rest of the package checks the spec class to check,
-    convert or display values.
+    scale. The node kind lives in the spec: its ``make_likelihood`` builds
+    the ``likelihood`` module that the node and the flow score and sample
+    through. The node reads each parent and source through the ``encode``
+    of its kind in ``kinds``, so it holds no kind branch.
 
     The node builds one module per shift term in formula order, so one
     seeded stream gives the same draws. Each shift names its own key: the
     parent, ``"a+b"`` for a joint CS (its sources follow the parents),
     the treatment for a VC. Two shifts with the same key raise. The
-    ``intercept_module`` of the first term picks the intercept slot: the free
+    ``module`` of the first term picks the intercept slot: the free
     theta_0, one joint net, or one net per parent summed in coefficient space.
 
     Parameters
     ----------
     name : str
         The node's column name.
-    node_spec : NodeSpec
+    spec : NodeSpec
         Specification of the node.
-    schema : dict[str, NodeSpec]
-        The parent schema, ``{parent: NodeSpec}``. Each parent's ``encode``
-        gives its features and sizes the networks that read it.
+    kinds : dict[str, NodeSpec]
+        The kind of each parent and source the node reads, ``{name:
+        NodeSpec}``; further entries are ignored. Each kind's ``encode``
+        gives the tensor that a term reads and sizes the networks.
     seed : int | None, optional
         If given, seeds the weight initialization from ``(seed, name)``. The
         weights are then those of this node in ``CausalFlowDAG(spec,
@@ -242,6 +241,8 @@ class Node(nn.Module):
 
     Attributes
     ----------
+    kinds : dict[str, NodeSpec]
+        The kind of each parent and source the node reads, in term order.
     history : dict
         The fit history, see [`fit`][tramdag.nodes.Node.fit]. ``"train"`` holds
         the mean train NLL per epoch.
@@ -251,41 +252,28 @@ class Node(nn.Module):
         state dict and a loaded node does not recalibrate on its next fit.
     meta : dict
         The provenance that [`load`][tramdag.nodes.Node.load] fills.
-    context : dict[str, SourceNode]
-        The sources that the node's terms read, by name, in term order.
-    parent_nodes : dict[str, Node]
-        The parent nodes by name, which the flow sets. Each gives the network
-        input of its own column ([`encode_transform`][]). A lone node
-        has none and encodes its parents by the schema.
-    input_transform : nn.Module | None
-        The frozen input transform of a continuous node with ``input_transform=``,
-        which [`encode_transform`][] applies; ``None`` otherwise. Its statistics
-        are in the node's state dict.
     """
 
     def __init__(
         self,
         name: str,
-        node_spec: NodeSpec,
-        schema: dict[str, NodeSpec],
+        spec: NodeSpec,
+        kinds: dict[str, NodeSpec],
         seed: int | None = None,
     ):
         super().__init__()
         with seeded(seed, name):
             self.name = name
-            self.node_spec = node_spec
-            terms = node_spec.terms
-            self.parents = tuple(node_parents(node_spec))
-            self.schema = {p: schema[p] for p in self.parents}
-            self.likelihood = node_spec.make_likelihood()
-            n_params = self.likelihood.n_params
-            self.input_transform = None
-            if node_spec.input_transform is not None:
-                self.input_transform = node_spec.input_transform()
-            self.intercept = terms[0].module(terms[0], self.schema, n_params)
+            self.spec = spec
+            self.kinds = {p: kinds[p] for p in node_parents(spec)}
+            self.likelihood = spec.make_likelihood()
+            intercept, *shifts = spec.terms
+            self.intercept = intercept.module(
+                intercept, self.kinds, self.likelihood.n_params
+            )
             self.shifts = nn.ModuleDict()
-            for term in terms[1:]:
-                m = term.module(term, self.schema)
+            for term in shifts:
+                m = term.module(term, self.kinds)
                 if m.key in self.shifts:
                     raise ValueError(
                         f"node {name!r}: two shift terms have the key {m.key!r}; "
@@ -295,84 +283,79 @@ class Node(nn.Module):
         self.register_buffer("calibrated", torch.tensor(False))
         self.history: dict = {"train": [], "val": [], "val_epoch": [], "lr": []}
         self.meta: dict = {}
-        self.parent_nodes: dict[str, Node] = {}
 
-    def _list_term_modules(self) -> tuple[nn.Module, ...]:
+    @property
+    def parents(self) -> tuple[str, ...]:
+        """The parents of tabular kind, in term order: every parent but the sources."""
+        return tuple(c for c, k in self.kinds.items() if k.tabular)
+
+    @property
+    def sources(self) -> dict[str, NodeSpec]:
+        """The sources the node reads, by name, in term order."""
+        return {c: k for c, k in self.kinds.items() if not k.tabular}
+
+    @property
+    def side_columns(self) -> dict[str, str]:
+        """The side columns of the terms, such as a propensity, and their nodes."""
+        modules = self._list_term_modules()
+        return {c: t for m in modules for c, t in m.side_columns.items()}
+
+    def _list_term_modules(self) -> tuple[TermModule, ...]:
         """Give the intercept module, then the shift modules in formula order."""
         return (self.intercept, *self.shifts.values())
 
-    @property
-    def context(self) -> dict[str, SourceNode]:
-        """The sources that the node's terms read, by name, in term order."""
-        return {c: s for m in self._list_term_modules() for c, s in m.context.items()}
+    def _list_fit_columns(self) -> tuple[str, ...]:
+        """Name the columns a fit reads: own, parents, sources, side columns."""
+        return (self.name, *self.kinds, *self.side_columns)
 
-    def encode_transform(self, x: Tensor) -> Tensor:
-        """Give the node's column as the networks of its children read it.
+    def inputs(self, batch: dict[str, Tensor]) -> dict[str, Tensor]:
+        """Give the node's view ``x`` of a batch of raw columns.
 
-        ``x`` is the column, shape ``(n,)``. The node gives the ``encode`` of
-        its spec, through its frozen ``input_transform`` when it has one.
+        ``x`` holds the ``encode`` of each kind whose column ``batch`` holds,
+        a source loaded from its IDs, and each side column that ``batch``
+        holds.
         """
-        out = self.node_spec.encode(x)
-        return out if self.input_transform is None else self.input_transform(out)
+        side = {c: batch[c] for c in self.side_columns if c in batch}
+        return encode(self.kinds, batch) | side
 
-    @property
-    def network_parents(self) -> tuple[str, ...]:
-        """The parents that a network of the node reads, in term order."""
-        read = [p for t in self.node_spec.terms for p in t.network_parents]
-        return tuple(dict.fromkeys(read))
+    def forward(self, x: dict[str, Tensor], n: int) -> tuple[Tensor, Tensor]:
+        """Compute the transform parameters and the total shift of the node.
 
-    def _map_parent_encode_transforms(self) -> dict[str, Callable[[Tensor], Tensor]]:
-        """Give the network-input function of each parent a network reads.
-
-        A parent node of the flow gives its ``encode_transform``; a lone node
-        encodes its parents by the schema. A parent that only an ``LS`` or a
-        ``VC`` treatment reads needs none: the term reads it raw.
-        """
-        return {
-            p: self.parent_nodes[p].encode_transform
-            if p in self.parent_nodes
-            else self.schema[p].encode
-            for p in self.network_parents
-        }
-
-    def _map_transformed_parents(self) -> dict[str, Node]:
-        """Give the parent nodes with an ``input_transform`` that a network reads."""
-        return {
-            p: self.parent_nodes[p]
-            for p in self.network_parents
-            if p in self.parent_nodes
-            and self.parent_nodes[p].input_transform is not None
-        }
-
-    def term_inputs(
-        self, m: TermModule, values: dict[str, Tensor], reps: dict[str, Tensor]
-    ) -> dict[str, Tensor]:
-        """Give one term module its view of a batch.
-
-        The view holds every entry of ``reps``, the term's side columns from
-        ``values``, and the raw encoding of each of the term's
-        ``raw_parents``, which the term reads outside its network.
+        The shifts add in ``order``, plain shifts first and VC last; shifts
+        with the same ``order`` add in formula order.
 
         Parameters
         ----------
-        m : TermModule
-            One term module of this node.
-        values : dict[str, Tensor]
-            The raw columns of the batch, each shape ``(n,)``.
-        reps : dict[str, Tensor]
-            The network input of each parent ([`encode_transform`][]) and the
-            loaded sources.
+        x : dict[str, Tensor]
+            The encoded parents and sources, and the side columns, such as
+            a centered VC's propensities ([`inputs`][]).
+        n : int
+            Batch size.
 
         Returns
         -------
-        dict[str, Tensor]
-            The ``feats`` that the term's hooks read.
+        tuple[Tensor, Tensor]
+            The transform parameters, shape ``(n, P)``, and the total
+            shift, shape ``(n,)``.
         """
-        return (
-            reps
-            | {c: values[c] for c in m.side_columns}
-            | {p: self.schema[p].encode(values[p]) for p in m.raw_parents}
-        )
+        theta = self.intercept(x, n)
+        shift = torch.zeros(n, dtype=theta.dtype, device=theta.device)
+        for m in sorted(self.shifts.values(), key=lambda m: m.order):
+            shift = shift + m(x, n)
+        return theta, shift
+
+    def row_log_prob(
+        self, batch: dict[str, Tensor], x: dict[str, Tensor] | None = None
+    ) -> Tensor:
+        """Give ``log p(x | pa)`` per row of already tensorized columns.
+
+        ``batch`` holds the node's column and the raw columns it reads, each
+        shape ``(n,)``. ``x`` is the node's view of the batch; ``None``
+        computes it ([`inputs`][]).
+        """
+        x = self.inputs(batch) if x is None else x
+        theta, shift = self(x, len(batch[self.name]))
+        return self.likelihood.log_prob(theta, shift, batch[self.name])
 
     def tensorize(self, df: pd.DataFrame, cols=None) -> dict[str, Tensor]:
         """DataFrame columns -> one ``(n,)`` tensor each, in the node's dtype.
@@ -390,20 +373,18 @@ class Node(nn.Module):
             index, or a source holds an integer the dtype cannot hold.
         """
         cols = (self.name, *self.parents) if cols is None else cols
-        specs = self.schema | self.context | {self.name: self.node_spec}
         p = next(self.parameters())
-        return tensorize(df, cols, specs, p.dtype, p.device)
+        kinds = self.kinds | {self.name: self.spec}
+        return tensorize(df, cols, kinds, p.dtype, p.device)
 
     def calibrate(self, train_df: pd.DataFrame, *, marginal_init: bool = False) -> Node:
         r"""Take the data-dependent state from the training rows, once.
 
         A continuous node maps its train ``range_q``/``1 - range_q`` quantiles
         (a transform option, set in ``transform_kwargs``, default 5%/95%;
-        ``0.0`` is the min/max) onto the transform's pre-scaled domain. A node
-        with an ``input_transform`` then fits it to its own encoded column.
-        A node whose network reads a parent with an ``input_transform``
-        needs that parent calibrated first; the flow calibrates in
-        topological order.
+        ``0.0`` is the min/max) onto the transform's pre-scaled domain. Each
+        network then freezes the statistics of its ``input_transform`` from
+        its tabular input over the training rows. A source never loads here.
 
         The first ``fit`` or ``fit_classical`` calls this when it has not run
         yet; a loaded node is already calibrated, and later fits on other rows
@@ -413,10 +394,9 @@ class Node(nn.Module):
         column's marginal: a Bernstein intercept at the Bernstein
         approximation of $\operatorname{logit} \hat F(y)$, an ordinal one at
         the marginal class log-odds; spline/affine intercepts and intercepts
-        with parents or sources are untouched. The start rides on
-        this method's guard, so a second ``fit`` (the next phase of a
-        schedule) continues training instead of discarding the intercept it
-        just trained.
+        with parents are untouched. The start rides on this method's guard,
+        so a second ``fit`` (the next phase of a schedule) continues training
+        instead of discarding the intercept it just trained.
 
         Parameters
         ----------
@@ -431,11 +411,17 @@ class Node(nn.Module):
         Node
             ``self``.
 
+        Warns
+        -----
+        UserWarning
+            If a network reads a continuous parent raw, with training values
+            above ``UNSCALED_LIMIT`` in magnitude.
+
         Raises
         ------
         ValueError
-            If the quantiles of a continuous node coincide, or a parent's
-            ``input_transform`` is not frozen yet.
+            If the quantiles of a continuous node coincide, or an input
+            transform meets a constant column.
         """
         return self._calibrate(train_df, marginal_init=marginal_init, stacklevel=3)
 
@@ -449,69 +435,27 @@ class Node(nn.Module):
         if bool(self.calibrated):
             return self
         values = self.tensorize(train_df)
-        stale = [
-            p
-            for p, nd in self._map_transformed_parents().items()
-            if not bool(nd.calibrated)
-        ]
-        if stale:
-            raise ValueError(
-                f"node {self.name!r} reads the parent(s) {stale!r} through their "
-                "input_transform, which no fit has frozen yet; fit the flow, or "
-                "calibrate those nodes first"
-            )
-        raw = _find_untransformed_parents(self, train_df)
+        raw = _find_unscaled_parents(self, train_df)
         if raw:
             warnings.warn(
                 f"node {self.name!r}: a network term reads the continuous "
                 f"parent(s) {raw!r} raw, with values above "
-                f"{UNSCALED_LIMIT:g} in magnitude; give each such parent node "
-                "input_transform='Standardize' in the flow, or scale the column "
-                "before the fit, so the network sees inputs near unit scale",
+                f"{UNSCALED_LIMIT:g} in magnitude; give the term "
+                "input_transform='Standardize', or scale the column before the "
+                "fit, so the network sees inputs near unit scale",
                 UserWarning,
                 stacklevel=stacklevel,
             )
         self.likelihood.calibrate(train_df[self.name])
-        if self.input_transform is not None:
-            self.input_transform.calibrate(self.node_spec.encode(values[self.name]))
+        x, n = self.inputs(values), len(train_df)
+        for m in self._list_term_modules():
+            m.calibrate(x, n)
         if marginal_init:
             theta = self.likelihood.marginal_init_theta(train_df[self.name])
             if theta is not None:
                 self.intercept.marginal_start(theta)
         self.calibrated.fill_(True)
         return self
-
-    def theta_shift(
-        self, values: dict[str, Tensor], reps: dict[str, Tensor], n: int
-    ) -> tuple[Tensor, Tensor]:
-        """Compute the transform parameters and the total shift of the node.
-
-        The shifts add in ``order``, plain shifts first and VC last; shifts
-        with the same ``order`` add in formula order. Each term reads its
-        view of the batch ([`term_inputs`][]).
-
-        Parameters
-        ----------
-        values : dict[str, Tensor]
-            The raw columns, each shape ``(n,)``: the parents and the side
-            columns, a centered VC's propensities (frozen from the training
-            frame, injected live by the flow at query time).
-        reps : dict[str, Tensor]
-            The network input of each parent and the loaded sources.
-        n : int
-            Batch size.
-
-        Returns
-        -------
-        tuple[Tensor, Tensor]
-            The transform parameters, shape ``(n, P)``, and the total
-            shift, shape ``(n,)``.
-        """
-        theta = self.intercept(self.term_inputs(self.intercept, values, reps), n)
-        shift = torch.zeros(n, dtype=theta.dtype, device=theta.device)
-        for m in sorted(self.shifts.values(), key=lambda m: m.order):
-            shift = shift + m(self.term_inputs(m, values, reps))
-        return theta, shift
 
     def ls_coefficients(self) -> dict[str, np.ndarray]:
         """Give the ``LS`` weights as ``{parent: array}``; empty without ``LS``."""
@@ -542,38 +486,17 @@ class Node(nn.Module):
                 groups[role] += params
         return groups
 
-    def _list_side_columns(self) -> list[str]:
-        """Name the side columns of the node's terms, such as a propensity."""
-        cols = [c for m in self._list_term_modules() for c in m.side_columns]
-        return list(dict.fromkeys(cols))
+    def check_side_columns(self, train_df: pd.DataFrame) -> None:
+        """Check the side columns of every term in the training frame.
 
-    def _list_fit_columns(self) -> tuple[str, ...]:
-        """Name the columns a fit reads: own, parents, sources, side columns."""
-        return (self.name, *self.parents, *self.context, *self._list_side_columns())
-
-    def _check_side_columns(self, train_df: pd.DataFrame) -> None:
-        """Check the side columns of every term in the training frame."""
-        for m in self._list_term_modules():
-            if m.side_columns:
-                m.check_side_columns(self.name, train_df)
-
-    def row_log_prob(
-        self, values: dict[str, Tensor], reps: dict[str, Tensor] | None = None
-    ) -> Tensor:
-        """Give ``log p(x | pa)`` per row of already tensorized columns.
-
-        ``values`` holds the node's column, its parents' columns, its sources
-        and its side columns, each shape ``(n,)``. ``reps`` holds the
-        network input of each parent and the loaded sources; ``None``
-        computes them from ``values``.
+        Raises
+        ------
+        ValueError
+            If a centered ``VC`` lacks its propensity column, or the column
+            holds a value outside ``[0, 1]``.
         """
-        if reps is None:
-            readers = self._map_parent_encode_transforms() | {
-                c: s.encode for c, s in self.context.items()
-            }
-            reps = assemble_inputs(values, readers)
-        theta, shift = self.theta_shift(values, reps, len(values[self.name]))
-        return self.likelihood.log_prob(theta, shift, values[self.name])
+        for m in self._list_term_modules():
+            m.check_side_columns(self.name, train_df)
 
     @torch.no_grad()
     def nll(self, df: pd.DataFrame, *, batch_size: int | None = None) -> float:
@@ -718,7 +641,7 @@ class Node(nn.Module):
         train_df, validation_data = split_validation(
             train_df, validation_data, validation_split
         )
-        self._check_side_columns(train_df)
+        self.check_side_columns(train_df)
         cols = self._list_fit_columns()
         values = self.tensorize(train_df, cols)
         val_values = (
@@ -733,7 +656,7 @@ class Node(nn.Module):
             if val_values is None:
                 return None
             with torch.no_grad():
-                chunk = batch_size if self.context else None
+                chunk = batch_size if self.sources else None
                 return {self.name: self._mean_nll(val_values, chunk)}
 
         train_loop(
@@ -752,15 +675,17 @@ class Node(nn.Module):
         )
         return self
 
-    def _finalize_shifts(self, values: dict[str, Tensor]) -> None:
-        r"""Run the post-fit ``finalize`` of every shift term.
+    def finalize_shifts(self, values: dict[str, Tensor]) -> None:
+        r"""Run the post-fit ``finalize`` of every shift term on the training rows.
 
-        A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
+        ``values`` holds the raw training columns. The sources do not load. A
+        VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.
         """
-        reps = assemble_inputs(values, self._map_parent_encode_transforms())
+        tabular = {c: v for c, v in values.items() if c not in self.sources}
+        x, n = self.inputs(tabular), len(values[self.name])
         for m in self.shifts.values():
-            m.finalize(self.term_inputs(m, values, reps))
+            m.finalize(x, n)
 
     def fit_classical(
         self,
@@ -890,7 +815,7 @@ class Node(nn.Module):
 
     def _check_classical(self) -> None:
         """Refuse a term the classical fit cannot take."""
-        other = sorted({t.name for t in self.node_spec.terms if not t.classical})
+        other = sorted({t.name for t in self.spec.terms if not t.classical})
         if other:
             raise ValueError(
                 "fit_classical requires an all-`ls` spec, that is a simple "
@@ -930,9 +855,9 @@ class Node(nn.Module):
         ]
         if not vcs:
             raise ValueError(f"node {self.name!r} has no VC term to warm-start")
-        spec = copy.copy(self.node_spec)
+        spec = copy.copy(self.spec)
         spec.terms = [Intercept(), *(LinearShift(p) for p in self.parents)]
-        twin = Node(self.name, spec, self.schema, seed=0).to(
+        twin = Node(self.name, spec, self.kinds, seed=0).to(
             next(self.parameters()).device
         )
         report = twin.fit_classical(train_df)
@@ -945,12 +870,10 @@ class Node(nn.Module):
     def save(self, path: str | Path) -> None:
         """Write the node, its history and its provenance to a checkpoint.
 
-        The file holds the node's name, spec, parent schema and weights, its
+        The file holds the node's name, spec, kinds and weights, its
         training ``history``, and a ``meta`` block with the tramdag version,
-        the save time and the device. The parent schema holds each parent's
-        class and encoding options, without its terms and its
-        ``input_transform``: the node reads its parents through their
-        ``encode`` only.
+        the save time and the device. The kinds hold each parent's class and
+        encoding options without its terms.
 
         Parameters
         ----------
@@ -960,23 +883,23 @@ class Node(nn.Module):
         Raises
         ------
         ValueError
-            If the node reads sources or a parent with an ``input_transform``:
-            its flow holds them, so save the flow.
+            If the node reads a source: a source holds data that the flow
+            reads, so save the flow. Also if the spec does not pickle
+            (``write_checkpoint``).
         """
-        held = [*self.context, *self._map_transformed_parents()]
-        if held:
+        if self.sources:
             raise ValueError(
-                f"node {self.name!r} reads {held}, sources or transformed parents that "
+                f"node {self.name!r} reads {list(self.sources)}, sources that "
                 "its flow holds; save the flow with CausalFlowDAG.save"
             )
         write_checkpoint(
             path,
             {
                 "name": self.name,
-                "node_spec": spec_to_dict({self.name: self.node_spec})[self.name],
-                "schema": {
-                    p: {k: v for k, v in e.items() if k not in _PARENT_MODEL}
-                    for p, e in spec_to_dict(self.schema).items()
+                "spec": spec_to_dict({self.name: self.spec})[self.name],
+                "kinds": {
+                    p: {k: v for k, v in e.items() if k != "terms"}
+                    for p, e in spec_to_dict(self.kinds).items()
                 },
                 "state_dict": self.state_dict(),
                 "history": self.history,
@@ -1005,8 +928,8 @@ class Node(nn.Module):
         """
         ckpt = torch.load(path, map_location=device, weights_only=False)
         name = ckpt["name"]
-        spec = spec_from_dict({name: ckpt["node_spec"]})[name]
-        node = cls(name, spec, spec_from_dict(ckpt["schema"]), seed=0).to(device)
+        spec = spec_from_dict({name: ckpt["spec"]})[name]
+        node = cls(name, spec, spec_from_dict(ckpt["kinds"]), seed=0).to(device)
         node.load_state_dict(ckpt["state_dict"])
         node.history |= ckpt["history"]
         node.meta = ckpt["meta"]

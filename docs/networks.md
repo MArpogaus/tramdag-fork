@@ -24,8 +24,9 @@ the DAG, such as an image, that a network reads.
   intercept it is the parameter count of the node's transform.
 - **The call.** tramdag calls the network as `net(x, *sources)`. `x` holds
   the parents that are nodes, in written order, in the dtype of the model,
-  with shape `(n, n_in)`. A continuous parent fills one column and an
-  ordinal parent one one-hot column per level, so a network can slice `x`.
+  with shape `(n, n_in)`, after the `input_transform` of the term. A
+  continuous parent fills one column and an ordinal parent one one-hot
+  column per level, so a network can slice `x`.
   Without such parents, `x` has the width 0. One tensor per source parent
   follows, in written order: the `load` of the source. The network returns
   `(n, n_out)`. Any other shape raises a `ValueError` that names the term.
@@ -165,30 +166,30 @@ the DAG, such as an image, that a network reads.
 
 ## Input transforms
 
-- **On the node.** `ContinuousNode(input_transform=)` sets how every network
-  that reads the node sees its column: `"MinMax"`, `"Standardize"` or a
-  subclass of [`InputTransform`][tramdag.transforms.InputTransform]
-  ([model.md](model.md#the-three-knobs)). Each network reader of
-  the node sees the same scaled column. An `LS` and the treatment of a `VC`
-  read the raw column. An ordinal node enters one-hot and takes no
-  `input_transform`. A source takes none: its `load` gives what the network
-  reads.
-- **The statistics.** The first fit freezes the statistics from the node's
-  own training column, in the node's state dict. The scaling warning names
-  every continuous parent without an `input_transform` that a network
-  reads. It checks no source.
-- **A node alone.** A node reads its parents through the `encode_transform`
-  of the flow's parent nodes. A lone `Node` has no parent nodes and reads
-  its parents through the `encode` of their specs. So `Node.save` refuses
-  a node whose network reads a transformed parent, as it refuses a node
-  that reads a source; save the flow. Such a
-  node fits only after a calibration of that parent: fit the flow,
-  or call `calibrate` of the parent first.
-- **A custom transform.** A subclass of `InputTransform` gets the encoded
-  column, of shape `(n, width)`, in the dtype and on the device of the
-  model. `calibrate(column)` freezes its statistics from the training
-  column, as buffers; `forward(x)` applies them to a batch. A transform
-  without statistics overrides `forward` only.
+- **On the term.** `input_transform=` on `I`, `CS` or `VC` sets how the
+  term's network reads its parents: `"MinMax"`, `"Standardize"` or a subclass
+  of [`InputTransform`][tramdag.transforms.InputTransform]
+  ([model.md](model.md#the-three-knobs)). One transform acts on the whole
+  tabular input of the network, the parents joined in written order, column
+  by column. An additive `CI` builds one per parent network. A `VC`
+  transforms its modifiers; the treatment and an `LS` read the raw column.
+  An ordinal parent enters one-hot, and the transform also acts on its
+  columns, so each level must occur in the training rows. A source takes
+  none: its `load` gives what the network reads.
+- **The statistics.** The first fit freezes the statistics from the training
+  rows, in the state dict of the term. A column that is constant over the
+  training rows gives no scale, so `MinMax` and `Standardize` refuse it with
+  a `ValueError`. The scaling warning names every continuous parent that a
+  network without an `input_transform` reads. It checks no source.
+- **A node alone.** A lone node holds the transforms of its networks. So a
+  lone node that reads no source fits, saves and loads the same as in a flow.
+- **A custom transform.** A subclass of `InputTransform` takes the width of
+  the tabular input in `__init__`. It gets the input, of shape `(n, width)`,
+  in the dtype and on the device of the model. `calibrate(x)` freezes its
+  statistics from the training rows, as buffers of shape `(width,)`;
+  `forward(x)` applies them to a batch. A transform without statistics
+  overrides `forward` only. A transform can treat each column its own way,
+  for example scale one parent and keep another raw.
 - **Queries.** The `input_transform` also runs at query time. So a random
   augmentation belongs in the network, under `self.training`, not in the
   transform.

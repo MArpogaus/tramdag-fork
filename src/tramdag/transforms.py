@@ -1,12 +1,12 @@
 """Univariate transforms, the ordinal likelihood and the input transforms.
 
 ``docs/model.md`` is the guide to the model that they form, and
-``docs/networks.md`` to the way a node's children read its column.
+``docs/networks.md`` to the way a term's network reads its inputs.
 
 Notes
 -----
 ``BOUND`` is the half-width $B$ of the pre-scaled domain $[-B, B]$.
-``RANGE_Q`` is the quantile level of the range pre-map. The flow calibration
+``RANGE_Q`` is the quantile level of the range pre-map. The node calibration
 and ``Bernstein.marginal_init_theta`` must use the same level.
 """
 
@@ -67,6 +67,17 @@ def _log1mexp(x: Tensor) -> Tensor:
     )
 
 
+def _check_spread(transform: InputTransform, x: Tensor) -> None:
+    """Refuse training rows ``x`` with a constant column: they give no scale."""
+    flat = (x.max(0).values == x.min(0).values).nonzero().flatten().tolist()
+    if flat:
+        raise ValueError(
+            f"{type(transform).__name__}: input column(s) {flat} of the network "
+            "are constant over the training rows, so they give no scale; drop the "
+            "input_transform of the term, or fit on rows where the column varies"
+        )
+
+
 # %% public functions ------------------------------------------------------------------
 def ordinal_cutpoints(theta_tilde: Tensor) -> Tensor:
     r"""Constrain unconstrained parameters to increasing cutpoints.
@@ -118,7 +129,11 @@ def logistic_icdf(u: Tensor) -> Tensor:
     return torch.logit(u, eps=_U_EPS)
 
 
-def sample_logistic(shape, device=None, generator=None) -> Tensor:
+def sample_logistic(
+    shape: tuple[int, ...],
+    device: torch.device | str | None = None,
+    generator: torch.Generator | None = None,
+) -> Tensor:
     """Draw standard logistic samples of the given ``shape``.
 
     Parameters
@@ -151,7 +166,7 @@ class _ScaledUT(torch.nn.Module):
     Parameters
     ----------
     range_q : float, optional
-        Quantile level of the domain pre-map: the flow's calibration maps the train
+        Quantile level of the domain pre-map: the node's calibration maps the train
         ``range_q``/``1 - range_q`` quantiles onto ``[-B, B]``, by default
         ``RANGE_Q`` (5%/95%); ``0.0`` maps the data min/max.
     """
@@ -220,7 +235,7 @@ class _ScaledUT(torch.nn.Module):
     def set_range(self, xmin: float, xmax: float) -> None:
         """Set the data range that maps onto the pre-scaled domain.
 
-        The flow's calibration calls this once with the train
+        The node's calibration calls this once with the train
         ``range_q``/``1 - range_q`` quantiles (default 5%/95%; ``range_q=0``
         is the min/max).
 
@@ -521,31 +536,58 @@ class OrdinalCutpoints(torch.nn.Module):
 
 
 class InputTransform(torch.nn.Module):
-    """The base of the input transforms: how a network reads a node's column.
+    """The identity input transform, and the base of the others.
 
-    ``calibrate`` freezes the statistics from the encoded training column
-    once; ``forward`` applies them to a batch. Both get the
-    column as ``(n, width)`` in the model dtype. A subclass keeps its
-    statistics as buffers, so they ride in the state dict. A transform
-    without statistics overrides ``forward`` only.
+    A network term holds one input transform over its whole tabular input,
+    the parents it reads joined in written order, ``(n, width)`` in the
+    model dtype. ``calibrate`` freezes the statistics from the training
+    rows once; ``forward`` applies them to a batch. A subclass keeps its
+    statistics as buffers of shape ``(width,)``, so they ride in the state
+    dict, one entry per column. A transform without statistics overrides
+    ``forward`` only. The network guide (docs/networks.md) holds the
+    contract.
+
+    Parameters
+    ----------
+    width : int
+        Number of input columns.
     """
 
-    def calibrate(self, column: Tensor) -> None:
-        """Take nothing from the encoded training column."""
+    def __init__(self, width: int):
+        super().__init__()
+
+    def calibrate(self, x: Tensor) -> None:
+        """Take nothing from the training rows ``x``, shape ``(n, width)``."""
+
+    def forward(self, x: Tensor) -> Tensor:
+        """Give ``x`` unchanged."""
+        return x
 
 
 class MinMax(InputTransform):
-    """Map the training range of each column onto ``[0, 1]``."""
+    """Map the training range of each column onto ``[0, 1]``.
 
-    def __init__(self):
-        super().__init__()
-        self.register_buffer("lo", torch.zeros(1))
-        self.register_buffer("hi", torch.ones(1))
+    Parameters
+    ----------
+    width : int
+        Number of input columns.
 
-    def calibrate(self, column: Tensor) -> None:
-        """Freeze the training minimum and maximum."""
-        self.lo.copy_(column.min(0).values)
-        self.hi.copy_(column.max(0).values)
+    Raises
+    ------
+    ValueError
+        At ``calibrate``, if a column is constant over the training rows.
+    """
+
+    def __init__(self, width: int):
+        super().__init__(width)
+        self.register_buffer("lo", torch.zeros(width))
+        self.register_buffer("hi", torch.ones(width))
+
+    def calibrate(self, x: Tensor) -> None:
+        """Freeze the training minimum and maximum of each column."""
+        _check_spread(self, x)
+        self.lo.copy_(x.min(0).values)
+        self.hi.copy_(x.max(0).values)
 
     def forward(self, x: Tensor) -> Tensor:
         """Give ``(x - lo) / (hi - lo)``."""
@@ -553,17 +595,29 @@ class MinMax(InputTransform):
 
 
 class Standardize(InputTransform):
-    """Give each column the training mean 0 and the training standard deviation 1."""
+    """Give each column the training mean 0 and the training standard deviation 1.
 
-    def __init__(self):
-        super().__init__()
-        self.register_buffer("mean", torch.zeros(1))
-        self.register_buffer("std", torch.ones(1))
+    Parameters
+    ----------
+    width : int
+        Number of input columns.
 
-    def calibrate(self, column: Tensor) -> None:
-        """Freeze the training mean and standard deviation."""
-        self.mean.copy_(column.mean(0))
-        self.std.copy_(column.std(0))
+    Raises
+    ------
+    ValueError
+        At ``calibrate``, if a column is constant over the training rows.
+    """
+
+    def __init__(self, width: int):
+        super().__init__(width)
+        self.register_buffer("mean", torch.zeros(width))
+        self.register_buffer("std", torch.ones(width))
+
+    def calibrate(self, x: Tensor) -> None:
+        """Freeze the training mean and standard deviation of each column."""
+        _check_spread(self, x)
+        self.mean.copy_(x.mean(0))
+        self.std.copy_(x.std(0))
 
     def forward(self, x: Tensor) -> Tensor:
         """Give ``(x - mean) / std``."""

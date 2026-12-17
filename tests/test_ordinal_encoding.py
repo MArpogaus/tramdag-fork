@@ -151,7 +151,7 @@ def test_a_custom_ordinal_encoding_reaches_ls_networks_and_the_wire_form():
     flow.fit(df, epochs=1, batch_size=128, seed=0)
     assert flow.nodes["y"].shifts["p"].weight.shape == (3,)
     levels = torch.tensor([0.0, 1.0, 3.0])
-    assert flow.nodes["z"].schema["p"].encode(levels).tolist() == [
+    assert flow.nodes["z"].kinds["p"].encode(levels).tolist() == [
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
         [1.0, 1.0, 1.0],
@@ -177,7 +177,7 @@ def test_a_lone_node_reads_an_ordinal_parent_one_hot_into_its_network():
     _, df = _ordinal_parent_frame(n=200)
     node = Node("y", ContinuousNode(I() + CS("p", units=(4,))), {"p": OrdinalNode(4)})
     node.fit(df, epochs=1, batch_size=100, seed=0)
-    one_hot = node._map_parent_encode_transforms()["p"](torch.tensor([0.0, 3.0]))
+    one_hot = node.inputs({"p": torch.tensor([0.0, 3.0])})["p"]
     assert one_hot.tolist() == [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
 

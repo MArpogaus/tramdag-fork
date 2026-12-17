@@ -26,6 +26,9 @@ holds the setup and the reasons behind the tooling.
 
   Notebooks keep their narrative cell structure instead. Guard: the
   `section-markers` hook for the names, review for the order and the width.
+- [`module-template.py`](module-template.py) shows a module in this layout:
+  the sections, the docstrings, a spec class and its runtime class. A new
+  module starts from it. Guard: review.
 - Formatting, import order and line length follow ruff. Guard: the `ruff-check`
   and `ruff-format` hooks.
 

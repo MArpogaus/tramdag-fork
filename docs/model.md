@@ -139,20 +139,20 @@ pre-scales the data from the training `range_q` and $1 - $`range_q` quantiles
 onto a fixed domain; `range_q=0` uses the minimum and maximum. Ordinal nodes
 have no transform to pick.
 
-**`input_transform=` on a `ContinuousNode`** is not a term knob: it sets how the
-networks of the node's children read its column. The first fit freezes its
-statistics from the node's training column: `"MinMax"`, `"Standardize"`, or
-a subclass of `InputTransform`. Every network that reads the node sees the same
-scaled column. `LS` and the `VC` treatment read the raw column, so their
-coefficients keep their units. The node's own density and transform stay on
-the data scale ([networks.md](networks.md#input-transforms)).
+**`input_transform=` on `I`, `CS`, `VC`** sets how the term's network reads
+its parents: `"MinMax"`, `"Standardize"`, or a subclass of `InputTransform`.
+One transform acts on the whole tabular input of the network, column by
+column. The first fit freezes its statistics from the training rows. `LS` and
+the `VC` treatment read the raw column, so their coefficients keep their
+units. The density and the transform of a node stay on the data scale
+([networks.md](networks.md#input-transforms)).
 
-Use `input_transform="Standardize"` on a continuous parent with values far from
-unit scale, because a network that reads raw inputs fits poorly
-([#115](https://github.com/tensorchiefs/tramdag/issues/115)). The default
-stays `None`. A node warns once, when it calibrates, if a network term reads a
-continuous parent raw. The warning applies when the training values of that
-parent exceed 10 in magnitude.
+Use `input_transform="Standardize"` on a network that reads a continuous
+parent with values far from unit scale, because a network that reads raw
+inputs fits poorly ([#115](https://github.com/tensorchiefs/tramdag/issues/115)).
+The default stays `None`. A node warns once, when it calibrates, if a network
+reads a continuous parent raw. The warning applies when the training values of
+that parent exceed 10 in magnitude.
 
 **`net=` and the network keywords on `I`, `CS`, `VC`** choose the term's
 network class and its options. [networks.md](networks.md#network-keywords)
@@ -178,8 +178,8 @@ code evaluates it in log space, which keeps a gradient where both sigmoids
 saturate ([`OrdinalCutpoints.log_prob`][tramdag.transforms.OrdinalCutpoints.log_prob]).
 
 Parents enter every network as features. A continuous parent fills one
-column, raw or through its node's `input_transform`. An ordinal parent enters
-one-hot, in one column per level. Abduction is exact
+column, raw or through the `input_transform` of the term. An ordinal parent
+enters one-hot, in one column per level. Abduction is exact
 for continuous nodes and truncated-logistic for ordinal ones, so
 `flow.sample(u=flow.abduct(df))` reproduces `df` exactly, level-exactly for
 ordinal nodes. A counterfactual takes three steps: abduction, action and

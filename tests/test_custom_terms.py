@@ -3,9 +3,9 @@
 A new network is a ``net=`` class (``tests/test_networks.py``). A new term
 behavior takes one of two extension paths. A shift is a ``tramdag.Term``
 subclass (its options and checks) whose ``module`` is a
-``tramdag.modules.ShiftModule`` subclass. An intercept is a
+``tramdag.modules.TermModule`` subclass. An intercept is a
 ``tramdag.Intercept`` subclass whose ``module`` is a
-``tramdag.modules.InterceptModule`` subclass. A checkpoint carries the term's
+``tramdag.modules.TermModule`` subclass. A checkpoint carries the term's
 own import path, so loading a custom spec imports it from there.
 """
 
@@ -17,7 +17,7 @@ import torch
 from torch import nn
 
 from tramdag import CausalFlowDAG, ContinuousNode, Intercept, Term, spec_from_dict
-from tramdag.modules import ComplexShiftModule, InterceptModule, ShiftModule
+from tramdag.modules import ComplexShiftModule, TermModule
 from tramdag.networks import MLP
 
 
@@ -103,9 +103,7 @@ def test_custom_term_with_a_net_string_option_round_trips(ls_chain, tmp_path):
 
 
 def test_custom_term_with_its_own_context_option_builds():
-    """A custom term may name an option ``context``; only the copies of ``I``
-    and ``CS`` that read sources fill it with columns.
-    """
+    """A custom term may name an option ``context``; the flow leaves it as written."""
     flow = CausalFlowDAG(_two_node(CTXOPT("x1")), seed=0)
     assert flow.spec["x2"].terms[1].context is None
 
@@ -154,14 +152,14 @@ def test_finalize_reads_the_raw_parent_of_its_term(ls_chain):
 
 
 # %% private classes -------------------------------------------------------------------
-class _ScaledLS(ShiftModule):
-    def __init__(self, term, schema):
-        super().__init__(term)
+class _ScaledLS(TermModule):
+    def __init__(self, term, kinds):
+        super().__init__(term, kinds)
         self.scale = term.scale
         self.w = nn.Parameter(torch.zeros(()))
 
-    def forward(self, feats):
-        return self.scale * self.w * feats[self.parents[0]][:, 0]
+    def forward(self, x, n):
+        return self.scale * self.w * x[self.parents[0]][:, 0]
 
 
 class SLS(Term):
@@ -201,14 +199,14 @@ class CTXOPT(Term):
         self.context = context
 
 
-class _PenShift(ShiftModule):
-    def __init__(self, term, schema):
-        super().__init__(term)
+class _PenShift(TermModule):
+    def __init__(self, term, kinds):
+        super().__init__(term, kinds)
         self.w = nn.Parameter(torch.zeros(()))
         self.calls = 0
 
-    def forward(self, feats):
-        return self.w * feats[self.parents[0]][:, 0]
+    def forward(self, x, n):
+        return self.w * x[self.parents[0]][:, 0]
 
     def regularizer(self):
         self.calls += 1
@@ -222,13 +220,13 @@ class PEN(Term):
     module = _PenShift
 
 
-class _DropShift(ShiftModule):
-    def __init__(self, term, schema):
-        super().__init__(term)
+class _DropShift(TermModule):
+    def __init__(self, term, kinds):
+        super().__init__(term, kinds)
         self.net = nn.Sequential(nn.Linear(1, 8), nn.Dropout(0.5), nn.Linear(8, 1))
 
-    def forward(self, feats):
-        return self.net(feats[self.parents[0]]).squeeze(-1)
+    def forward(self, x, n):
+        return self.net(x[self.parents[0]]).squeeze(-1)
 
 
 class DROP(Term):
@@ -238,13 +236,13 @@ class DROP(Term):
     module = _DropShift
 
 
-class _ScaledIntercept(InterceptModule):
-    def __init__(self, term, schema, n_params):
-        super().__init__()
+class _ScaledIntercept(TermModule):
+    def __init__(self, term, kinds, n_params):
+        super().__init__(term, kinds)
         self.theta = nn.Parameter(torch.zeros(n_params))
         self.scale = term.scale
 
-    def forward(self, feats, n):
+    def forward(self, x, n):
         return (self.scale * self.theta).unsqueeze(0).expand(n, -1)
 
 
@@ -270,8 +268,8 @@ class NETCS(Term):
 
 
 class _FinalLS(_ScaledLS):
-    def finalize(self, feats):
-        self.seen = tuple(feats[self.parents[0]].shape)
+    def finalize(self, x, n):
+        self.seen = tuple(x[self.parents[0]].shape)
 
 
 class FINAL(SLS):
