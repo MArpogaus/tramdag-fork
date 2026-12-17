@@ -947,6 +947,10 @@ class NodeSpec(PlainData):
 
     input_transform = None
 
+    def encode(self, x: Tensor) -> Tensor:
+        """Give the batch values ``x``, shape ``(n,)``, as a tensor."""
+        raise NotImplementedError
+
 
 class ContinuousNode(NodeSpec):
     """Continuous variable, modelled by a monotone 1-D transform + shifts.
