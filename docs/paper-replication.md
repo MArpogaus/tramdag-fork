@@ -62,14 +62,14 @@ Bernstein, the CS net hidden (25, 25) with sigmoid.
 | coefficient read-out | after every epoch (Keras loop) | `fit(callbacks=)`, every epoch |
 
 The scripts follow the R code in these points. Each epoch shuffles one
-compiled model, so one continuous optimizer run fits it. No node has an
-`input_transform`, so the nets read raw parents. The Bernstein domain comes from
-the train 5 %/95 % quantiles. The fit keeps the final weights. The `linear-cs`
-variant is the misspecified case of App. C.3.3 (Fig. 17): the DGP effect is
-linear, and the complex shift must recover the straight line instead of bending
-to follow the sample. `atan-cs` is the headline complex-shift run (Fig. 7, 15,
-16). `sin-cs` shows that the recovery is not specific to atan, and its grid
-covers x2 ∈ [−1, 0], the half period that Fig. 18 plots.
+compiled model, so one continuous optimizer run fits it. No network term has
+an `input_transform`, so the nets read raw parents. The Bernstein domain comes
+from the train 5 %/95 % quantiles. The fit keeps the final weights. The
+`linear-cs` variant is the misspecified case of App. C.3.3 (Fig. 17): the DGP
+effect is linear, and the complex shift must recover the straight line instead
+of bending to follow the sample. `atan-cs` is the headline complex-shift run
+(Fig. 7, 15, 16). `sin-cs` shows that the recovery is not specific to atan,
+and its grid covers x2 ∈ [−1, 0], the half period that Fig. 18 plots.
 
 **Results**
 
@@ -164,7 +164,7 @@ a looser tolerance.
 | lr | 0.001 | 0.001 |
 | batch | full batch (one `apply_gradients` per epoch) | 2500 = n_train |
 | schedule | the plateau rule above | the same rule per node, deviation D5 |
-| input scaling | `scale_df`: everything min-max to [0, 1] | `input_transform: MinMax` on the parent nodes of the CI terms |
+| input scaling | `scale_df`: everything min-max to [0, 1] | `input_transform: MinMax` on the CI terms |
 | Bernstein domain | train min/max (`scale_df`) | train min/max (`range_q: 0`), as in CAREFL |
 | n_compare | (none) | 50000 |
 

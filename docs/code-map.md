@@ -15,9 +15,9 @@ tensors, so it serializes and compares without torch.
 | [`Term`][tramdag.spec.Term] | One additive term of a node's transformation. `+` on terms builds plain lists. The contract for a custom term is in [architecture.md](architecture.md). |
 | [`SI()`][tramdag.spec.SI] / [`CI()`][tramdag.spec.CI] / [`Intercept`][tramdag.spec.Intercept] | `Intercept` (`I`) is the one intercept class. `SI` and `CI` are its two spellings with the arity checked. |
 | [`LinearShift`][tramdag.spec.LinearShift] / [`ComplexShift`][tramdag.spec.ComplexShift] / [`VaryingCoefficient`][tramdag.spec.VaryingCoefficient] | The three shifts: an interpretable coefficient, a network, and the penalized treatment-effect head ([varying-coefficients.md](varying-coefficients.md)). |
-| [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] / [`SourceNode`][tramdag.spec.SourceNode] | The node kinds. Each gives `encode` and, when modelled, `make_likelihood` ([architecture.md](architecture.md#node-kinds)). A source's `load(ids)` gives the network input of each row ([networks.md](networks.md#sources)). |
+| [`ContinuousNode`][tramdag.spec.ContinuousNode] / [`OrdinalNode`][tramdag.spec.OrdinalNode] / [`SourceNode`][tramdag.spec.SourceNode] | The node kinds. Each gives `encode`, `tabular` and, when modelled, `make_likelihood` ([architecture.md](architecture.md#node-kinds)). A source's `load(ids)` gives the network input of each row ([networks.md](networks.md#sources)). The plain helper `encode(kinds, batch)` encodes a batch through the kinds. |
 | [`validate_and_sort()`][tramdag.spec.validate_and_sort] | Edge-ownership validation, the rules of the sources, plus topological sort (`graphlib.TopologicalSorter`). The order makes the flow triangular and leaves out the sources. The sort emits ready nodes in sorted batches, so the order is deterministic. |
-| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A node entry is its class and its constructor keywords. A custom term or node class, a `net` and a module-level function write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`) and a node that a network reads and that omits an option. |
+| [`spec_to_dict()`][tramdag.spec.spec_to_dict] / [`spec_from_dict()`][tramdag.spec.spec_from_dict] | Checkpoint (de)serialization. A node entry is its class and its constructor keywords. A custom term or node class, a `net`, an `input_transform` and a module-level function write their import path, so a checkpoint loads without a registry; a `partial` or another callable pickles. `strict=True` refuses a term that omits a shaping option (`Term.acting_options`). |
 
 ## `sources.py`: the loaders of sources
 
@@ -32,7 +32,7 @@ tensors, so it serializes and compares without torch.
 | [`logistic_log_prob()`][tramdag.transforms.logistic_log_prob] / [`sample_logistic()`][tramdag.transforms.sample_logistic] / [`logistic_icdf()`][tramdag.transforms.logistic_icdf] | The TRAM base distribution, the standard logistic. zuko has none ([zuko-upstream.md](zuko-upstream.md)). |
 | [`Bernstein`][tramdag.transforms.Bernstein] / [`Spline`][tramdag.transforms.Spline] / [`Affine`][tramdag.transforms.Affine] | The three transforms of a continuous node ([model.md](model.md#the-three-knobs)). |
 | [`OrdinalCutpoints`][tramdag.transforms.OrdinalCutpoints] | The likelihood module of an ordinal node, with the members of the continuous transforms: its inverses and `pmf`. The log probability is in log space ([model.md](model.md#ordinal-nodes)). |
-| [`InputTransform`][tramdag.transforms.InputTransform] / [`MinMax`][tramdag.transforms.MinMax] / [`Standardize`][tramdag.transforms.Standardize] | How the networks of a node's children read its column ([networks.md](networks.md#input-transforms)). |
+| [`InputTransform`][tramdag.transforms.InputTransform] / [`MinMax`][tramdag.transforms.MinMax] / [`Standardize`][tramdag.transforms.Standardize] | How one network reads its whole tabular input, column by column. `InputTransform(width)` is the identity ([networks.md](networks.md#input-transforms)). |
 
 ## `flow.py`: the model
 
@@ -52,10 +52,9 @@ generator, so a seeded fit repeats its dropout masks on the CPU only. The
 class composes `FitMixin` and `ReadoutsMixin`. The modules below list their
 methods.
 
-- The constructor resolves the written spec: a term that reads a source
-  gets a copy that reads it through its context path
-  ([architecture.md](architecture.md#node-kinds)). `flow.sources` maps the
-  name of each source to its entry.
+- The constructor builds each node from its spec entry and the whole spec as
+  its kinds ([architecture.md](architecture.md#node-kinds)). `flow.sources`
+  maps the name of each source to its entry.
 - `CausalFlowDAG.outcome()` gives the one node without children.
 - `sample` covers observational, interventional (`do=`, graph mutilation) and
   counterfactual (`u=`) sampling. `sample(sources=)` gives the rows of the
@@ -65,18 +64,22 @@ methods.
   provenance. `load` refills the histories and needs the weights of every
   node in the checkpoint.
 - The flow calibrates every node before the first fit and rolls the flags
-  back when a node refuses the frame. The flow computes the binary propensity
-  of a centered `VC` from the fitted treatment node.
+  back when a node refuses the frame. A query encodes each chunk of rows once
+  through the spec. `_inputs` gives each node its view and fills the binary
+  propensity of a centered `VC` from the fitted treatment node.
 
 ## `modules.py`: the term modules
 
 There is one module class per term, and the term class holds it as `module`
 (`ComplexShift.module is ComplexShiftModule`). The module holds the term's
 network and owns the runtime hooks ([architecture.md](architecture.md)).
+Every module runs on `(x, n)`: the node's encoded view of a batch and its row
+count.
 
 | Name | Role |
 |----------------------------------|------------------------------------------------------------------------------|
-| [`ShiftModule`][tramdag.modules.ShiftModule] / [`InterceptModule`][tramdag.modules.InterceptModule] | The behavior hooks a term module owns. |
+| [`TermModule`][tramdag.modules.TermModule] | The base of the term modules: every hook with its default. |
+| [`NetInput`][tramdag.modules.NetInput] | What one network reads: its tabular columns through the term's `input_transform`, then its sources. |
 | [`LinearShiftModule`][tramdag.modules.LinearShiftModule] | A linear layer without bias, because the intercept slot owns the constant. `.weight` is the interpretable coefficient. |
 | [`ComplexShiftModule`][tramdag.modules.ComplexShiftModule] / [`VaryingCoefficientModule`][tramdag.modules.VaryingCoefficientModule] | The network shift and the varying-coefficient head. |
 | [`intercept_module()`][tramdag.modules.intercept_module] | The one factory for the intercept slot: a free theta, one joint net, or one net per parent summed in coefficient space. |
@@ -99,11 +102,11 @@ so a fitted model stays comparable to it. They are not the paper's nets, which
 on its parents. `tramdag.Node` exports it. It builds its terms through
 each term's `module` and its `likelihood` through the spec's
 `make_likelihood`; it holds no kind branch
-([architecture.md](architecture.md#node-kinds)). `encode_transform` gives the
-node's column as the networks of its children read it: the spec's `encode`,
-then the frozen `input_transform`. `term_inputs` gives each term its view of
-a batch. The shared helpers (`tensorize`, the column checks and the
-checkpoint writer) serve both the node and the flow.
+([architecture.md](architecture.md#node-kinds)). `kinds` holds the kind of
+each parent and source it reads. `inputs` gives the node's view of a batch,
+and `forward(x, n)` the transform parameters and the shift. The shared
+helpers (`tensorize`, the column checks and the checkpoint writer) serve both
+the node and the flow.
 
 ## `fitting.py`: the loop helpers and `FitMixin`
 
@@ -114,10 +117,9 @@ the helpers of this module. The flow's
 [`fit_classical()`][tramdag.flow.CausalFlowDAG.fit_classical] loop over the
 nodes, through `FitMixin`, serially or in `n_jobs` forked processes.
 [`fit_jointly()`][tramdag.flow.CausalFlowDAG.fit_jointly] trains all nodes in
-one loop; it shares `train_loop` with `Node.fit`. `assemble_inputs` gives
-the network inputs of a batch. It computes one network input per column
-and one `encode` per source, for all the readers of its loop or query. A
-`DataLoader` over the batches of the seeded shuffle runs the loads, in
+one loop; it shares `train_loop` with `Node.fit`. Each batch encodes every
+column once through the kinds that the nodes read. A `DataLoader` over the
+batches of the seeded shuffle runs the loads of the sources, in
 `num_workers` processes. `map_chunks` runs the validation and the queries
 in chunks of rows. The mechanics
 are in [fitting.md](fitting.md).
