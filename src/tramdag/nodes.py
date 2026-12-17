@@ -279,8 +279,9 @@ class Node(nn.Module):
             self.schema = {p: schema[p] for p in self.parents}
             self.likelihood = node_spec.make_likelihood()
             n_params = self.likelihood.n_params
-            make = node_spec.input_transform
-            self.input_transform = None if make is None else make()
+            self.input_transform = None
+            if node_spec.input_transform is not None:
+                self.input_transform = node_spec.input_transform()
             self.intercept = terms[0].module(terms[0], self.schema, n_params)
             self.shifts = nn.ModuleDict()
             for term in terms[1:]:
