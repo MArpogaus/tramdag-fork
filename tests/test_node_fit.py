@@ -118,8 +118,8 @@ def test_a_forked_fit_loads_a_custom_transform_and_leaves_eval_mode(ls_chain):
     """The parent takes the workers' state, a custom transform's included."""
     df = ls_chain["draw"](300, 5)[["x1", "x2"]]
     spec = {
-        "x1": ContinuousNode(input_transform=_Scale),
-        "x2": ContinuousNode(CI("x1", units=[4])),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=[4], input_transform=_Scale)),
     }
     flow = CausalFlowDAG(spec, seed=0).fit(
         df, epochs=2, batch_size=128, n_jobs=2, seed=0
@@ -204,5 +204,5 @@ def test_a_node_checkpoint_holds_its_parents_as_classes_and_encodings(tmp_path):
     flow = CausalFlowDAG(spec, seed=0)
     flow.nodes["y"].save(tmp_path / "y.pt")
     ckpt = torch.load(tmp_path / "y.pt", weights_only=False)
-    assert ckpt["schema"] == {"t": {"node": "OrdinalNode", "levels": 3}}
-    assert Node.load(tmp_path / "y.pt").schema == {"t": OrdinalNode(3)}
+    assert ckpt["kinds"] == {"t": {"node": "OrdinalNode", "levels": 3}}
+    assert Node.load(tmp_path / "y.pt").kinds == {"t": OrdinalNode(3)}

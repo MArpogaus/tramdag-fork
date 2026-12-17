@@ -5,7 +5,8 @@ and with ``fit_jointly``. It prints one hash of each state dict, one hash of
 its sorted tensor bytes without keys, the summed log-likelihood and, for the
 tabular flow, the sum of a seeded sample. ``fingerprint_baseline.txt`` holds
 the output at the start of the refactor. Every ``vals``, ``lp`` and
-``sample`` line must match it to the last digit.
+``sample`` line must match it to the last digit. A keyed hash may differ
+only where a state-dict key moved.
 
 Usage:  uv run python tests/tools/fingerprint.py > /tmp/fingerprint.txt
 """
@@ -79,8 +80,8 @@ def _frame(n=300):
 
 def _tabular_spec():
     return {
-        "x1": ContinuousNode(input_transform="MinMax"),
-        "x2": ContinuousNode(CI("x1", units=(8,))),
+        "x1": ContinuousNode(),
+        "x2": ContinuousNode(CI("x1", units=(8,), input_transform="MinMax")),
         "o": OrdinalNode(3, I()),
         "y": ContinuousNode(LS("x1") + CS("x2", "o", units=(8,))),
     }

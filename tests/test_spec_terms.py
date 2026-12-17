@@ -187,8 +187,8 @@ def test_spec_to_dict_writes_the_network_keywords_inside_net_kwargs():
     assert options["net_kwargs"] == {"units": [8]}
 
 
-def test_strict_spec_loading_needs_input_transform_of_a_network_read_node():
-    """``input_transform`` acts on a continuous node that a network reads only."""
+def test_strict_spec_loading_needs_the_input_transform_of_a_network_term():
+    """``input_transform`` acts on a term with a network only."""
     spec = {
         "sex": OrdinalNode(2, [I()]),
         "age": ContinuousNode([I()]),
@@ -203,8 +203,10 @@ def test_strict_spec_loading_needs_input_transform_of_a_network_read_node():
         ),
     }
     d = spec_to_dict(spec)
-    del d["age"]["input_transform"]
+    assert "input_transform" not in d["y"]["terms"][0]["options"]
     assert spec_from_dict(d, strict=True)["y"].terms[1] == spec["y"].terms[1]
-    d["y"]["terms"][1]["parents"] = ["age"]
-    with pytest.raises(ValueError, match=r"node 'age': strict loading needs"):
+    del d["y"]["terms"][1]["options"]["input_transform"]
+    with pytest.raises(
+        ValueError, match=r"node 'y': .* omits option 'input_transform'"
+    ):
         spec_from_dict(d, strict=True)

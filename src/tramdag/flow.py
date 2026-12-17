@@ -277,7 +277,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 treatment = self.nodes[t]
                 with torch.no_grad():
                     theta, shift = treatment(self._inputs(treatment, x, n), n)
-                out[col] = torch.sigmoid(shift - theta[:, 0])
+                    out[col] = torch.sigmoid(shift - theta[:, 0])
         return out
 
     def _list_query_columns(self, nodes: list[Node]) -> list[str]:

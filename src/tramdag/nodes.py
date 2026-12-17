@@ -873,7 +873,7 @@ class Node(nn.Module):
         The file holds the node's name, spec, kinds and weights, its
         training ``history``, and a ``meta`` block with the tramdag version,
         the save time and the device. The kinds hold each parent's class and
-        encoding options without its terms, and each source's ``load``.
+        encoding options without its terms.
 
         Parameters
         ----------
@@ -883,8 +883,15 @@ class Node(nn.Module):
         Raises
         ------
         ValueError
-            If the spec does not pickle ([`write_checkpoint`][]).
+            If the node reads a source: a source holds data that the flow
+            reads, so save the flow. Also if the spec does not pickle
+            ([`write_checkpoint`][]).
         """
+        if self.sources:
+            raise ValueError(
+                f"node {self.name!r} reads {list(self.sources)}, sources that "
+                "its flow holds; save the flow with CausalFlowDAG.save"
+            )
         write_checkpoint(
             path,
             {

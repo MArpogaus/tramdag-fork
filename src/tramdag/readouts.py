@@ -18,10 +18,24 @@ import torch
 
 from .modules import VaryingCoefficientModule
 from .scores import CRIT_5PCT, list_default_candidates, sup_bb_pvalue
-from .spec import OrdinalNode
+from .spec import OrdinalNode, Term
 
 # %% global variables ------------------------------------------------------------------
 __all__ = ["ReadoutsMixin"]
+
+
+# %% private functions -----------------------------------------------------------------
+def _list_node_cells(term: Term, nodes: list[str]) -> list[tuple[str, str]]:
+    """Give the term's cells of modelled nodes as ``(parent, tag)``.
+
+    A joint term over several nodes tags its cells with the node group.
+    """
+    group = [p for p in term.parents if p in nodes]
+    return [
+        (p, f"{tag}{group}" if joint and len(group) > 1 else tag)
+        for p, tag, joint in term.cells()
+        if p in nodes
+    ]
 
 
 # %% public classes --------------------------------------------------------------------
@@ -73,11 +87,10 @@ class ReadoutsMixin:
                 f"available: {sorted(nd.shifts)}"
             )
         term = nd.shifts[parent]
-        if term.parents != (parent,):
+        if term.parents != (parent,) or parent in nd.sources:
             raise ValueError(
-                f"shift_curve: term {parent!r} reads "
-                f"{(*term.parents, *term.context)!r}; pass the key of a term that "
-                "reads exactly one node parent and no source"
+                f"shift_curve: term {parent!r} reads {term.parents!r}; pass the "
+                "key of a term that reads exactly one node parent and no source"
             )
         if isinstance(self.spec[parent], OrdinalNode):
             raise TypeError(
@@ -87,9 +100,7 @@ class ReadoutsMixin:
                 "instead, whose weights are the level contrasts."
             )
         x = torch.as_tensor(np.array(grid), dtype=self._dtype, device=self.device)
-        values = {parent: x}
-        feats = nd.term_inputs(term, values, self._encode_transform(values, [parent]))
-        return term(feats).cpu().numpy().ravel()
+        return term(nd.inputs({parent: x}), len(x)).cpu().numpy().ravel()
 
     def _find_vc_module(self, node: str, t: str | None) -> VaryingCoefficientModule:
         """Find the VC module of ``node`` on the treatment ``t``.
@@ -160,13 +171,9 @@ class ReadoutsMixin:
             node has several VC terms.
         """
         vc = self._find_vc_module(node, t)
-
-        def compute_chunk(chunk: dict, reps: dict, m: int) -> torch.Tensor:
-            return vc.beta(vc.gather_modifiers(reps), m)
-
         values = self._tensorize(df, vc.mods)
         return (
-            self._map_rows(compute_chunk, values, vc.mods, batch_size, len(df))
+            self._map_rows(lambda _, x, m: vc.beta(x, m), values, batch_size, len(df))
             .cpu()
             .numpy()
         )
@@ -200,14 +207,12 @@ class ReadoutsMixin:
             there is no edge. A multi-parent term carries its parent group
             as a suffix. When several terms share a cell, their tags join
             with ``"+"``. The matrix holds the modelled nodes only, so a
-            source has no row and its edges no cell.
+            source has no row, its edges no cell, and no place in a suffix.
         """
         m = pd.DataFrame("", index=list(self.order), columns=list(self.order))
         for child in self.order:
-            for term in self.nodes[child].node_spec.terms:
-                for p, tag, joint in term.cells():
-                    if joint:
-                        tag = f"{tag}{list(term.parents)}"
+            for term in self.spec[child].terms:
+                for p, tag in _list_node_cells(term, self.order):
                     cur = m.loc[p, child]
                     m.loc[p, child] = f"{cur}+{tag}" if cur else tag
         return m
@@ -261,22 +266,19 @@ class ReadoutsMixin:
         unconstrained parameter space, before the monotonicity constraint.
         """
         nd = self._find_node(node)
-        if not nd.intercept.groups:
+        groups = nd.intercept.groups
+        if not groups:
             raise ValueError(
                 f"node {node!r} has no complex-intercept (I) terms with parents "
                 "or sources. "
                 "Its intercept is unconditional, so there is nothing to decompose."
             )
-        context = nd.intercept.context
-        cols = [*nd.intercept.ci_parents, *context]
 
-        def compute_chunk(chunk: dict, reps: dict, m: int) -> tuple:
-            feats = nd.term_inputs(nd.intercept, chunk, reps)
-            return tuple(nd.intercept.split_theta(feats, m))
+        def compute_chunk(chunk: dict, x: dict, m: int) -> tuple:
+            return tuple(nd.intercept.split_theta(x, m))
 
-        values = self._tensorize(df, cols)
-        raws = self._map_rows(compute_chunk, values, cols, batch_size)
-        groups = [(*grp, *context) for grp in nd.intercept.groups]
+        values = self._tensorize(df, nd.intercept.ci_parents)
+        raws = self._map_rows(compute_chunk, values, batch_size)
         means = [raw.mean(dim=0) for raw in raws]
         return {
             "baseline": sum(means).cpu().numpy(),
@@ -326,11 +328,10 @@ class ReadoutsMixin:
             If an ordinal parent value is not a level index.
         """
         nd = self._find_node(node)
-        values = self._tensorize(df, nd.parents)
-        feats = {p: nd.schema[p].encode(values[p]) for p in nd.parents}
+        x = nd.inputs(self._tensorize(df, nd.parents))
         cols: dict[str, np.ndarray] = {}
         for p in nd.parents:
-            arr = feats[p].cpu().numpy()
+            arr = x[p].cpu().numpy()
             if arr.shape[1] == 1:
                 cols[p] = arr[:, 0]
             else:
@@ -386,19 +387,18 @@ class ReadoutsMixin:
             If the node has no ``LS`` or ``VC`` term.
         """
         nd = self._find_node(node)
-        names = self._list_input_names([nd])
 
-        def compute_chunk(chunk: dict, reps: dict, n: int) -> dict[str, torch.Tensor]:
-            chunk = chunk | self._gather_side_columns(nd, chunk, reps, n)
-            theta, shift = nd.theta_shift(chunk, reps, n)
+        def compute_chunk(chunk: dict, x: dict, n: int) -> dict[str, torch.Tensor]:
+            x = self._inputs(nd, x, n)
+            theta, shift = nd(x, n)
             dlds = nd.likelihood.dl_ds(theta, shift, chunk[node])
             out = {}
             for m in nd.shifts.values():
-                out |= m.score_columns(nd.term_inputs(m, chunk, reps), dlds)
+                out |= m.score_columns(x, n, dlds)
             return {k: torch.as_tensor(v) for k, v in out.items()}
 
-        values = self._tensorize(df, [node, *names])
-        joined = self._map_rows(compute_chunk, values, names, batch_size)
+        values = self._tensorize(df, [node, *self._list_query_columns([nd])])
+        joined = self._map_rows(compute_chunk, values, batch_size)
         cols = {k: v.numpy() for k, v in joined.items()}
         if not cols:
             raise ValueError(

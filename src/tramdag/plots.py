@@ -854,7 +854,7 @@ def plot_varying_coefficients(
             f"{by!r} is not a modifier of the VC term on {vc.key!r} of node "
             f"{node!r} (has {list(vc.mods)})"
         )
-    if isinstance(flow.nodes[by].node_spec, OrdinalNode):
+    if isinstance(flow.spec[by], OrdinalNode):
         grid = np.unique(df[by])
     else:
         grid = np.linspace(df[by].min(), df[by].max(), 200)
