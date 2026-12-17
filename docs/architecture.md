@@ -86,6 +86,7 @@ classDiagram
         acting_options(ordinal)
         reads_sources
         net: None by default
+        input_transform: set with net, else absent
         cells()
         classical
         from_serialized(): spreads net_kwargs into keywords
@@ -101,7 +102,7 @@ classDiagram
         order
         side_columns: column to the node that gives it
         groups, ci_parents: the inputs of the intercept networks
-        forward(x, n): theta (n, P) or a shift (n,)
+        forward(x, n): theta (n, P) or a shift (n,), in each subclass
         calibrate(x, n)
         check_side_columns(node_name, df)
         parameter_groups()
@@ -212,7 +213,7 @@ check, convert or display values.
 
 - `tests/tools/statedict_smoke.py`: seeded per-DGP state dicts, bit-compared.
 - `tests/tools/fingerprint.py`: the fits, log-likelihoods and samples of two
-  small flows, compared with the output at the start of a refactor.
+  small flows, bit for bit against `tests/tools/fingerprint_baseline.txt`.
 - The inline DGP truths (`tests/conftest.py`) and the regex-pinned refusals.
 - `experiments/ground_truth/*.json`: the CI-checked replications with
   wall-time tripwires. Centers move only with a documented reason.

@@ -1,10 +1,10 @@
-"""Numerics fingerprint: the bit-identity guard of a refactor of ``src/``.
+"""Numerics fingerprint: the bit-identity guard of ``src/``.
 
 Fits two small flows, one tabular and one with an image source, with ``fit``
 and with ``fit_jointly``. It prints one hash of each state dict, one hash of
 its sorted tensor bytes without keys, the summed log-likelihood and, for the
 tabular flow, the sum of a seeded sample. ``fingerprint_baseline.txt`` holds
-the output at the start of the refactor. Every ``vals``, ``lp`` and
+the reference output. Every ``vals``, ``lp`` and
 ``sample`` line must match it to the last digit. A keyed hash may differ
 only where a state-dict key moved.
 

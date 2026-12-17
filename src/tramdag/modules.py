@@ -2,9 +2,9 @@
 
 A module is constructed from its term and the kinds of what the node reads,
 ``module(term, kinds)`` (the intercept slot adds ``n_params``). ``kinds`` maps
-each parent to its spec class, whose ``encode`` gives the tensor that the term
-reads. This module imports nothing from [`spec`][tramdag.spec], so ``spec``
-can import it. Every module runs on ``(x, n)``: ``x`` maps each column the
+each parent and source to its spec class, whose ``encode`` gives the tensor
+that the term reads. This module imports nothing from [`spec`][tramdag.spec],
+so ``spec`` can import it. Every module runs on ``(x, n)``: ``x`` maps each column the
 node reads to its encoded tensor, and ``n`` is the row count. The
 architecture guide holds the term contract (docs/architecture.md).
 
@@ -148,10 +148,11 @@ class NetInput(nn.Module):
 
 
 class TermModule(nn.Module):
-    """The base of the term modules: every hook has a default.
+    """The base of the term modules: each hook but ``forward`` has a default.
 
-    ``forward(x, n)`` gives the intercept's transform parameters, shape
-    ``(n, P)``, or a shift's contribution, shape ``(n,)``. ``key`` names a
+    A subclass defines ``forward(x, n)``. It gives the intercept's transform
+    parameters, shape ``(n, P)``, or a shift's contribution, shape ``(n,)``.
+    ``key`` names a
     shift in its node: its tabular parents, then its sources, joined by
     ``+``. ``order`` sets the summing order of the shifts: a lower ``order``
     adds first, and ``VC`` adds last. ``side_columns`` maps each frame
@@ -166,7 +167,7 @@ class TermModule(nn.Module):
     term : Term
         The term.
     kinds : dict[str, NodeSpec]
-        The kind of each parent.
+        The kind of each parent and source the node reads.
     """
 
     order = 0
