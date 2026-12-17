@@ -555,7 +555,6 @@ class InputTransform(torch.nn.Module):
 
     def __init__(self, width: int):
         super().__init__()
-        self.width = width
 
     def calibrate(self, x: Tensor) -> None:
         """Take nothing from the training rows ``x``, shape ``(n, width)``."""

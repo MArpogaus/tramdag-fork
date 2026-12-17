@@ -884,3 +884,25 @@ class _Echo(nn.Module):
     def forward(self, x, c):
         self.seen = (x, c)
         return self.fc(c.reshape(len(x), -1)[:, :1]) * 0
+
+
+def test_a_query_loads_no_source_that_its_nodes_do_not_read():
+    CALLS.clear()
+    spec = {
+        "c": SourceNode(_count),
+        "x": ContinuousNode(),
+        "y": ContinuousNode(LS("x") + CS("c", net=_CtxLinear)),
+    }
+    flow = CausalFlowDAG(spec, seed=0)
+    flow._calibrate(_frame())
+    flow.log_prob(_frame(), nodes=["x"])
+    assert CALLS == []
+    flow.log_prob(_frame(), nodes=["y"])
+    assert CALLS == [300]
+
+
+def test_a_network_that_reads_only_sources_gets_an_empty_input_of_the_model():
+    spec = {"c": SourceNode(_column), "y": ContinuousNode(CS("c", net=_CtxLinear))}
+    flow = CausalFlowDAG(spec, seed=0).double()
+    x = flow.nodes["y"].shifts["c"].net_input.tabular({}, 3)
+    assert (x.shape, x.dtype) == ((3, 0), torch.float64)

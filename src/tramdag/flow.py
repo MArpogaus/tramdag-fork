@@ -251,15 +251,17 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
             if isinstance(spec, OrdinalNode):
                 check_level_values(name, [value], spec.levels)
 
-    def _encode(self, chunk: dict[str, Tensor]) -> dict[str, Tensor]:
-        """Give the encoded columns of a chunk of raw columns, each read once.
+    def _encode(self, chunk: dict[str, Tensor], nodes: list[Node]) -> dict[str, Tensor]:
+        """Give the columns of a chunk that a query of ``nodes`` reads, encoded.
 
-        Each column of the spec goes through the ``encode`` of its kind, so a
-        source loads once for every node that reads it. A side column of a
-        node, such as a propensity, stays raw.
+        Each column goes through the ``encode`` of its kind once, so a source
+        loads once for every node that reads it, and a source that no queried
+        node reads does not load. A side column, such as a propensity, stays
+        raw.
         """
-        side = {c for nd in self.nodes.values() for c in nd.side_columns}
-        return encode(self.spec, chunk) | {c: chunk[c] for c in side if c in chunk}
+        kinds = {c: self.spec[c] for c in self._list_query_columns(nodes)}
+        side = {c for nd in nodes for c in nd.side_columns}
+        return encode(kinds, chunk) | {c: chunk[c] for c in side if c in chunk}
 
     def _inputs(self, nd: Node, x: dict[str, Tensor], n: int) -> dict[str, Tensor]:
         """Give the node's view of the encoded columns ``x``, with live side columns.
@@ -293,17 +295,22 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         self,
         fn: Callable[[dict[str, Tensor], dict[str, Tensor], int], object],
         values: dict[str, Tensor],
+        nodes: list[Node],
         batch_size: int | None,
         n: int | None = None,
     ) -> Tensor | tuple | dict:
         """Run ``fn(chunk, x, m)`` on chunks of ``batch_size`` rows; join them.
 
-        ``x`` holds the encoded columns of the chunk of ``m`` rows
-        ([`_encode`][]). ``n`` gives the row count when ``values`` is empty.
+        ``x`` holds the columns of the chunk of ``m`` rows that a query of
+        ``nodes`` reads, encoded ([`_encode`][]). ``n`` gives the row count
+        when ``values`` is empty.
         """
         n = len(next(iter(values.values()))) if n is None else n
         return map_chunks(
-            lambda chunk, m: fn(chunk, self._encode(chunk), m), values, n, batch_size
+            lambda chunk, m: fn(chunk, self._encode(chunk, nodes), m),
+            values,
+            n,
+            batch_size,
         )
 
     def _evaluate_conditional(
@@ -336,7 +343,7 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         def compute_chunk(chunk: dict, x: dict, m: int) -> Tensor:
             return then(*nd(self._inputs(nd, x, m), m))
 
-        return self._map_rows(compute_chunk, values, batch_size, len(df))
+        return self._map_rows(compute_chunk, values, [nd], batch_size, len(df))
 
     def _calibrate(
         self,
@@ -394,13 +401,11 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
         nds = [self.nodes[name] for name in (self.order if nodes is None else nodes)]
 
         def compute_chunk(chunk: dict, x: dict, m: int) -> dict[str, Tensor]:
-            out = {}
-            for nd in nds:
-                theta, shift = nd(self._inputs(nd, x, m), m)
-                out[nd.name] = nd.likelihood.log_prob(theta, shift, chunk[nd.name])
-            return out
+            return {
+                nd.name: nd.row_log_prob(chunk, self._inputs(nd, x, m)) for nd in nds
+            }
 
-        return self._map_rows(compute_chunk, values, batch_size)
+        return self._map_rows(compute_chunk, values, nds, batch_size)
 
     @torch.no_grad()
     def log_prob(
@@ -626,7 +631,8 @@ class CausalFlowDAG(FitMixin, ReadoutsMixin, nn.Module):
                 name: nd(self._inputs(nd, x, m), m) for name, nd in self.nodes.items()
             }
 
-        conditionals = self._map_rows(compute_chunk, values, batch_size)
+        nodes = list(self.nodes.values())
+        conditionals = self._map_rows(compute_chunk, values, nodes, batch_size)
         u = {}
         for name in self.order:
             theta, shift = conditionals[name]

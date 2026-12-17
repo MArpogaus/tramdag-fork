@@ -172,8 +172,11 @@ class ReadoutsMixin:
         """
         vc = self._find_vc_module(node, t)
         values = self._tensorize(df, vc.mods)
+        nodes = [self._find_node(node)]
         return (
-            self._map_rows(lambda _, x, m: vc.beta(x, m), values, batch_size, len(df))
+            self._map_rows(
+                lambda _, x, m: vc.beta(x, m), values, nodes, batch_size, len(df)
+            )
             .cpu()
             .numpy()
         )
@@ -278,7 +281,7 @@ class ReadoutsMixin:
             return tuple(nd.intercept.split_theta(x, m))
 
         values = self._tensorize(df, nd.intercept.ci_parents)
-        raws = self._map_rows(compute_chunk, values, batch_size)
+        raws = self._map_rows(compute_chunk, values, [nd], batch_size)
         means = [raw.mean(dim=0) for raw in raws]
         return {
             "baseline": sum(means).cpu().numpy(),
@@ -398,7 +401,7 @@ class ReadoutsMixin:
             return {k: torch.as_tensor(v) for k, v in out.items()}
 
         values = self._tensorize(df, [node, *self._list_query_columns([nd])])
-        joined = self._map_rows(compute_chunk, values, batch_size)
+        joined = self._map_rows(compute_chunk, values, [nd], batch_size)
         cols = {k: v.numpy() for k, v in joined.items()}
         if not cols:
             raise ValueError(

@@ -126,13 +126,17 @@ class NetInput(nn.Module):
         self.sources = tuple(p for p in parents if not kinds[p].tabular)
         self.width = feat_width(kinds, self.columns)
         self.input_transform = (term.input_transform or InputTransform)(self.width)
+        self.register_buffer("empty", torch.zeros(0), persistent=False)
 
     def tabular(self, x: dict[str, Tensor], n: int) -> Tensor:
-        """Give the tabular columns of ``x`` joined, shape ``(n, width)``."""
+        """Give the tabular columns of ``x`` joined, shape ``(n, width)``.
+
+        Without tabular columns the input is ``(n, 0)`` in the dtype and on the
+        device of the model.
+        """
         if self.columns:
             return torch.cat([x[c] for c in self.columns], dim=1)
-        device = next(iter(x.values())).device if x else None
-        return torch.zeros((n, 0), device=device)
+        return self.empty.new_zeros((n, 0))
 
     def calibrate(self, x: dict[str, Tensor], n: int) -> None:
         """Freeze the statistics of the input transform from the training rows."""
@@ -432,9 +436,9 @@ class VaryingCoefficientModule(TermModule):
         self.penalty = float(term.penalty)
         self.beta0 = nn.Parameter(torch.zeros(()))
         self.register_buffer("center", torch.zeros(()))
-        self.net_input = NetInput(term, kinds, self.mods) if self.mods else None
-        self.net = None
+        self.net_input = self.net = None
         if self.mods:
+            self.net_input = NetInput(term, kinds, self.mods)
             self.net = term.net(self.net_input.width, 1, **term.net_kwargs)
         self.propensity_col = term.propensity
         if term.propensity:

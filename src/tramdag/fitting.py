@@ -835,7 +835,7 @@ class FitMixin:
             return {c: live[c] for c in nd.side_columns}
 
         values = self._tensorize(df, self._list_query_columns([nd]))
-        live = self._map_rows(compute_chunk, values, batch_size, len(df))
+        live = self._map_rows(compute_chunk, values, [nd], batch_size, len(df))
         return df.assign(**{c: v.cpu().numpy() for c, v in live.items()})
 
     def fit_jointly(
