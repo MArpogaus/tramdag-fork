@@ -318,8 +318,8 @@ assert all(set(rates) == {0, 1} for rates in flow.history["lr"][-1].values())
 # ## 7. One node alone
 #
 # A node is a TRAM regression of one variable on its parents and fits
-# without the DAG. It takes its name, its node spec and a parent schema,
-# `{parent: NodeSpec}`.
+# without the DAG. It takes its name, its node spec and the kinds of what it
+# reads, `{parent: NodeSpec}`.
 
 # %%
 x3 = Node("x3", SPEC["x3"], {"x1": SPEC["x1"], "x2": SPEC["x2"]})
