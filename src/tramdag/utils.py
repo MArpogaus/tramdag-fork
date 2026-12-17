@@ -1,10 +1,11 @@
-"""Helpers that several modules share.
+"""Helpers that several modules share: ``resolve_name`` and ``PlainData``.
 
 ``resolve_name`` turns a string option into the object it names: a class, a
 function or any other module attribute. Every option that takes such an
-object, such as ``net=``, a term or node class in the wire form, or a
-source's ``load``, resolves its string through it. ``PlainData`` gives the
-spec classes, terms and nodes, their equality and their ``repr``.
+object, such as ``net=``, ``input_transform=``, a term or node class in the
+wire form, or a source's ``load``, resolves its string through it.
+``PlainData`` gives the spec classes, terms and nodes, their equality and
+their ``repr``.
 """
 
 # %% imports ---------------------------------------------------------------------------
@@ -66,10 +67,11 @@ class PlainData:
 
     def __eq__(self, other: object) -> bool:
         """Compare the class and everything the object carries."""
-        return (
-            type(self) is type(other)
-            and self._identify_vars() == other._identify_vars()
-        )
+        if type(self) is not type(other):
+            return False
+        mine = {k: _identify(v) for k, v in vars(self).items()}
+        theirs = {k: _identify(v) for k, v in vars(other).items()}
+        return mine == theirs
 
     def __hash__(self) -> int:
         """Hash the class."""
@@ -79,7 +81,3 @@ class PlainData:
         """Name each entry of ``vars()`` as ``name=value``."""
         args = ", ".join(f"{k}={v!r}" for k, v in vars(self).items())
         return f"{type(self).__name__}({args})"
-
-    def _identify_vars(self) -> dict:
-        """Give ``vars()`` with each value as ``_identify`` gives it."""
-        return {k: _identify(v) for k, v in vars(self).items()}
