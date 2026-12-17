@@ -321,7 +321,7 @@ class Node(nn.Module):
         read = [p for t in self.node_spec.terms for p in t.network_parents]
         return tuple(dict.fromkeys(read))
 
-    def _list_readers(self) -> dict[str, Callable[[Tensor], Tensor]]:
+    def _map_parent_encode_transforms(self) -> dict[str, Callable[[Tensor], Tensor]]:
         """Give the network-input function of each parent a network reads.
 
         A parent node of the flow gives its ``encode_transform``; a lone node
@@ -568,7 +568,7 @@ class Node(nn.Module):
         computes them from ``values``.
         """
         if reps is None:
-            readers = self._list_readers() | {
+            readers = self._map_parent_encode_transforms() | {
                 c: s.encode for c, s in self.context.items()
             }
             reps = assemble_inputs(values, readers)
@@ -758,7 +758,7 @@ class Node(nn.Module):
         A VC term re-splits $\beta_0$ and $b_\Theta$ so the head sums to zero
         over the train rows; the modelled function does not change.
         """
-        reps = assemble_inputs(values, self._list_readers())
+        reps = assemble_inputs(values, self._map_parent_encode_transforms())
         for m in self.shifts.values():
             m.finalize(self.term_inputs(m, values, reps))
 

@@ -397,7 +397,7 @@ def train_loop(
     callbacks = list(callbacks)
     readers, sources = {}, {}
     for nd in nodes:
-        readers |= nd._list_readers()
+        readers |= nd._map_parent_encode_transforms()
         sources |= nd.context
     loader = _make_batch_loader(values, sources, batch_size, seed, num_workers)
     with seeded(seed, f"fit/{label}"):
