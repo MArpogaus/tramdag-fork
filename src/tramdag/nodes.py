@@ -885,7 +885,7 @@ class Node(nn.Module):
         ValueError
             If the node reads a source: a source holds data that the flow
             reads, so save the flow. Also if the spec does not pickle
-            ([`write_checkpoint`][]).
+            (``write_checkpoint``).
         """
         if self.sources:
             raise ValueError(
