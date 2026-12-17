@@ -67,7 +67,9 @@ syntax variant that its property needs. A shared spec can couple unrelated
 acceptance bars.
 
 Each test file opens with a docstring that says what it covers.
-`tests/tools/` holds the state-dict smoke script and its baseline.
+`tests/tools/` holds the state-dict smoke script and its baseline. It also
+holds `fingerprint.py`, the numerics guard of a refactor of `src/`, and its
+output at the start of the refactor.
 
 Note: the additive-CI and joint-CS *known-truth* acceptance tests carry the
 slow marker. The fast lane (`-m "not slow"`) therefore covers those features
