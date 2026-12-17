@@ -4,8 +4,8 @@ A module is constructed from its term and the kinds of what the node reads,
 ``module(term, kinds)`` (the intercept slot adds ``n_params``). ``kinds`` maps
 each parent and source to its spec class, whose ``encode`` gives the tensor
 that the term reads. This module imports nothing from [`spec`][tramdag.spec],
-so ``spec`` can import it. Every module runs on ``(x, n)``: ``x`` maps each column the
-node reads to its encoded tensor, and ``n`` is the row count. The
+so ``spec`` can import it. Every module runs on ``(x, n)``: ``x`` maps each
+column the node reads to its encoded tensor, and ``n`` is the row count. The
 architecture guide holds the term contract (docs/architecture.md).
 
 | Module | Network | Term |
@@ -25,6 +25,7 @@ network its inputs, and [`run_network`][] checks the output shape.
 # %% imports ---------------------------------------------------------------------------
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -103,12 +104,12 @@ class NetInput(nn.Module):
     """What one network reads: its tabular columns, its sources, its transform.
 
     The tabular columns are the parents of kind ``tabular``, joined in
-    written order into one ``(n, width)`` input; without such parents the
+    written order into one ``(n, width)`` input. Without such parents the
     input has width 0. The term's ``input_transform`` acts on that input,
     column by column. The identity
     [`InputTransform`][tramdag.transforms.InputTransform] stands in when the
-    term names none. The sources follow as one tensor
-    each, in written order. A network is called as ``net(x, *sources)``.
+    term names none. The sources follow as one tensor each, in written
+    order. A network is called as ``net(x, *sources)``.
 
     Parameters
     ----------
@@ -120,7 +121,9 @@ class NetInput(nn.Module):
         The parents that the network reads.
     """
 
-    def __init__(self, term: Term, kinds: dict[str, NodeSpec], parents: tuple):
+    def __init__(
+        self, term: Term, kinds: dict[str, NodeSpec], parents: tuple[str, ...]
+    ):
         super().__init__()
         self.columns = tuple(p for p in parents if kinds[p].tabular)
         self.sources = tuple(p for p in parents if not kinds[p].tabular)
@@ -152,15 +155,14 @@ class TermModule(nn.Module):
 
     A subclass defines ``forward(x, n)``. It gives the intercept's transform
     parameters, shape ``(n, P)``, or a shift's contribution, shape ``(n,)``.
-    ``key`` names a
-    shift in its node: its tabular parents, then its sources, joined by
-    ``+``. ``order`` sets the summing order of the shifts: a lower ``order``
-    adds first, and ``VC`` adds last. ``side_columns`` maps each frame
+    ``key`` names a shift in its node: its tabular parents, then its sources,
+    joined by ``+``. ``order`` sets the summing order of the shifts: a lower
+    ``order`` adds first, and ``VC`` adds last. A side column is a frame
     column that the term reads beyond its parents, such as the propensity of
-    a centered ``VC``, to the node that gives its value in a query. A
-    subclass overrides only the hooks that differ. Layers are built in a
-    fixed order under fixed attribute names, so the state-dict paths and the
-    seeded RNG stream stay bit-stable.
+    a centered ``VC``. ``side_columns`` maps it to the node that gives its
+    value in a query. A subclass overrides only the hooks that differ. Layers
+    are built in a fixed order under fixed attribute names, so the state-dict
+    paths and the seeded RNG stream stay bit-stable.
 
     Parameters
     ----------
@@ -172,7 +174,7 @@ class TermModule(nn.Module):
 
     order = 0
     side_columns: MappingProxyType = MappingProxyType({})
-    groups: tuple = ()
+    groups: Sequence[tuple[str, ...]] = ()
 
     def __init__(self, term: Term, kinds: dict[str, NodeSpec]):
         super().__init__()

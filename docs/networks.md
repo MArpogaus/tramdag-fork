@@ -174,14 +174,15 @@ the DAG, such as an image, that a network reads.
   by column. An additive `CI` builds one per parent network. A `VC`
   transforms its modifiers; the treatment and an `LS` read the raw column.
   An ordinal parent enters one-hot, and the transform also acts on its
-  columns. A source takes none: its `load` gives what the network reads.
+  columns, so each level must occur in the training rows. A source takes
+  none: its `load` gives what the network reads.
 - **The statistics.** The first fit freezes the statistics from the training
   rows, in the state dict of the term. A column that is constant over the
   training rows gives no scale, so `MinMax` and `Standardize` refuse it with
   a `ValueError`. The scaling warning names every continuous parent that a
   network without an `input_transform` reads. It checks no source.
-- **A node alone.** A lone node holds the transforms of its networks, so it
-  fits, saves and loads the same as in a flow.
+- **A node alone.** A lone node holds the transforms of its networks. So a
+  lone node that reads no source fits, saves and loads the same as in a flow.
 - **A custom transform.** A subclass of `InputTransform` takes the width of
   the tabular input in `__init__`. It gets the input, of shape `(n, width)`,
   in the dtype and on the device of the model. `calibrate(x)` freezes its
