@@ -330,6 +330,25 @@ def CI(*parents: str, **options) -> Intercept:
     return Intercept(*parents, **options)
 
 
+def encode(kinds: dict[str, NodeSpec], batch: dict[str, Tensor]) -> dict[str, Tensor]:
+    """Give the ``encode`` of each kind whose column the batch holds.
+
+    Parameters
+    ----------
+    kinds : dict[str, NodeSpec]
+        The kind of each column, such as the parents of a node.
+    batch : dict[str, Tensor]
+        The batch values, one ``(n,)`` tensor per column.
+
+    Returns
+    -------
+    dict[str, Tensor]
+        The encoded tensor of each column of ``kinds`` that ``batch``
+        holds. A source column holds IDs, so its entry loads the source.
+    """
+    return {c: k.encode(batch[c]) for c, k in kinds.items() if c in batch}
+
+
 def node_parents(node: NodeSpec) -> list[str]:
     """Give the parent names that the terms of a node reference.
 
